@@ -80,3 +80,28 @@ pnpm exec vitest run tests/world-core/postwar-fresh-registered-node-native.test.
 C10 此入口仅执行 RUN/BOOK/SHIP，Clock 保持零，不把尚未发生的 WORK/PAY/DELIVER
 当成已验证。Social 必须完成真实创建与页面 F5；若真实岗位已满，MATCH 应明确记录为
 无岗位条件下未运行，不制造岗位来通过测试。
+
+### 在新隔离库完成 Social 与 C10
+
+在上述正式新装业务命令前设置同一轮唯一的 `ECONMIND_FRESH_BUSINESS_RUN_ID`
+（用 `node -p 'crypto.randomUUID()'` 生成）。本模式通过岗位发布命令为一个有资金
+支持的测试岗位招聘，检查地区、技能、求职状态与服务容量，要求 PLAN、MATCH
+真实提交并从浏览器刷新读回。生成的 SQL 安装收据、原请求、回执和当前数据库
+标识都保存在本轮证据目录。保留该目录，直到两个业务结果完成对账。
+
+C10 在首阶段为本轮新工单完成 RUN、BOOK 和 SHIP。首阶段正常退出且数据库已封存后，
+保持同一组 SHA 和 run ID，使用另一个新证据目录运行一次有限的结算验收：
+
+```bash
+export ECONMIND_RESUME_CHECKPOINT="$ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR"
+export ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR=/workspace/.cloud-setup/evidence/fresh-c10-settlement-new-run
+export ECONMIND_FRESH_C10_COMPLETION=1
+export ECONMIND_RETAINED_C10_FINITE_OBSERVATION_NATIVE=1
+export ECONMIND_RESUMED_REGISTERED_NODE_NATIVE=1
+pnpm exec vitest run tests/world-core/postwar-retained-c10-finite-clock-native.test.ts --maxWorkers=1
+```
+
+第二阶段仅从这个 run ID 对应的新库复制出隔离结算库，在其中观测一次真实时间。
+核对 WORK 的劳动分配、PAY 的币种及借贷双方、DELIVER 的数量及库存归属，
+并通过受限席位刷新读回。若进程中止，先按本轮库的工单 ID 和回执核实提交状态，
+保留原现场及观测记录。

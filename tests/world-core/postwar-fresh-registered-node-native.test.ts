@@ -49,6 +49,14 @@ native('fresh actual-source registered Node and shipped browser', () => {
             worldSha: expectedCommit,
           }
         : undefined;
+    const businessRunId = process.env.ECONMIND_FRESH_BUSINESS_RUN_ID;
+    if (businessRunId !== undefined) {
+      assert.match(
+        businessRunId,
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+      );
+      assert(formalInstallation, 'BUSINESS_FINALS_REQUIRE_FORMAL_NEW_DATABASE');
+    }
     if (formalInstallation)
       assert.equal(
         process.env.ECONMIND_FRESH_C10_PREFIX,
@@ -69,6 +77,7 @@ native('fresh actual-source registered Node and shipped browser', () => {
       candidate: expectedCommit,
       companion: formalInstallation?.companionSha ?? 'NOT_SELECTED',
       formalInstallation: !!formalInstallation,
+      ...(businessRunId ? { businessRunId } : {}),
       status: 'RUNNING',
       social: 'NOT_RUN',
       browserReadback: 'NOT_RUN',
@@ -309,6 +318,16 @@ native('fresh actual-source registered Node and shipped browser', () => {
       }
       report.social = await runRegisteredSocialCreateBrowserChain({
         driver: d,
+        ...(businessRunId
+          ? {
+              fundedVacancyFixture: {
+                database: f.clone.installer,
+                worldId: f.marker.worldId,
+                seedFingerprint: f.marker.seedFingerprint,
+                admissionRef: f.marker.admissionRef,
+              },
+            }
+          : {}),
         evidencePath: path.join(evidenceDirectory, 'social-browser.json'),
         browserInput: {
           ...common,
@@ -450,7 +469,7 @@ native('fresh actual-source registered Node and shipped browser', () => {
           'cold-browser-readback-failure.json',
         ),
       });
-      if (formalInstallation) {
+      if (formalInstallation && !businessRunId) {
         const social = row(report.social);
         assert(
           social.status === 'CREATE_PLAN_MATCH_ACTUAL_FINAL_PASSED' ||
@@ -470,10 +489,17 @@ native('fresh actual-source registered Node and shipped browser', () => {
           'CREATE_PLAN_MATCH_ACTUAL_FINAL_PASSED',
           'SOCIAL_PARTIAL_OR_NOT_RUN_CANNOT_PASS_FULL_FINITE_CHAIN',
         );
+        report.socialMatch = 'PASSED';
       }
       report.status = formalInstallation
         ? 'PASSED_FORMAL_FRESH_FINANCE_FX_SOCIAL_BROWSER_COLD_RECOVERY'
         : 'PASSED_SCOPED_C2_SOCIAL_CB_TRADE_NOT_ALL_OFFICES';
+      if (businessRunId) {
+        report.finalHead = await d.readHead();
+        report.finalCounts = await s.counts();
+        assert.deepEqual(report.finalHead, recoveryHead);
+        assert.deepEqual(report.finalCounts, before);
+      }
     } catch (error) {
       failures.push(error);
       report.status = 'FAILED';
