@@ -17,6 +17,7 @@ export interface RegisteredOfficeBrowserStageInput {
   readonly authSubject: string;
   readonly countryId: string;
   readonly countryDisplayId: string;
+  readonly expectedRoles?: readonly RegisteredOfficeBrowserRole[];
   readonly readConfiguration: Readonly<{
     admittedWorldPins: Readonly<{
       worldId: string;

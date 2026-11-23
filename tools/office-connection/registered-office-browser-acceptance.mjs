@@ -35,10 +35,19 @@ export async function createRegisteredOfficeBrowserAcceptance({
   countryId,
   countryDisplayId,
   getAccessToken,
+  expectedRoles = Object.keys(roles),
 }) {
   const backend = loopback(apiBaseURL),
     pins = Object.freeze({ ...readConfiguration.admittedWorldPins }),
     endpoints = Object.freeze({ ...readConfiguration.endpointPins });
+  assert(Array.isArray(expectedRoles) && expectedRoles.length > 0);
+  assert(expectedRoles.every((role) => Object.hasOwn(roles, role)));
+  const expectedOffices = new Set(expectedRoles.map((role) => roles[role]));
+  assert.equal(
+    expectedOffices.size,
+    expectedRoles.length,
+    'DISTINCT_EXPECTED_OFFICES_REQUIRED',
+  );
   assert.match(countryDisplayId, /^(0[1-9]|[1-6][0-9]|70)$/u);
   assert.equal(typeof getAccessToken, 'function');
   assert.equal(new URL(applicationOrigin).protocol, 'https:');
@@ -87,7 +96,7 @@ export async function createRegisteredOfficeBrowserAcceptance({
     assert.deepEqual(body.world, pins);
     assert.equal(body.session.authSubjectId, authSubject);
     assert.ok(body.session.expiresAtEpochSeconds > Date.now() / 1000);
-    assert.equal(body.bindings.length, 6);
+    assert.equal(body.bindings.length, expectedOffices.size);
     const seen = new Set(),
       heads = new Set();
     for (const a of body.bindings) {
@@ -103,7 +112,10 @@ export async function createRegisteredOfficeBrowserAcceptance({
         a.identity.projectionVersion,
         'postwar-office-runtime-read-v1',
       );
-      assert.ok(Object.values(roles).includes(a.identity.officeId));
+      assert.ok(
+        expectedOffices.has(a.identity.officeId),
+        'UNEXPECTED_REGISTERED_OFFICE',
+      );
       assert.equal(seen.has(a.identity.officeId), false);
       seen.add(a.identity.officeId);
       assert.deepEqual(a.seed, {

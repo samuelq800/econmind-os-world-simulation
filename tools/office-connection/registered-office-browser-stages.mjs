@@ -110,6 +110,7 @@ export async function createRegisteredOfficeBrowserStages(input) {
     countryDisplayId: input.countryDisplayId,
     applicationOrigin: input.applicationOrigin,
     getAccessToken: input.getAccessToken,
+    expectedRoles: input.expectedRoles ?? Object.keys(ROLES),
   };
   function live() {
     assert.equal(closed, false, 'BROWSER_STAGE_RETIRED');
@@ -1189,7 +1190,7 @@ export async function createRegisteredOfficeBrowserStages(input) {
     open,
     async readAll({ expectedHead, expectedByRole = {} } = {}) {
       const results = [];
-      for (const role of Object.keys(ROLES)) {
+      for (const role of options.expectedRoles) {
         const session = await open(role);
         try {
           results.push({

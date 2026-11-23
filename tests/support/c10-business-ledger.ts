@@ -39,6 +39,7 @@ export async function verifyDeliveredC10InBrowser({
     readConfiguration: configuration,
     countryId: 'COUNTRY_10',
     countryDisplayId: '10',
+    expectedRoles: ['industry'],
     authSubject,
     getAccessToken: () => 'Bearer ' + signToken('COUNTRY_10'),
   });
