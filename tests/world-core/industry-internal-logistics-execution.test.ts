@@ -1,6 +1,7 @@
 /** Tiny real Core calculations and full frames, TEST_ONLY principals/originals.
  * These tests make no native DB, admission, actor or production claim. */
 import { describe, it, expect } from 'vitest';
+import { readRegisteredOperatorDeposit } from '../support/run-retained-c10-completion.js';
 import { reconcileFreshC10Delivery } from '../support/fresh-c10-business-checkpoint.js';
 import { canonicalSerialize as serializeWorkerFrame } from '@econmind/core';
 import * as C from '../../packages/core/src/index.js';
@@ -347,6 +348,26 @@ describe('independent internal logistics full Core frames and named handover', (
       currency: 'XBB',
     });
     expect(audit.delivery.to.delta).toEqual(c.f.request.quantity);
+    const operator = state.financial.positions.find(
+      (p) => p.account.accountId === c.f.op.asset.accountId,
+    )!;
+    const selectors = {
+      fundingAccount: {
+        accountRef: operator.account.accountId,
+        currency: operator.account.currency,
+      },
+      financialPositions: [
+        {
+          account: operator.account,
+          netDebitBalance: operator.netDebitBalance.toCanonicalValue(),
+        },
+      ],
+    };
+    expect(readRegisteredOperatorDeposit(selectors)).toEqual({
+      accountId: c.f.op.asset.accountId,
+      currency: 'XBB',
+      amount: '99',
+    });
     const fact = JSON.parse(
       JSON.parse(c.d.frame.events[1]!.canonicalPayload).operatingReceipt
         .factCanonicalPayload,

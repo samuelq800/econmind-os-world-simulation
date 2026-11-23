@@ -18,6 +18,30 @@ import {
   executeRegisteredC10Stage,
 } from './registered-c10-logistics-chain.js';
 type Driver = ReturnType<typeof createRegisteredFinalDriver>;
+
+export function readRegisteredOperatorDeposit(value: unknown) {
+  const selectors = row(value);
+  const funding = row(selectors.fundingAccount);
+  assert(
+    typeof funding.accountRef === 'string' &&
+      typeof funding.currency === 'string',
+  );
+  const positions = selectors.financialPositions;
+  assert(Array.isArray(positions) && positions.length === 1);
+  const position = row(positions[0]);
+  const account = row(position.account),
+    money = row(position.netDebitBalance);
+  assert.equal(account.accountId, funding.accountRef);
+  assert.equal(account.currency, funding.currency);
+  assert.equal(money.currency, funding.currency);
+  assert(typeof money.amount === 'string');
+  return {
+    accountId: funding.accountRef,
+    currency: funding.currency,
+    amount: money.amount,
+  };
+}
+
 export async function runRetainedC10Completion(input: {
   driver: Driver;
   marker: PostwarNativeReferenceMarker;
@@ -207,6 +231,10 @@ export async function runRetainedC10Completion(input: {
     for (const [i, o] of payment.orders.entries()) {
       const body = JSON.parse(String(row(o).rawText));
       assert.equal(body.purpose, 'DISTINCT_LOGISTICS_SERVICE_WORK_WAGE');
+      const beforeDeposit = readRegisteredOperatorDeposit(
+        row(report.before).selectors,
+      );
+      assert.equal(body.currency, beforeDeposit.currency);
       const amount = new WorldDecimal(body.amount);
       assert(amount.isPositive());
       await runStage('PAY_INPUTS', o, i);
@@ -216,13 +244,19 @@ export async function runRetainedC10Completion(input: {
     report.after = await snapshot();
     report.totalPaid = paid.toFixed();
     assert.equal(row(row(report.after).logistics).status, 'ALREADY_DELIVERED');
-    const balance = (v: unknown) => {
-      const ps = row(row(v).selectors).financialPositions;
-      assert(Array.isArray(ps) && ps.length === 1);
-      return new WorldDecimal(String(row(ps[0]).netDebitBalance));
-    };
+    const beforeDeposit = readRegisteredOperatorDeposit(
+      row(report.before).selectors,
+    );
+    const afterDeposit = readRegisteredOperatorDeposit(
+      row(report.after).selectors,
+    );
+    assert.equal(beforeDeposit.accountId, afterDeposit.accountId);
+    assert.equal(beforeDeposit.currency, afterDeposit.currency);
+    report.operatorDeposit = { before: beforeDeposit, after: afterDeposit };
     assert(
-      balance(report.before).minus(balance(report.after)).equals(paid),
+      new WorldDecimal(beforeDeposit.amount)
+        .minus(afterDeposit.amount)
+        .equals(paid),
       'C10_OPERATOR_BALANCE_EQUALS_ACTUAL_WAGES_PAID',
     );
     assert.equal(
