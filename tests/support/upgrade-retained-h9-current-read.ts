@@ -52,10 +52,12 @@ export async function applyRetainedH9ReadUpgrade(
   plan: Awaited<ReturnType<typeof readRetainedH9ReadUpgrade>>,
 ) {
   const snapshots: Record<string, unknown>[] = [];
+  // pg_node_tree stores parser byte offsets in proargdefaults. Compare its
+  // deparsed SQL expression while retaining every other catalog attribute.
   const inspect = async (signature: string) => {
     const rows = (
       await client.query(
-        "select p.prosrc, to_jsonb(p)-'prosrc' as metadata, pg_get_userbyid(p.proowner) as owner from pg_proc p where p.oid=to_regprocedure($1)",
+        "select p.prosrc, (to_jsonb(p)-'prosrc'-'proargdefaults') || jsonb_build_object('defaultExpressions',pg_get_expr(p.proargdefaults,0)) as metadata, pg_get_userbyid(p.proowner) as owner from pg_proc p where p.oid=to_regprocedure($1)",
         [signature],
       )
     ).rows;
