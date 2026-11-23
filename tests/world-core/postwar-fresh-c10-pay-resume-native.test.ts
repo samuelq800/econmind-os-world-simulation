@@ -99,6 +99,11 @@ describe.runIf(process.env.ECONMIND_FRESH_C10_PAY_RESUME === '1')(
       const plan = await installer.loadPostwarFreshInstallationPlan({
         sourceRoot: root,
         candidateSha: candidate,
+        includeOfflineSourcePolicy: formal.steps.some(
+          (step: { path: string }) =>
+            step.path ===
+            'database/proposals/postwar-runtime-source-read-policy.sql',
+        ),
       });
       assert.deepEqual(
         plan.steps.map((s: { path: string; sha256: string }) => ({
