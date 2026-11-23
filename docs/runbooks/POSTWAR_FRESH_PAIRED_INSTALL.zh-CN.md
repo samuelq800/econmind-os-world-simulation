@@ -118,3 +118,16 @@ pnpm exec vitest run tests/world-core/postwar-fresh-c10-pay-resume-native.test.t
 ```
 
 入口读取 `ECONMIND_FRESH_BUSINESS_RUN_ID`、`ECONMIND_FORMAL_COMPANION_ROOT`、`ECONMIND_REGISTERED_FINAL_COMPANION_SHA`、`ECONMIND_REGISTERED_FINAL_CANDIDATE_SHA`、`ECONMIND_RESUME_CHECKPOINT` 和 `ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR`。它逐项比较候选与原安装 SQL 的顺序和摘要，在新克隆中恢复原计时记录及工作回执，随后用已登记工资订单进行支付、交付和对账。`worked-c10-resume.json` 记录前后版本、账本、冷启动和页面刷新结果。测试退出时封存克隆并停止该测试容器。
+
+### 交付已提交后的页面复核
+
+如果已取得 PAY、DELIVER 回执且库存已转入可用，使用本轮已封存的交付检查点。沿用同一业务编号、双仓版本变量、配套目录和浏览器配置，设置新的证据目录及指向该检查点的 `ECONMIND_RESUME_CHECKPOINT`。在该隔离集群就绪后执行：
+
+```bash
+ECONMIND_FRESH_BUSINESS_READBACK_NATIVE=1 \
+ECONMIND_RESUMED_REGISTERED_NODE_NATIVE=1 \
+ECONMIND_REGISTERED_FINAL_NODE_NATIVE=1 \
+pnpm exec vitest run tests/world-core/postwar-fresh-business-readback-native.test.ts --maxWorkers=1
+```
+
+此入口从交付检查点建立单独副本，按原请求恢复回执，在冷启动的实际服务上刷新 Industry 和 Social 页面，并比较前后账本摘要。它复用原模拟时间。
