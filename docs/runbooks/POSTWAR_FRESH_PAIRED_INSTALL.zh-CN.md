@@ -105,3 +105,16 @@ pnpm exec vitest run tests/world-core/postwar-retained-c10-finite-clock-native.t
 核对 WORK 的劳动分配、PAY 的币种及借贷双方、DELIVER 的数量及库存归属，
 并通过受限席位刷新读回。若进程中止，先按本轮库的工单 ID 和回执核实提交状态，
 保留原现场及观测记录。
+
+### WORK 已提交、PAY 未受理时的隔离接续
+
+在本轮新装业务库的已封存副本上，先比对原请求、工作回执、工资订单登记、一次有限计时观测和安装收据。仅在检查点中已有 WORK FINAL、唯一工资订单、PAY 未入队，且没有 PAY 或 DELIVER 回执时使用此入口。由该测试集群的所有者启动对应容器，保留原模板的禁止连接状态。沿用本轮的业务编号、配套仓库路径及版本，设置最终 World SHA、工作完成时的检查点目录与全新的证据输出目录。
+
+```bash
+ECONMIND_FRESH_C10_PAY_RESUME=1 \
+ECONMIND_RESUMED_REGISTERED_NODE_NATIVE=1 \
+ECONMIND_REGISTERED_FINAL_NODE_NATIVE=1 \
+pnpm exec vitest run tests/world-core/postwar-fresh-c10-pay-resume-native.test.ts --maxWorkers=1
+```
+
+入口读取 `ECONMIND_FRESH_BUSINESS_RUN_ID`、`ECONMIND_FORMAL_COMPANION_ROOT`、`ECONMIND_REGISTERED_FINAL_COMPANION_SHA`、`ECONMIND_REGISTERED_FINAL_CANDIDATE_SHA`、`ECONMIND_RESUME_CHECKPOINT` 和 `ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR`。它逐项比较候选与原安装 SQL 的顺序和摘要，在新克隆中恢复原计时记录及工作回执，随后用已登记工资订单进行支付、交付和对账。`worked-c10-resume.json` 记录前后版本、账本、冷启动和页面刷新结果。测试退出时封存克隆并停止该测试容器。

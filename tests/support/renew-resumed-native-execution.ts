@@ -11,9 +11,10 @@ import type { restoreCommittedRegisteredCheckpoint } from './restore-completed-f
 export async function renewResumedNativeExecution(
   prepared: Awaited<ReturnType<typeof restoreCommittedRegisteredCheckpoint>>,
   evidencePath: string,
-  expectedSimTime: '0' | '1210' = '0',
+  expectedSimTime = '0',
 ) {
   assert.equal(process.env.ECONMIND_RESUMED_REGISTERED_NODE_NATIVE, '1');
+  assert.match(expectedSimTime, /^(?:0|[1-9]\d*)$/u);
   const {
     fixture: { marker, clone },
     descriptor,

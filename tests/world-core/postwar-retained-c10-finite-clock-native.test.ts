@@ -34,9 +34,12 @@ import {
   reconcileFreshC10Delivery,
 } from '../support/fresh-c10-business-checkpoint.js';
 import { findRetainedLogisticsBook } from '../support/retained-logistics-book.js';
-import { createRegisteredOfficeBrowserStages } from '../../tools/office-connection/registered-office-browser-stages.mjs';
 import { runRetainedC10Completion } from '../support/run-retained-c10-completion.js';
 import { wireColdError } from '../../tools/office-connection/native-mixed-cold-errors.mjs';
+import {
+  ledgerSql,
+  verifyDeliveredC10InBrowser,
+} from '../support/c10-business-ledger.js';
 const flag = process.env.ECONMIND_RETAINED_C10_FINITE_OBSERVATION_NATIVE;
 if (flag !== undefined && flag !== '1')
   throw Error('FINITE_NATIVE_FLAG_MUST_BE_1');
@@ -49,7 +52,7 @@ const required = (name: string) => {
 const root = path.resolve(import.meta.dirname, '../..');
 const sha = (v: string | Buffer) =>
   createHash('sha256').update(v).digest('hex');
-const ledgerSql = `select jsonb_build_object('head',(select jsonb_build_object('worldVersion',world_version::text,'eventSequence',event_sequence::text)from world_v2.world_head where world_id=$1),'commands',(select jsonb_agg(jsonb_build_array(command_id,command_fingerprint)order by command_id)from world_v2.command_submission where world_id=$1),'receipts',(select jsonb_agg(jsonb_build_array(command_id,world_version_after::text,outcome)order by command_id)from world_v2.command_receipt where world_id=$1),'events',(select jsonb_agg(jsonb_build_object('id',event_id,'fingerprint',event_fingerprint,'raw',canonical_payload)order by event_sequence)from world_v2.authoritative_event where world_id=$1),'financial',(select coalesce(jsonb_agg(jsonb_build_object('id',batch_id,'fingerprint',batch_fingerprint,'raw',canonical_payload)order by batch_id),'[]'::jsonb)from world_v2.financial_posting_batch where world_id=$1),'inventory',(select jsonb_agg(jsonb_build_object('id',posting_id,'fingerprint',posting_fingerprint,'raw',canonical_payload)order by posting_id)from world_v2.inventory_posting where world_id=$1))facts`;
+
 native('retained H6 finite observed clock and genuine C10 completion', () => {
   it('observes once, recovers six originals and executes only WORK/PAY/DELIVER', async () => {
     assert.equal(process.env.ECONMIND_REGISTERED_FINAL_NODE_NATIVE, '1');
@@ -583,37 +586,14 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
           book,
           row(report.c10),
         );
-        const deliver = d.originals.find(
-          (o) =>
-            o.request.commandType ===
-              'INDUSTRY_FIRST_DAY_LOGISTICS_EXECUTE_V1' &&
-            row(row(o.request.payload).operation).action === 'DELIVER',
-        );
-        assert(deliver);
-        const authSubject = (s.subjects as Record<string, string>).COUNTRY_10;
-        assert(authSubject, 'C10_REGISTERED_BROWSER_SUBJECT_REQUIRED');
-        const stages = await createRegisteredOfficeBrowserStages({
-          applicationOrigin: 'https://pages-test.example',
-          actualOrigin: d.origin(),
-          evidenceDir: path.join(out, 'c10-browser'),
-          readConfiguration: descriptor.configuration,
-          countryId: 'COUNTRY_10',
-          countryDisplayId: '10',
-          authSubject,
-          getAccessToken: () =>
-            'Bearer ' +
-            (s.signToken as (country: string) => string)('COUNTRY_10'),
+        report.c10ColdBrowser = await verifyDeliveredC10InBrowser({
+          d,
+          out,
+          head,
+          subjects: s.subjects,
+          configuration: descriptor.configuration,
+          signToken: s.signToken as (country: string) => string,
         });
-        try {
-          const page = await stages.open('industry');
-          await page.reloadRestore(deliver, { recover: false });
-          report.c10ColdBrowser = await page.recoverFinal({
-            expectedHead: head,
-            requireCurrent: true,
-          });
-        } finally {
-          await stages.close();
-        }
       }
       report.finalLedger = await ledger();
       assert.deepEqual(report.finalLedger, report.beforeRestart);

@@ -50,6 +50,8 @@ export async function runRetainedC10Completion(input: {
   evidencePath: string;
   ledgerSnapshot: () => Promise<unknown>;
   resumeCommittedWork?: true;
+  /** Recovery-only original already registered before an unaccepted PAY. */
+  registeredPayOrder?: { reference: string; rawText: string };
 }) {
   const d = input.driver;
   const books = d.originals.filter(
@@ -165,14 +167,20 @@ export async function runRetainedC10Completion(input: {
         orderRef = String(o.reference);
         stage.order = o;
         await save();
-        stage.publication = await publishRegisteredC10LogisticsOrder({
-          marker: input.marker,
-          database: input.database,
-          publisher: input.publisher,
-          rawText: String(o.rawText),
-          runId,
-          transferId,
-        });
+        if (input.registeredPayOrder) {
+          assert.equal(action, 'PAY_INPUTS');
+          assert.equal(o.reference, input.registeredPayOrder.reference);
+          assert.equal(o.rawText, input.registeredPayOrder.rawText);
+          stage.publication = 'EXISTING_REGISTERED_ORDER_READ_FROM_LIVE_REPLAY';
+        } else
+          stage.publication = await publishRegisteredC10LogisticsOrder({
+            marker: input.marker,
+            database: input.database,
+            publisher: input.publisher,
+            rawText: String(o.rawText),
+            runId,
+            transferId,
+          });
         // A publication error (including unknown COMMIT) stops here. Never
         // create a new order/reference to hide uncertain publication.
         await save();
@@ -195,7 +203,14 @@ export async function runRetainedC10Completion(input: {
         await save();
         // No resubmit/consume retry: only a receipt already committed can
         // resolve an acknowledgement-unknown execution.
-        const stored = await d.inspect(original.request.commandId);
+        let stored;
+        try {
+          stored = await d.inspect(original.request.commandId);
+        } catch (inspectError) {
+          stage.inspectionError = String(inspectError);
+          await save();
+          throw error;
+        }
         stage.uncertainStored = stored;
         await save();
         assert.equal(
@@ -228,6 +243,10 @@ export async function runRetainedC10Completion(input: {
         payment.orders.length > 0 &&
         payment.orders.length <= 256,
     );
+    if (input.registeredPayOrder) {
+      assert(input.resumeCommittedWork);
+      assert.equal(payment.orders.length, 1);
+    }
     for (const [i, o] of payment.orders.entries()) {
       const body = JSON.parse(String(row(o).rawText));
       assert.equal(body.purpose, 'DISTINCT_LOGISTICS_SERVICE_WORK_WAGE');
