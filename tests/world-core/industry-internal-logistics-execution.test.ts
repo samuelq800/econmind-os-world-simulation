@@ -1,6 +1,7 @@
 /** Tiny real Core calculations and full frames, TEST_ONLY principals/originals.
  * These tests make no native DB, admission, actor or production claim. */
 import { describe, it, expect } from 'vitest';
+import { reconstructPreparedFinancialPostingBatch } from '../../apps/world-worker/src/persistence/durable-v08-ledger-lineage-reader.js';
 import { readRegisteredOperatorDeposit } from '../support/run-retained-c10-completion.js';
 import { reconcileFreshC10Delivery } from '../support/fresh-c10-business-checkpoint.js';
 import { canonicalSerialize as serializeWorkerFrame } from '@econmind/core';
@@ -382,6 +383,36 @@ describe('independent internal logistics full Core frames and named handover', (
       isPriceOrExpense: false,
     });
     expect(fact.budgetReference.amount).not.toBe('1');
+  });
+  it('reconstructs the genuine PAY journal using its intent and verifies the separate supplied fingerprint', () => {
+    const { f, p } = chain();
+    const frame = decodePostwarBoundedReplayFrameData({
+      worldId: f.world,
+      fromHead: {
+        worldVersion: p.frame.transition.worldVersionBefore,
+        eventSequence: String(BigInt(p.frame.events[0]!.sequence) - 1n),
+      },
+      frame: JSON.parse(C.canonicalSerialize(p.frame)),
+    });
+    const batch = frame.financialPostingBatches[0]!;
+    const scope = {
+      command: frame.command,
+      transition: frame.transition,
+      sha256Hex: sha,
+    };
+    const reconstructed = reconstructPreparedFinancialPostingBatch({
+      ...scope,
+      batch,
+    });
+    expect(serializeWorkerFrame(reconstructed)).toEqual(
+      serializeWorkerFrame(batch),
+    );
+    expect(() =>
+      reconstructPreparedFinancialPostingBatch({
+        ...scope,
+        batch: { ...batch, fingerprint: 'sha256:' + '0'.repeat(64) },
+      }),
+    ).toThrow('Durable Financial Posting differs from reconstructed intent');
   });
   it('requires complete global replay before sealing delivery; copied states/views/frames cannot mint the token', () => {
     const c = chain();

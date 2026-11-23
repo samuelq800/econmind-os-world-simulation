@@ -33,7 +33,7 @@ import {
   readIndustryInternalLogisticsReplaySources,
 } from '@econmind/core/industry-internal-logistics-execution';
 import { readIndustryFirstDayWorkState } from '@econmind/core/industry-first-day-work';
-import { decodeDurableFinancialPostingBatch } from './durable-v08-ledger-lineage-reader.js';
+import { reconstructPreparedFinancialPostingBatch } from './durable-v08-ledger-lineage-reader.js';
 import { loadPostwarSourceContext } from '../preparation/postwar-source-context.js';
 import type { PostwarPhysicalSourceContext } from '../preparation/postwar-physical-service-receipt.js';
 import { readPostwarSocialRuntimeFinancialReplayBase } from '../runtime-preparation/social-runtime-connection.js';
@@ -553,22 +553,13 @@ export function createPostwarIndustryLogisticsRuntime(config: {
         return rebuilt;
       });
       const financialPostingBatches = draft.frame.financialPostingBatches.map(
-        (value) => {
-          const canonical = JSON.parse(canonicalSerialize(value)) as Record<
-            string,
-            unknown
-          >;
-          return decodeDurableFinancialPostingBatch({
+        (batch) =>
+          reconstructPreparedFinancialPostingBatch({
             command: c,
             transition: draft.frame.transition,
-            row: {
-              canonical_payload: canonicalSerialize(value),
-              causation_command_id: c.commandId,
-              fingerprint: canonical.fingerprint,
-            },
+            batch,
             sha256Hex: sha,
-          });
-        },
+          }),
       );
       const lease = parseWorldWriterLease({
           schemaVersion: 'world-writer-lease-v1',

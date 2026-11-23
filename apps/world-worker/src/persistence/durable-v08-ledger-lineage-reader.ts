@@ -469,6 +469,27 @@ export function decodeDurableFinancialPostingBatch(input: {
   return parseFinancialPosting(input);
 }
 
+/** Reconstruct a Core-prepared batch before persistence with the same
+ * separate payload and fingerprint fields as the durable writer. */
+export function reconstructPreparedFinancialPostingBatch(input: {
+  readonly command: CanonicalCommand;
+  readonly transition: AuthoritativeTransition;
+  readonly batch: unknown;
+  readonly sha256Hex: Sha256Hex;
+}): FinancialPostingBatch {
+  const posting = record(input.batch, 'Prepared Financial Posting');
+  return decodeDurableFinancialPostingBatch({
+    command: input.command,
+    transition: input.transition,
+    sha256Hex: input.sha256Hex,
+    row: {
+      canonical_payload: canonicalIntent(posting),
+      fingerprint: posting.fingerprint,
+      causation_command_id: input.command.commandId,
+    },
+  });
+}
+
 export interface DurableV08LedgerLineageSnapshot {
   readonly headEventSequence: string;
   readonly headWorldVersion: string;
