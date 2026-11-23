@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { wireColdError } from './native-mixed-cold-errors.mjs';
+import { registeredFinalNativePoolMax } from './registered-final-native-pool.mjs';
 if (process.env.ECONMIND_REGISTERED_FINAL_NODE_CHILD !== '1' || !process.send)
   throw Error('EXPLICIT_OWNED_REGISTERED_NODE_CHILD_REQUIRED');
 const requireApi = createRequire(
@@ -165,6 +166,7 @@ async function initialize(d) {
     ].includes(d.matchPublicationRole)
   )
     throw Error('SEPARATE_ACTUAL_SOCIAL_MATCH_PUBLISHER_REQUIRED');
+  const poolMax = registeredFinalNativePoolMax(d);
   const begin = performance.now();
   const pool = (role) => {
     if (!/^[a-z][a-z0-9_]{0,62}$/u.test(role))
@@ -177,7 +179,7 @@ async function initialize(d) {
         user: role,
         password: async () => '',
         ssl: false,
-        max: 1,
+        max: poolMax,
         connectionTimeoutMillis: 10000,
         idleTimeoutMillis: 1000,
       }),
@@ -537,6 +539,7 @@ async function initialize(d) {
     formalBinding: !!ports.formalBinding,
     consumerState: ports.runtime.consumer.state(),
     startupMs: performance.now() - begin,
+    poolMax,
     heapUsed: process.memoryUsage().heapUsed,
     rss: process.memoryUsage().rss,
     sourceEvidence,

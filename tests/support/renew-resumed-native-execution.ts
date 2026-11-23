@@ -11,6 +11,7 @@ import type { restoreCommittedRegisteredCheckpoint } from './restore-completed-f
 export async function renewResumedNativeExecution(
   prepared: Awaited<ReturnType<typeof restoreCommittedRegisteredCheckpoint>>,
   evidencePath: string,
+  expectedSimTime: '0' | '1210' = '0',
 ) {
   assert.equal(process.env.ECONMIND_RESUMED_REGISTERED_NODE_NATIVE, '1');
   const {
@@ -41,8 +42,8 @@ export async function renewResumedNativeExecution(
   assert.equal(original.seedFingerprint, marker.seedFingerprint);
   assert.equal(original.admissionRef, marker.admissionRef);
   assert.equal(original.controlMode, 'MANUAL_FINITE');
-  assert.equal(original.simTime, '0');
-  assert.equal(clock.simTime, '0');
+  assert.equal(original.simTime, expectedSimTime);
+  assert.equal(clock.simTime, expectedSimTime);
   assert.equal(
     original.clockSourceRef,
     descriptor.beneficialRent?.clockBindingRef,
