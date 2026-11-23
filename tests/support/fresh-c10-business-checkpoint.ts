@@ -109,29 +109,65 @@ export function reconcileFreshC10Delivery(
     );
     assert.equal(selected.length, 1);
     const batch = selected[0];
-    assert.equal(batch.legs.length, 4);
-    const asset = batch.legs.filter(
-      (leg: { account: { accountClass: string } }) =>
-        leg.account.accountClass === 'ASSET',
+    const legs = batch.legs as {
+      account: {
+        accountClass: string;
+        accountId: string;
+        ownerId: string;
+        currency: string;
+      };
+      direction: string;
+      counterpartyAccountId: string;
+      amount: { amount: string; currency: string };
+    }[];
+    assert.equal(legs.length, 6);
+    const leg = (accountClass: string, direction: string) => {
+      const matches = legs.filter(
+        (l) =>
+          l.account.accountClass === accountClass && l.direction === direction,
+      );
+      assert.equal(matches.length, 1);
+      return matches[0]!;
+    };
+    const expense = leg('EXPENSE', 'DEBIT'),
+      paid = leg('ASSET', 'CREDIT'),
+      payerLiability = leg('LIABILITY', 'DEBIT'),
+      payeeLiability = leg('LIABILITY', 'CREDIT'),
+      received = leg('ASSET', 'DEBIT'),
+      revenue = leg('REVENUE', 'CREDIT');
+    assert.equal(expense.account.ownerId, paid.account.ownerId);
+    assert.equal(revenue.account.ownerId, received.account.ownerId);
+    assert.notEqual(paid.account.ownerId, received.account.ownerId);
+    assert.equal(
+      payerLiability.account.ownerId,
+      payeeLiability.account.ownerId,
     );
-    const paid = asset.filter(
-      (leg: { direction: string }) => leg.direction === 'CREDIT',
+    assert.notEqual(
+      payerLiability.account.accountId,
+      payeeLiability.account.accountId,
     );
-    const received = asset.filter(
-      (leg: { direction: string }) => leg.direction === 'DEBIT',
-    );
-    assert.equal(paid.length, 1);
-    assert.equal(received.length, 1);
-    assert.notEqual(paid[0].account.accountId, received[0].account.accountId);
-    assert.deepEqual(paid[0].amount, received[0].amount);
-    assert.equal(paid[0].amount.currency, batch.settlementCurrency);
-    assert(new WorldDecimal(paid[0].amount.amount).isPositive());
+    for (const [left, right] of [
+      [expense, paid],
+      [payerLiability, payeeLiability],
+      [received, revenue],
+    ] as const) {
+      assert.equal(left.counterpartyAccountId, right.account.accountId);
+      assert.equal(right.counterpartyAccountId, left.account.accountId);
+    }
+    for (const l of legs) {
+      assert.equal(l.account.currency, batch.settlementCurrency);
+      assert.deepEqual(l.amount, paid.amount);
+    }
+    assert.equal(paid.amount.currency, batch.settlementCurrency);
+    assert(new WorldDecimal(paid.amount.amount).isPositive());
     return {
       commandId: stage.result.commandId,
       batchId: batch.batchId,
-      payer: paid[0].account.accountId,
-      recipient: received[0].account.accountId,
-      ...paid[0].amount,
+      payer: paid.account.accountId,
+      recipient: received.account.accountId,
+      payerBankLiability: payerLiability.account.accountId,
+      recipientBankLiability: payeeLiability.account.accountId,
+      ...paid.amount,
     };
   });
   assert(wages.length > 0);

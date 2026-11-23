@@ -1,6 +1,7 @@
 /** Tiny real Core calculations and full frames, TEST_ONLY principals/originals.
  * These tests make no native DB, admission, actor or production claim. */
 import { describe, it, expect } from 'vitest';
+import { reconcileFreshC10Delivery } from '../support/fresh-c10-business-checkpoint.js';
 import { canonicalSerialize as serializeWorkerFrame } from '@econmind/core';
 import * as C from '../../packages/core/src/index.js';
 import {
@@ -317,6 +318,35 @@ describe('independent internal logistics full Core frames and named handover', (
       JSON.parse(C.canonicalSerialize(c.p.frame.financialPostingBatches[0]))
         .legs,
     ).toHaveLength(6);
+    const payment = c.p.frame.financialPostingBatches[0]!,
+      stock = c.d.frame.inventoryPostings[0]!;
+    const audit = reconcileFreshC10Delivery(
+      {
+        financial: [{ raw: C.canonicalSerialize(payment) }],
+        inventory: [{ raw: C.canonicalSerialize(stock) }],
+      },
+      { request: { payload: { operation: c.f.book } } },
+      {
+        stages: [
+          {
+            action: 'PAY_INPUTS',
+            result: { commandId: payment.causationCommandId },
+          },
+          {
+            action: 'DELIVER',
+            result: { commandId: stock.causationCommandId },
+          },
+        ],
+        totalPaid: '1',
+      },
+    );
+    expect(audit.wages[0]).toMatchObject({
+      payer: c.f.op.asset.accountId,
+      recipient: c.f.hh.asset.accountId,
+      amount: '1',
+      currency: 'XBB',
+    });
+    expect(audit.delivery.to.delta).toEqual(c.f.request.quantity);
     const fact = JSON.parse(
       JSON.parse(c.d.frame.events[1]!.canonicalPayload).operatingReceipt
         .factCanonicalPayload,
