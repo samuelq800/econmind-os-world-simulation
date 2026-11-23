@@ -305,6 +305,8 @@ export async function createRegisteredFinalNodeSetup(input: {
       ...[
         'lock_finance_budget_current_authorization(text,uuid,text,text,text)',
         'lock_finance_budget_revoked_authorization(text,uuid,text,text)',
+        'lock_postwar_day_one_fx_original(text,text,text,text,timestamptz)',
+        'read_postwar_day_one_fx_committed_quote(text,text,text,text,text,text,text,text,text,text,text)',
         'lock_postwar_day_one_fx_current_authorization(text,uuid,text,text,text)',
         'lock_postwar_day_one_fx_revoked_authorization(text,uuid,text,text)',
         'lock_postwar_captain_current_authorization(text,uuid,text,text,text)',

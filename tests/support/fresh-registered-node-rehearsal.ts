@@ -77,7 +77,25 @@ export async function prepareFreshRegisteredNodeRehearsal(input: {
   let setup:
     Awaited<ReturnType<typeof createRegisteredFinalNodeSetup>> | undefined;
   try {
-    const ddl: unknown[] = [];
+    const ddl: unknown[] = input.formalInstallation
+      ? fixture.marker.installedArtifacts
+          .filter((entry) => entry.path.startsWith('database/proposals/'))
+          .map((entry) => ({
+            name: path.basename(entry.path, '.sql'),
+            sha256: entry.sha256,
+            status: 'DDL_COMMITTED',
+          }))
+      : [];
+    // Formal installation already committed these exact receipts before any
+    // source data; keep them available to ordinary checkpoint recovery.
+    await writeFile(
+      path.join(input.evidenceDirectory, 'setup-ddl.json'),
+      JSON.stringify(
+        { candidate: input.expectedCommit, entries: ddl },
+        null,
+        2,
+      ) + '\n',
+    );
     setup = await createRegisteredFinalNodeSetup({
       fixture,
       repositoryRoot: input.repositoryRoot,
