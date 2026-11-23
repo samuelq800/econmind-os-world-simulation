@@ -18,6 +18,7 @@ import {
   parseSocialEmploymentServiceCommand,
   bindAuthoritativeTransition,
   prepareSocialEmploymentServiceOperation,
+  resolveSocialEmploymentPhysicalServicePool,
   type CanonicalCommand,
   type AuthoritativeTransition,
   type DecisionResultHead,
@@ -314,24 +315,28 @@ export function createPostwarSocialMatchRuntime(configuration: {
     const offer = country.lifecycle.offers.find(
       (o) => o.positionId === plan.intent.positionId && o.state === 'ACTIVE',
     );
-    const body = source.physicalOriginalBodies.find(
+    const state = country.lifecycle.employment;
+    const physicalPoolId = resolveSocialEmploymentPhysicalServicePool(
+      state,
+      plan.intent.servicePoolId,
+      digest,
+    );
+    const bodies = source.physicalOriginalBodies.filter(
       (b) =>
         b.locationId === plan.intent.locationId &&
         b.dayIndex === parsed.intent.dueDayIndex &&
         b.pools.some(
-          (p) =>
-            p.poolId === plan.intent.servicePoolId &&
-            p.skill === plan.intent.skill,
+          (p) => p.poolId === physicalPoolId && p.skill === plan.intent.skill,
         ),
     );
-    if (!offer || !body)
-      invalid('actual funded offer/finite physical day source absent');
+    if (!offer || bodies.length !== 1)
+      invalid('actual funded offer/unique finite physical day source required');
+    const body = bodies[0]!;
     const readFacts: SocialEmploymentReadFacts = {
       ...source.validationReadFacts.facts,
       offer,
       simTime: command.simTime.toCanonicalValue(),
     };
-    const state = country.lifecycle.employment;
     const physical = assertSocialPhysicalAttemptEnvelope({
       command,
       state,
