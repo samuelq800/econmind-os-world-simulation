@@ -57,6 +57,8 @@ export interface PostwarNativeReferenceMarker {
     name: string;
     mountPath: '/var/lib/postgresql/data';
     ownershipNonce: string;
+    /** Formal fresh runs retain an owned local backing directory across stops. */
+    backingDirectory?: string;
   }>;
   image: string;
   socket: string;
@@ -163,6 +165,17 @@ async function owned(marker: PostwarNativeReferenceMarker) {
     volume.Labels?.['econmind.reference.nonce'] !== marker.ownershipNonce
   )
     throw Error('REFERENCE_PERSISTENT_VOLUME_OWNERSHIP_OR_MOUNT_CHANGED');
+  if (marker.pgDataStorage.backingDirectory !== undefined) {
+    const expected = '/tmp/econmind-install-pg-' + marker.ownershipNonce;
+    if (
+      marker.pgDataStorage.backingDirectory !== expected ||
+      volume.Driver !== 'local' ||
+      volume.Options?.type !== 'none' ||
+      volume.Options?.o !== 'bind' ||
+      volume.Options?.device !== expected
+    )
+      throw Error('REFERENCE_FORMAL_BACKING_DIRECTORY_CHANGED');
+  }
 }
 export async function loadPostwarNativeReferenceMarker(
   markerPath: string,
@@ -334,11 +347,19 @@ export async function createPostwarNativeReferenceDatabase(
     container = `econmind-postwar-reference-${nonce.slice(0, 8)}`,
     storageVolume = `econmind-postwar-reference-data-${nonce.slice(0, 8)}`,
     database = `postwar_reference_${nonce.replaceAll('-', '').slice(0, 12)}`;
+  // Only newly created formal-install fixtures use the larger local scratch
+  // filesystem. This remains a retained named volume, never tmpfs or a caller
+  // selected external directory; legacy fixtures keep their existing storage.
+  const backingDirectory = input.formalInstallation
+    ? '/tmp/econmind-install-pg-' + nonce
+    : undefined;
+  if (backingDirectory) await mkdir(backingDirectory, { mode: 0o700 });
   const pgDataStorage = Object.freeze({
     kind: 'DOCKER_NAMED_VOLUME' as const,
     name: storageVolume,
     mountPath: '/var/lib/postgresql/data' as const,
     ownershipNonce: nonce,
+    ...(backingDirectory ? { backingDirectory } : {}),
   });
   const socket = path.join(
       input.evidenceDirectory,
@@ -376,6 +397,18 @@ export async function createPostwarNativeReferenceDatabase(
       `econmind.reference.nonce=${nonce}`,
       '--label',
       'econmind.reference.classification=TEST_ONLY',
+      ...(backingDirectory
+        ? [
+            '--driver',
+            'local',
+            '--opt',
+            'type=none',
+            '--opt',
+            'o=bind',
+            '--opt',
+            'device=' + backingDirectory,
+          ]
+        : []),
       storageVolume,
     ],
     { maxBuffer: 1048576 },
