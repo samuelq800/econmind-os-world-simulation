@@ -127,6 +127,12 @@ export interface RegisteredOfficeBrowserSession {
       expectedStatus?: RegisteredOfficeBrowserState['status'];
     }>,
   ): Promise<RegisteredOfficeBrowserState>;
+  readSocialCurrentPages(
+    selection: Pick<
+      RegisteredSocialProgrammePlanSelection,
+      'expectedHead' | 'poolPageOffset' | 'positionPageOffset'
+    >,
+  ): Promise<RegisteredOfficeBrowserState>;
   recoverFinal(
     expectation?: Readonly<{
       expectedOutcome?: 'COMMITTED' | 'REJECTED';

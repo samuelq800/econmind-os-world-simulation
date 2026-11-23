@@ -955,6 +955,9 @@ export async function createRegisteredOfficeBrowserStages(input) {
       submitIndustryPowerFromPlanning,
       submitSocialEmploymentServiceCreateFromCurrent,
       submitSocialProgrammePlanFromCurrent,
+      readSocialCurrentPages(selection) {
+        return currentSocialPages(selection, true);
+      },
       async beginNextRequest({ expectedHead }) {
         live();
         assert.equal(retired, false);

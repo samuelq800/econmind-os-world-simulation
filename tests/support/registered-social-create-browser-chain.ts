@@ -409,7 +409,8 @@ export async function runRegisteredSocialCreateBrowserChain(input: {
     );
     if (fixture) {
       const after = await d.readHead();
-      const finalPositions = (await currentPages(d, 'positions', after))
+      const finalPositionPages = await currentPages(d, 'positions', after);
+      const finalPositions = finalPositionPages
         .flatMap((p) => array(p.body.rows))
         .filter((p) => p.positionId === fundedPositionId);
       assert.equal(finalPositions.length, 1);
@@ -455,6 +456,34 @@ export async function runRegisteredSocialCreateBrowserChain(input: {
           expectedHead: after,
           requireCurrent: true,
         });
+        await refreshed.beginNextRequest({ expectedHead: after });
+        const positionPage = finalPositionPages.find((p) =>
+          array(p.body.rows).some((r) => r.positionId === fundedPositionId),
+        );
+        const poolPage = (report.finalPools as Page[]).find((p) =>
+          array(p.body.rows).some((r) => r.poolId === childRow.poolId),
+        );
+        assert(positionPage && poolPage);
+        const current = await refreshed.readSocialCurrentPages({
+          expectedHead: after,
+          positionPageOffset: positionPage.offset,
+          poolPageOffset: poolPage.offset,
+        });
+        const browserPosition = array(current.runtimePage?.rows).filter(
+          (r) => r.positionId === fundedPositionId,
+        );
+        const browserPool = array(current.socialPoolsPage?.rows).filter(
+          (r) => r.poolId === childRow.poolId,
+        );
+        assert.deepEqual(browserPosition, finalPositions);
+        assert.deepEqual(browserPool, finalPool);
+        report.refreshedBrowser = {
+          position: browserPosition[0],
+          pool: browserPool[0],
+          positionPageOffset: positionPage.offset,
+          poolPageOffset: poolPage.offset,
+          head: after,
+        };
       } finally {
         await refreshed.close();
       }
