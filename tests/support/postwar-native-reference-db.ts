@@ -267,6 +267,11 @@ export async function createPostwarNativeReferenceDatabase(
     repositoryRoot: string;
     evidenceDirectory: string;
     seedFile: string;
+    formalInstallation?: Readonly<{
+      companionRoot: string;
+      companionSha: string;
+      worldSha: string;
+    }>;
     /** Fixed full-family DATA proof only, never custom validation/admission. */
     beneficialRentSource?: PreparedBeneficialHousingRentSource;
   }>,
@@ -279,6 +284,8 @@ export async function createPostwarNativeReferenceDatabase(
   const existingPath = path.join(input.evidenceDirectory, 'reference-db.json');
   const existingBytes = await readFile(existingPath, 'utf8').catch(() => null);
   if (existingBytes) {
+    if (input.formalInstallation)
+      throw Error('FORMAL_INSTALL_REQUIRES_EMPTY_NEW_DATABASE');
     const existing = await loadPostwarNativeReferenceMarker(existingPath);
     if (!existing.baselineSealed || existing.seedFile !== input.seedFile)
       throw Error('REFERENCE_EXISTING_INSTANCE_REQUIRES_REPAIR_NOT_REBUILD');
@@ -486,65 +493,90 @@ export async function createPostwarNativeReferenceDatabase(
         await data.query(
           `create role ${name} nologin noinherit nosuperuser nobypassrls nocreatedb nocreaterole noreplication`,
         );
-      const manifest = JSON.parse(
-        await readFile(
-          path.join(input.repositoryRoot, 'database/migrations/manifest.json'),
-          'utf8',
-        ),
-      ) as {
-        migrations: {
-          migration_id: string;
-          path: string;
-          sha256: string;
-          artifact_source_commit: string;
-          release_order: number;
-        }[];
-      };
-      if (manifest.migrations.length !== 23)
-        throw Error('REFERENCE_EXACT_23_MIGRATIONS_REQUIRED');
-      for (const migration of manifest.migrations) {
-        const bytes = await readFile(
-          path.join(input.repositoryRoot, migration.path),
-        );
-        const original = await run(
-          'git',
-          [
-            '--no-replace-objects',
-            'show',
-            `${migration.artifact_source_commit}:${migration.path}`,
-          ],
-          { cwd: input.repositoryRoot, encoding: 'buffer', maxBuffer: 1048576 },
-        );
-        if (hash(bytes) !== migration.sha256 || !bytes.equals(original.stdout))
-          throw Error(
-            'REFERENCE_MIGRATION_PROVENANCE_CHANGED:' + migration.migration_id,
+      await data.query(
+        'create role world_v2_postwar_offline_seed_reader nologin nosuperuser nobypassrls nocreatedb nocreaterole noreplication',
+      );
+      if (input.formalInstallation) {
+        const { installFormalSchemaIntoOwnedDatabase } =
+          await import('./formal-fresh-install-native.js');
+        const steps = await installFormalSchemaIntoOwnedDatabase({
+          ...input.formalInstallation,
+          pool: data,
+          evidenceDirectory: input.evidenceDirectory,
+          includeOfflineSourcePolicy: true,
+        });
+        artifacts.push(...steps.map(({ path, sha256 }) => ({ path, sha256 })));
+      } else {
+        const manifest = JSON.parse(
+          await readFile(
+            path.join(
+              input.repositoryRoot,
+              'database/migrations/manifest.json',
+            ),
+            'utf8',
+          ),
+        ) as {
+          migrations: {
+            migration_id: string;
+            path: string;
+            sha256: string;
+            artifact_source_commit: string;
+            release_order: number;
+          }[];
+        };
+        if (manifest.migrations.length !== 23)
+          throw Error('REFERENCE_EXACT_23_MIGRATIONS_REQUIRED');
+        for (const migration of manifest.migrations) {
+          const bytes = await readFile(
+            path.join(input.repositoryRoot, migration.path),
           );
-        await data.query(bytes.toString('utf8'));
-        await data.query(
-          'insert into world_v2.schema_release(migration_id,artifact_sha256,source_repo_commit,release_order) values($1,$2,$3,$4)',
-          [
-            migration.migration_id,
-            migration.sha256,
-            migration.artifact_source_commit,
-            migration.release_order,
-          ],
-        );
-        artifacts.push({ path: migration.path, sha256: migration.sha256 });
-      }
-      for (const file of [
-        'database/proposals/runtime-read-binding-storage.sql',
-        'database/proposals/current-authorization-writer-preparation.sql',
-      ]) {
-        const bytes = await readFile(
-          path.join(input.repositoryRoot, file),
-          'utf8',
-        );
-        await data.query(bytes);
-        artifacts.push({ path: file, sha256: hash(bytes) });
+          const original = await run(
+            'git',
+            [
+              '--no-replace-objects',
+              'show',
+              `${migration.artifact_source_commit}:${migration.path}`,
+            ],
+            {
+              cwd: input.repositoryRoot,
+              encoding: 'buffer',
+              maxBuffer: 1048576,
+            },
+          );
+          if (
+            hash(bytes) !== migration.sha256 ||
+            !bytes.equals(original.stdout)
+          )
+            throw Error(
+              'REFERENCE_MIGRATION_PROVENANCE_CHANGED:' +
+                migration.migration_id,
+            );
+          await data.query(bytes.toString('utf8'));
+          await data.query(
+            'insert into world_v2.schema_release(migration_id,artifact_sha256,source_repo_commit,release_order) values($1,$2,$3,$4)',
+            [
+              migration.migration_id,
+              migration.sha256,
+              migration.artifact_source_commit,
+              migration.release_order,
+            ],
+          );
+          artifacts.push({ path: migration.path, sha256: migration.sha256 });
+        }
+        for (const file of [
+          'database/proposals/runtime-read-binding-storage.sql',
+          'database/proposals/current-authorization-writer-preparation.sql',
+        ]) {
+          const bytes = await readFile(
+            path.join(input.repositoryRoot, file),
+            'utf8',
+          );
+          await data.query(bytes);
+          artifacts.push({ path: file, sha256: hash(bytes) });
+        }
       }
       await phase('PREFLIGHTING_ALL_ROLE_AND_PROPOSAL_DEPENDENCIES');
       await data.query(`create role ${roles.readerRole} login nosuperuser nobypassrls nocreatedb nocreaterole noreplication;
-        create role world_v2_postwar_offline_seed_reader nologin nosuperuser nobypassrls nocreatedb nocreaterole noreplication;
         grant world_v2_postwar_offline_seed_reader to ${roles.readerRole};
         create role ${roles.boundedReaderRole} login nosuperuser nobypassrls nocreatedb nocreaterole noreplication;
         create role ${roles.authorizationPublisherRole} nologin nosuperuser nobypassrls nocreatedb nocreaterole noreplication;
@@ -552,25 +584,29 @@ export async function createPostwarNativeReferenceDatabase(
         create role ${roles.registrarRole} login noinherit nosuperuser nobypassrls nocreatedb nocreaterole noreplication;
         grant usage on schema world_v2 to ${roles.readerRole};
         grant select on world_v2.world_head,world_v2.current_commit_authorization,world_v2.projection_entitlement,world_v2.runtime_read_seat,world_v2.runtime_opening_admission,world_v2.opening_seed,world_v2.authoritative_event,world_v2.command_submission,world_v2.inventory_posting,world_v2.financial_posting_batch,world_v2.read_projection to ${roles.readerRole}`);
-      const admissionSql =
-        'database/proposals/runtime-admission-publication.sql';
-      const admissionBytes = await readFile(
-        path.join(input.repositoryRoot, admissionSql),
-        'utf8',
-      );
-      await data.query(admissionBytes);
-      artifacts.push({ path: admissionSql, sha256: hash(admissionBytes) });
+      if (!input.formalInstallation) {
+        const admissionSql =
+          'database/proposals/runtime-admission-publication.sql';
+        const admissionBytes = await readFile(
+          path.join(input.repositoryRoot, admissionSql),
+          'utf8',
+        );
+        await data.query(admissionBytes);
+        artifacts.push({ path: admissionSql, sha256: hash(admissionBytes) });
+      }
       await data.query(
         `grant world_v2_admission_release to ${roles.registrarRole};grant usage on schema world_v2 to ${roles.admissionPublisherRole};grant execute on function world_v2.read_runtime_admission_publication_authorization(text),world_v2.lock_runtime_admission_publication(text,text,text),world_v2.publish_runtime_admission_publication(text,text,text),world_v2.read_runtime_admission_publication(text,text,text) to ${roles.admissionPublisherRole}`,
       );
-      const policy =
-          'database/proposals/postwar-runtime-source-read-policy.sql',
-        policyBytes = await readFile(
-          path.join(input.repositoryRoot, policy),
-          'utf8',
-        );
-      await data.query(policyBytes);
-      artifacts.push({ path: policy, sha256: hash(policyBytes) });
+      if (!input.formalInstallation) {
+        const policy =
+            'database/proposals/postwar-runtime-source-read-policy.sql',
+          policyBytes = await readFile(
+            path.join(input.repositoryRoot, policy),
+            'utf8',
+          );
+        await data.query(policyBytes);
+        artifacts.push({ path: policy, sha256: hash(policyBytes) });
+      }
       await phase('CURRENT_CORE_PARSE_AND_ACTUAL_OPERATING_SOURCE_VALIDATION');
       const sourceFile = await readFile(input.seedFile, 'utf8');
       const seed = parseOpeningSeed(JSON.parse(sourceFile), hash);
