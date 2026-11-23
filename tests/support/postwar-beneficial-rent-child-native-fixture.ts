@@ -93,6 +93,12 @@ export type PostwarBeneficialRentChildRehearsalInput = {
   /** Only this newly created disposable registered fixture. Keep its owned
    * cluster stopped and its clone sealed after all borrowers have drained. */
   retainOwnedCheckpointOnCleanup?: true;
+  /** Fresh companion installation only; never combined with a retained DB. */
+  formalInstallation?: Readonly<{
+    companionRoot: string;
+    companionSha: string;
+    worldSha: string;
+  }>;
 };
 /** Warm same-brand process: publishers only. It deliberately makes NO claim
  * about runtime modules that may already have been cached before the freeze. */
@@ -173,6 +179,10 @@ async function runChildRehearsal(
       (scope === 'REGISTERED_FIXTURE' &&
         input.retainOwnedCheckpointOnCleanup === true),
     'RETAIN_ONLY_NEW_OWNED_REGISTERED_FIXTURE',
+  );
+  must(
+    !input.formalInstallation || !referenceMarkerPath,
+    'FORMAL_INSTALL_REQUIRES_NEW_DATABASE_NOT_SEALED_REFERENCE',
   );
   const started = Date.now(),
     stages: object[] = [],
@@ -339,6 +349,9 @@ async function runChildRehearsal(
         evidenceDirectory: input.evidenceDirectory,
         seedFile: path.join(input.artifactDirectory, 'candidate-seed.json'),
         beneficialRentSource: token,
+        ...(input.formalInstallation
+          ? { formalInstallation: input.formalInstallation }
+          : {}),
       });
     }
     must(
@@ -350,8 +363,18 @@ async function runChildRehearsal(
     for (const name of REGISTERED_FINAL_CHILD_SOURCE_SQL_ORDER) {
       const file = 'database/proposals/' + name + '.sql';
       const sql = await readFile(path.join(input.repositoryRoot, file), 'utf8');
-      await clone.installer.query(sql);
-      installedSql.push({ path: file, sha256: sha(sql) });
+      const installed = marker.installedArtifacts.filter(
+        (item) => item.path === file,
+      );
+      if (input.formalInstallation) {
+        must(
+          installed.length === 1 && installed[0]!.sha256 === sha(sql),
+          'FORMAL_SOURCE_PROPOSAL_RECEIPT_MISSING_OR_CHANGED:' + name,
+        );
+      } else {
+        await clone.installer.query(sql);
+        installedSql.push({ path: file, sha256: sha(sql) });
+      }
     }
     const suffix = randomUUID().replaceAll('-', '').slice(0, 8),
       workerRole = 'fixture_rent_child_worker_' + suffix,

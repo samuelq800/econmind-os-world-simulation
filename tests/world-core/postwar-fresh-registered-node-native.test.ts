@@ -7,6 +7,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import { parseIndustryCommittedRunsCoverage } from '@econmind/core/postwar-industry-committed-runs-contract';
+import { createRegisteredOfficeBrowserStages } from '../../tools/office-connection/registered-office-browser-stages.mjs';
+import { findRetainedLogisticsBook } from '../support/retained-logistics-book.js';
 import { runFreshC10Prefix } from '../support/run-fresh-c10-prefix.js';
 import { restoreCompletedFreshH0 } from '../support/restore-completed-fresh-h0.js';
 import { prepareFreshIndustryH0 } from '../support/prepare-fresh-industry-h0.js';
@@ -39,12 +41,34 @@ native('fresh actual-source registered Node and shipped browser', () => {
     );
     const manifestFile = required('ECONMIND_FRESH_SOURCE_MANIFEST');
     assert.match(expectedCommit, /^[a-f0-9]{40}$/u);
+    const formalInstallation =
+      process.env.ECONMIND_FORMAL_FRESH_INSTALL === '1'
+        ? {
+            companionRoot: required('ECONMIND_FORMAL_COMPANION_ROOT'),
+            companionSha: required('ECONMIND_REGISTERED_FINAL_COMPANION_SHA'),
+            worldSha: expectedCommit,
+          }
+        : undefined;
+    if (formalInstallation)
+      assert.equal(
+        process.env.ECONMIND_FRESH_C10_PREFIX,
+        '1',
+        'FORMAL_BOOK_CHAIN_REQUIRED',
+      );
+    assert(
+      !formalInstallation ||
+        (!process.env.ECONMIND_FRESH_COMPLETED_H0 &&
+          !process.env.ECONMIND_FRESH_REFERENCE_MARKER),
+      'FORMAL_FRESH_INSTALL_FORBIDS_RETAINED_DATABASE_INPUT',
+    );
     assert(evidenceDirectory.startsWith('/workspace/.cloud-setup/evidence/'));
     await mkdir(evidenceDirectory, { recursive: true });
     const report: Record<string, unknown> = {
       classification:
         'NEW_ACTUAL_SOURCE_ISOLATED_REHEARSAL_NOT_H3_OR_PRODUCTION',
       candidate: expectedCommit,
+      companion: formalInstallation?.companionSha ?? 'NOT_SELECTED',
+      formalInstallation: !!formalInstallation,
       status: 'RUNNING',
       social: 'NOT_RUN',
       browserReadback: 'NOT_RUN',
@@ -85,6 +109,10 @@ native('fresh actual-source registered Node and shipped browser', () => {
             evidenceDirectory,
             manifestFile,
             expectedCommit,
+            ...(formalInstallation ? { formalInstallation } : {}),
+            ...(process.env.ECONMIND_FRESH_C10_PREFIX === '1'
+              ? { includeC10Industry: true as const }
+              : {}),
             ...(process.env.ECONMIND_FRESH_REFERENCE_MARKER
               ? {
                   referenceMarkerPath:
@@ -202,6 +230,83 @@ native('fresh actual-source registered Node and shipped browser', () => {
         readConfiguration,
         getAccessToken: () => 'Bearer ' + s.signToken('COUNTRY_02'),
       };
+      if (formalInstallation) {
+        assert(
+          'policies' in s && 'selectors' in s,
+          'FRESH_SOURCE_SETUP_REQUIRED',
+        );
+        const suffix = randomUUID().replaceAll('-', '').toUpperCase();
+        const policy = s.policies.COUNTRY_01;
+        const envelope = await d.makeRequest({
+          countryId: 'COUNTRY_01',
+          officeId: 'FINANCE',
+          commandType: 'CORE_FINANCE_BUDGET_APPROPRIATION_V1',
+          commandId: 'FORMAL_FINANCE_' + suffix,
+          idempotencyKey: 'FORMAL_FINANCE_KEY_' + suffix,
+          payload: {
+            operation: 'SET_ENVELOPE',
+            scope: {
+              worldId: f.marker.worldId,
+              countryId: 'COUNTRY_01',
+              entityRef: policy.governmentEntityId,
+              envelopeRef: policy.envelopeRef,
+              effectivePeriodRef: policy.effectivePeriodRef,
+            },
+            currency: policy.currency,
+            amount: '1000',
+            envelopeRevisionRef: 'FORMAL_ENVELOPE_' + suffix,
+            lineRef: null,
+            revisionRef: 'FORMAL_ENVELOPE_' + suffix,
+            predecessorRevisionRef: null,
+          },
+        });
+        const execute = async (
+          original: Awaited<ReturnType<typeof d.makeRequest>>,
+          financialBatches: number,
+          financialLegs: number,
+        ) => {
+          const fingerprint = await d.submit(original);
+          const actual = await d.consume(original.request.commandId, {
+            countryId: original.request.countryId,
+            commandType: original.request.commandType,
+            fingerprint,
+            financialBatches,
+            financialLegs,
+            inventoryPostings: 0,
+          });
+          await d.recover(original, { duplicateProbe: false });
+          return { original, actual };
+        };
+        report.finance = await execute(envelope, 0, 0);
+        await save();
+        const fx = row(await d.rpc('FX_SELECTORS'));
+        const quote = row(fx.quote);
+        assert.equal(quote.worldId, f.marker.worldId);
+        assert.equal(quote.seedFingerprint, f.marker.seedFingerprint);
+        assert.equal(quote.countryId, 'COUNTRY_01');
+        const asset = row(
+          row(s.selectors.COUNTRY_01.capacity.treasury).assetAccount,
+        );
+        const exchange = await d.makeRequest({
+          countryId: 'COUNTRY_01',
+          officeId: 'FINANCE',
+          commandType: 'POSTWAR_DAY_ONE_TREASURY_FX_SPOT_V1',
+          commandId: 'FORMAL_FX_' + suffix,
+          idempotencyKey: 'FORMAL_FX_KEY_' + suffix,
+          payload: {
+            schemaVersion: 'postwar-day-one-treasury-fx-command-v1',
+            quoteRef: String(quote.quoteRef),
+            payerTreasuryAccountId: String(asset.accountId),
+            payerGcuAccountId: String(fx.governmentGcuAccountId),
+            dealerGcuAccountId: String(quote.dealerGcuAccountId),
+            localAmount: '100',
+            localCurrency: String(quote.localCurrency),
+            expectedQuoteSha256: String(quote.quoteSha256),
+          },
+        });
+        report.fx = await execute(exchange, 2, 6);
+        await save();
+      }
       report.social = await runRegisteredSocialCreateBrowserChain({
         driver: d,
         evidencePath: path.join(evidenceDirectory, 'social-browser.json'),
@@ -273,6 +378,12 @@ native('fresh actual-source registered Node and shipped browser', () => {
           worldId: f.marker.worldId,
           evidencePath: path.join(evidenceDirectory, 'c10-prefix.json'),
         });
+        const book = findRetainedLogisticsBook(d.originals);
+        report.bookLookup = {
+          commandId: book.request.commandId,
+          actual: await d.inspect(book.request.commandId),
+          lookupOnly: true,
+        };
         await save();
       }
       const recoveryHead = await d.readHead();
@@ -281,6 +392,55 @@ native('fresh actual-source registered Node and shipped browser', () => {
       report.secondColdStart = await d.launch(descriptor);
       expect(await s.counts()).toEqual(before);
       expect(await d.readHead()).toEqual(recoveryHead);
+      if (formalInstallation) {
+        report.coldFinalRecovery = [];
+        for (const original of d.originals) {
+          const actual = await d.recover(original, { duplicateProbe: false });
+          (report.coldFinalRecovery as unknown[]).push(actual);
+        }
+        const finance = await d.post(
+          '/v1/postwar-office-runtime',
+          {
+            schemaVersion: 'postwar-office-runtime-read-v1',
+            requestId: randomUUID(),
+            operation: 'READ_CURRENT_OFFICE_OPENING',
+            officeId: 'FINANCE',
+            dataset: 'ledger-balances',
+            page: { offset: 0, limit: 25 },
+          },
+          'COUNTRY_01',
+        );
+        assert.equal(finance.status, 200);
+        assert.equal(finance.body.ok, true);
+        assert.equal(
+          row(finance.body.source).worldVersion,
+          recoveryHead.worldVersion,
+        );
+        report.coldFinanceRead = finance;
+        const socialOriginal = d.originals.find(
+          (original) =>
+            original.request.commandType ===
+            'CORE_SOCIAL_EMPLOYMENT_SERVICE_CREATE_V1',
+        );
+        assert(socialOriginal, 'FORMAL_COMMITTED_SOCIAL_CREATE_REQUIRED');
+        const coldStages = await createRegisteredOfficeBrowserStages({
+          ...common,
+          actualOrigin: d.origin(),
+          evidenceDir: path.join(evidenceDirectory, 'cold-social-browser'),
+        });
+        try {
+          const page = await coldStages.open('social');
+          await page.reloadRestore(socialOriginal, { recover: false });
+          await page.recoverFinal({
+            expectedHead: recoveryHead,
+            requireCurrent: true,
+          });
+          report.coldSocialBrowser = 'COMMITTED_CREATE_F5_FINAL_CURRENT_PASSED';
+        } finally {
+          await coldStages.close();
+        }
+        assert.deepEqual(await s.counts(), before);
+      }
       report.coldRecovery = await runRegisteredTradeCbReadbackBrowserProbe({
         ...common,
         apiBaseURL: d.origin(),
@@ -290,12 +450,30 @@ native('fresh actual-source registered Node and shipped browser', () => {
           'cold-browser-readback-failure.json',
         ),
       });
-      assert.equal(
-        row(report.social).status,
-        'CREATE_PLAN_MATCH_ACTUAL_FINAL_PASSED',
-        'SOCIAL_PARTIAL_OR_NOT_RUN_CANNOT_PASS_FULL_FINITE_CHAIN',
-      );
-      report.status = 'PASSED_SCOPED_C2_SOCIAL_CB_TRADE_NOT_ALL_OFFICES';
+      if (formalInstallation) {
+        const social = row(report.social);
+        assert(
+          social.status === 'CREATE_PLAN_MATCH_ACTUAL_FINAL_PASSED' ||
+            (social.status === 'CREATE_PASSED_PLAN_MATCH_NOT_RUN' &&
+              social.actualMatchingVacancies === 0 &&
+              social.reason ===
+                'NO_ACTUAL_SAME_LOCATION_SKILL_VACANT_POSITION'),
+          'FORMAL_SOCIAL_CREATE_F5_AND_ACTUAL_VACANCY_RESULT_REQUIRED',
+        );
+        report.socialMatch =
+          social.status === 'CREATE_PLAN_MATCH_ACTUAL_FINAL_PASSED'
+            ? 'PASSED'
+            : 'NOT_RUN_ZERO_ACTUAL_MATCHING_VACANCIES';
+      } else {
+        assert.equal(
+          row(report.social).status,
+          'CREATE_PLAN_MATCH_ACTUAL_FINAL_PASSED',
+          'SOCIAL_PARTIAL_OR_NOT_RUN_CANNOT_PASS_FULL_FINITE_CHAIN',
+        );
+      }
+      report.status = formalInstallation
+        ? 'PASSED_FORMAL_FRESH_FINANCE_FX_SOCIAL_BROWSER_COLD_RECOVERY'
+        : 'PASSED_SCOPED_C2_SOCIAL_CB_TRADE_NOT_ALL_OFFICES';
     } catch (error) {
       failures.push(error);
       report.status = 'FAILED';

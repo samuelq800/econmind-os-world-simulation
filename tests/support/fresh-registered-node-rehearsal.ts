@@ -25,8 +25,20 @@ export async function prepareFreshRegisteredNodeRehearsal(input: {
   referenceMarkerPath?: string;
   /** Explicit TEST_ONLY C10 acceptance; default remains C1/C2. */
   includeC10Industry?: true;
+  /** Consume the formal companion plan in a new empty database. */
+  formalInstallation?: Readonly<{
+    companionRoot: string;
+    companionSha: string;
+    worldSha: string;
+  }>;
 }) {
   assert.equal(process.env.ECONMIND_REGISTERED_FINAL_NODE_NATIVE, '1');
+  assert(
+    !input.formalInstallation || !input.referenceMarkerPath,
+    'FORMAL_INSTALL_CANNOT_REUSE_EXISTING_DATABASE',
+  );
+  if (input.formalInstallation)
+    assert.equal(input.formalInstallation.worldSha, input.expectedCommit);
   const preflight = await inspectFreshRehearsalStartup(input);
   assert.equal(
     preflight.status,
@@ -52,6 +64,9 @@ export async function prepareFreshRegisteredNodeRehearsal(input: {
     evidenceDirectory: path.join(input.evidenceDirectory, 'pg'),
     artifactDirectory: path.dirname(input.manifestFile),
     retainOwnedCheckpointOnCleanup: true as const,
+    ...(input.formalInstallation
+      ? { formalInstallation: input.formalInstallation }
+      : {}),
   };
   const fixture = input.referenceMarkerPath
     ? await createPostwarBeneficialRentChildFromSealedReference(
@@ -135,23 +150,41 @@ export async function prepareFreshRegisteredNodeRehearsal(input: {
     }>(
       "select to_regclass('world_v2.postwar_social_employment_creation_licence')::text present",
     );
-    assert.equal(
-      absence.rows[0]?.present,
-      null,
-      'FRESH_SOCIAL_SUPPLEMENT_ONLY',
-    );
-    receipt.supplement = {
-      status: 'COMMIT_RESULT_UNKNOWN',
-      path: supplement,
-      sha256: sha(sql),
-    };
-    await save();
-    await fixture.clone.installer.query(sql);
-    receipt.supplement = {
-      status: 'COMMITTED',
-      path: supplement,
-      sha256: sha(sql),
-    };
+    if (input.formalInstallation) {
+      const installed = fixture.marker.installedArtifacts.filter(
+        (item) => item.path === supplement,
+      );
+      assert.equal(installed.length, 1, 'FORMAL_SOCIAL_SUPPLEMENT_RECEIPT');
+      assert.equal(installed[0]!.sha256, sha(sql));
+      assert.equal(
+        absence.rows[0]?.present,
+        'world_v2.postwar_social_employment_creation_licence',
+        'FORMAL_SOCIAL_SUPPLEMENT_MUST_ALREADY_EXIST',
+      );
+      receipt.supplement = {
+        status: 'ALREADY_INSTALLED_BY_FORMAL_PLAN_SHA_VERIFIED',
+        path: supplement,
+        sha256: sha(sql),
+      };
+    } else {
+      assert.equal(
+        absence.rows[0]?.present,
+        null,
+        'FRESH_SOCIAL_SUPPLEMENT_ONLY',
+      );
+      receipt.supplement = {
+        status: 'COMMIT_RESULT_UNKNOWN',
+        path: supplement,
+        sha256: sha(sql),
+      };
+      await save();
+      await fixture.clone.installer.query(sql);
+      receipt.supplement = {
+        status: 'COMMITTED',
+        path: supplement,
+        sha256: sha(sql),
+      };
+    }
     await save();
     const publisher = new Pool({
       host: fixture.marker.socket,
