@@ -16,6 +16,7 @@ function page() {
             rootTargets: [
               {
                 poolId: 'actual-pool',
+                skill: 'MEDIUM',
                 locationId: 'actual-location',
                 capacitySlots: '2',
                 usedSlots: '0',
@@ -48,6 +49,22 @@ describe('finite native request selection from actual authorized page DATA, not 
       sourceVersion: 'sha256:' + 'a'.repeat(64),
       poolPageOffset: 25,
     });
+  });
+  it('uses a licensed pool with the same admitted wage location and skill', () => {
+    const frozen = page();
+    const wage = { locationId: 'actual-location', skill: 'MEDIUM' };
+    expect(selectRegisteredSocialCreation([frozen], wage)?.servicePoolId).toBe(
+      'actual-pool',
+    );
+    expect(
+      selectRegisteredSocialCreation([frozen], { ...wage, skill: 'HIGH' }),
+    ).toBeNull();
+    expect(
+      selectRegisteredSocialCreation([frozen], {
+        ...wage,
+        locationId: 'other',
+      }),
+    ).toBeNull();
   });
   it.each([
     'no-free-slot',

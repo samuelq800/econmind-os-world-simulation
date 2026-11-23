@@ -4,6 +4,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
+import type { Pool } from 'pg';
+import { SELECT_POSTWAR_COUNTRY_VACANCY_SOURCE } from './postwar-social-country-source-selection.js';
 import type { AuthenticatedOfficeCommandRequestDto } from '@econmind/core/authenticated-office-command-contract';
 import { createRegisteredOfficeBrowserStages } from '../../tools/office-connection/registered-office-browser-stages.mjs';
 import type { RegisteredOfficeBrowserStageInput } from '../../tools/office-connection/registered-office-browser-stages.mjs';
@@ -29,7 +31,10 @@ const array = (v: unknown): Record<string, unknown>[] => {
   assert(Array.isArray(v));
   return v.map(row);
 };
-export function selectRegisteredSocialCreation(pages: readonly Page[]) {
+export function selectRegisteredSocialCreation(
+  pages: readonly Page[],
+  wage?: Record<string, unknown>,
+) {
   for (const p of pages) {
     const source = row(p.body.source),
       options = row(source.currentEmploymentServiceCreationOptions);
@@ -48,6 +53,9 @@ export function selectRegisteredSocialCreation(pages: readonly Page[]) {
         uint(target.reservedSlots);
       assert(free >= 0n);
       if (
+        (!wage ||
+          (target.locationId === wage.locationId &&
+            target.skill === wage.skill)) &&
         free > 0n &&
         uint(target.actualUnemployedCount) > 0n &&
         array(data.usageLicences).some(
@@ -132,6 +140,12 @@ export async function currentPages(
 export async function runRegisteredSocialCreateBrowserChain(input: {
   driver: Driver;
   browserInput: RegisteredOfficeBrowserStageInput;
+  fundedVacancyFixture?: {
+    database: Pick<Pool, 'query'>;
+    worldId: string;
+    seedFingerprint: string;
+    admissionRef: string;
+  };
   evidencePath: string;
 }) {
   const d = input.driver,
@@ -162,11 +176,80 @@ export async function runRegisteredSocialCreateBrowserChain(input: {
     return actual;
   };
   try {
+    const fixture = input.fundedVacancyFixture;
+    let fundedPositionId: string | undefined,
+      wage: Record<string, unknown> | undefined;
+    if (fixture) {
+      // The installer selects locators from a digest-checked admitted slice.
+      // Normal HTTP intake and the sole consumer perform all economic writes.
+      const found = await fixture.database.query(
+        SELECT_POSTWAR_COUNTRY_VACANCY_SOURCE,
+        [fixture.worldId, 'COUNTRY_02'],
+      );
+      assert.equal(
+        found.rowCount,
+        1,
+        'FUNDED_WAGE_AND_MATCHING_JOBSEEKER_REQUIRED',
+      );
+      const source = row(found.rows[0]);
+      assert.equal(source.seed_fingerprint, fixture.seedFingerprint);
+      assert.equal(source.admission_ref, fixture.admissionRef);
+      wage = row(source.wage);
+      const initialPages = await currentPages(
+        d,
+        'service-pools',
+        await d.readHead(),
+      );
+      const root = selectRegisteredSocialCreation(initialPages, wage);
+      assert(root, 'LICENSED_ROOT_WITH_MATCHING_SEARCHING_WORKER_REQUIRED');
+      const id = randomUUID().replaceAll('-', '').toUpperCase();
+      fundedPositionId = 'FORMAL_SOCIAL_POSITION_' + id;
+      const offer = await d.makeRequest({
+        countryId: 'COUNTRY_02',
+        officeId: 'SOCIAL',
+        commandType: 'CORE_SOCIAL_EMPLOYMENT_POSITION_OFFER_CREATE_V1',
+        commandId: 'FORMAL_SOCIAL_OFFER_' + id,
+        idempotencyKey: 'FORMAL_SOCIAL_OFFER_KEY_' + id,
+        payload: {
+          schemaVersion: 'social-employment-position-offer-create-v1',
+          positionId: fundedPositionId,
+          locationId: text(wage.locationId),
+          skill: text(wage.skill),
+          publicService: text(wage.classificationId),
+          occupation: text(wage.occupation),
+          requiredCount: '1',
+          wageScheduleRef: text(wage.positionId),
+          fundingAccountId: text(row(source.funding).accountRef),
+          coverageDays: '1',
+        },
+      });
+      const fingerprint = await d.submit(offer);
+      const actual = await d.consume(offer.request.commandId, {
+        countryId: 'COUNTRY_02',
+        commandType: offer.request.commandType,
+        fingerprint,
+        financialBatches: 0,
+        financialLegs: 0,
+        inventoryPostings: 0,
+      });
+      await d.recover(offer, { duplicateProbe: false });
+      stages.push({
+        stage: 'FUNDED_VACANCY_COMMITTED',
+        sourceDigest: source.scope_sha256,
+        rootPoolId: root.servicePoolId,
+        wage,
+        funding: source.funding,
+        offer,
+        actual,
+      });
+      await save();
+    }
     const head = await d.readHead(),
       pools = await currentPages(d, 'service-pools', head),
-      selected = selectRegisteredSocialCreation(pools);
+      selected = selectRegisteredSocialCreation(pools, wage);
     report.currentCreationSources = pools;
     if (!selected) {
+      assert(!fixture, 'FORMAL_CREATION_SOURCE_REQUIRED');
       report.status = 'NOT_RUN';
       report.reason =
         'NO_ACTUAL_LICENSED_T0_FREE_ROOT_POOL_AND_UNEMPLOYED_PERSON';
@@ -238,6 +321,7 @@ export async function runRegisteredSocialCreateBrowserChain(input: {
       array(page.body.rows)
         .filter(
           (p) =>
+            (!fundedPositionId || p.positionId === fundedPositionId) &&
             p.countryId === 'COUNTRY_02' &&
             p.locationId === childRow.locationId &&
             p.skill === childRow.skill &&
@@ -248,6 +332,7 @@ export async function runRegisteredSocialCreateBrowserChain(input: {
     report.child = child;
     report.actualMatchingVacancies = positions.length;
     if (!positions.length) {
+      assert(!fixture, 'COMMITTED_FUNDED_VACANCY_MUST_BE_VISIBLE');
       report.status = 'CREATE_PASSED_PLAN_MATCH_NOT_RUN';
       report.reason = 'NO_ACTUAL_SAME_LOCATION_SKILL_VACANT_POSITION';
       await save();
@@ -322,6 +407,67 @@ export async function runRegisteredSocialCreateBrowserChain(input: {
       'service-pools',
       await d.readHead(),
     );
+    if (fixture) {
+      const after = await d.readHead();
+      const finalPositions = (await currentPages(d, 'positions', after))
+        .flatMap((p) => array(p.body.rows))
+        .filter((p) => p.positionId === fundedPositionId);
+      assert.equal(finalPositions.length, 1);
+      assert.equal(chosen.position.employedCount, '0');
+      assert.equal(finalPositions[0]!.requiredCount, '1');
+      assert.equal(finalPositions[0]!.employedCount, '1');
+      const finalPool = (report.finalPools as Page[])
+        .flatMap((p) => array(p.body.rows))
+        .filter((p) => p.poolId === childRow.poolId);
+      assert.equal(finalPool.length, 1);
+      assert.equal(finalPool[0]!.reservedSlots, '0');
+      assert.equal(
+        uint(finalPool[0]!.usedSlots),
+        uint(childRow.usedSlots) + 1n,
+      );
+      const events = await fixture.database.query(
+        `select event_type,canonical_payload::jsonb->'result' as result
+           from world_v2.authoritative_event where world_id=$1
+            and ((causation_command_id=$2 and event_type='SOCIAL_EMPLOYMENT_SERVICE_PLANNED_V1')
+              or (causation_command_id=$3 and event_type='SOCIAL_JOB_MATCH_SETTLED_V1'))
+          order by event_sequence`,
+        [fixture.worldId, planOriginal.request.commandId, match.commandId],
+      );
+      assert.deepEqual(
+        events.rows.map((e) => e.event_type),
+        ['SOCIAL_EMPLOYMENT_SERVICE_PLANNED_V1', 'SOCIAL_JOB_MATCH_SETTLED_V1'],
+      );
+      const planned = row(events.rows[0]!.result),
+        result = row(events.rows[1]!.result);
+      assert.equal(
+        uint(planned.remainingUnemployed),
+        uint(result.remainingUnemployed) + 1n,
+      );
+      assert.equal(result.servicePoolId, childRow.poolId);
+      assert.equal(result.positionId, fundedPositionId);
+      assert.equal(result.matched, '1');
+      assert.equal(result.remainingVacancies, '0');
+      assert.equal(result.planCommandId, planOriginal.request.commandId);
+      const refreshed = await browsers.open('social');
+      try {
+        await refreshed.reloadRestore(planOriginal, { recover: false });
+        await refreshed.recoverFinal({
+          expectedHead: after,
+          requireCurrent: true,
+        });
+      } finally {
+        await refreshed.close();
+      }
+      stages.push({
+        stage: 'POSITIVE_MATCH_AND_POST_MATCH_BROWSER_REFRESH',
+        planned,
+        before: chosen.position,
+        after: finalPositions[0],
+        pool: finalPool[0],
+        result,
+        head: after,
+      });
+    }
     report.status = 'CREATE_PLAN_MATCH_ACTUAL_FINAL_PASSED';
     report.head = await d.readHead();
     await save();
