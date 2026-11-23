@@ -29,6 +29,12 @@ import {
   recoverRetainedSocialApplication,
 } from '../support/run-retained-social-application.js';
 import { probeRetainedFxQuotes } from '../support/probe-retained-fx-quotes.js';
+import {
+  verifyFreshC10BusinessCheckpoint,
+  reconcileFreshC10Delivery,
+} from '../support/fresh-c10-business-checkpoint.js';
+import { findRetainedLogisticsBook } from '../support/retained-logistics-book.js';
+import { createRegisteredOfficeBrowserStages } from '../../tools/office-connection/registered-office-browser-stages.mjs';
 import { runRetainedC10Completion } from '../support/run-retained-c10-completion.js';
 import { wireColdError } from '../../tools/office-connection/native-mixed-cold-errors.mjs';
 const flag = process.env.ECONMIND_RETAINED_C10_FINITE_OBSERVATION_NATIVE;
@@ -79,8 +85,62 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
     let closedPreparation:
       { marker: PostwarNativeReferenceMarker; database: string } | undefined;
     const failures: unknown[] = [];
+    let startedContainer: string | undefined;
     await save();
     try {
+      const fresh =
+        process.env.ECONMIND_FRESH_C10_COMPLETION === '1'
+          ? await verifyFreshC10BusinessCheckpoint({
+              checkpoint,
+              candidate,
+              companion: required('ECONMIND_REGISTERED_FINAL_COMPANION_SHA'),
+              businessRunId: required('ECONMIND_FRESH_BUSINESS_RUN_ID'),
+            })
+          : undefined;
+      if (fresh) {
+        report.businessRunId = required('ECONMIND_FRESH_BUSINESS_RUN_ID');
+        report.companion = required('ECONMIND_REGISTERED_FINAL_COMPANION_SHA');
+        report.checkpoint = {
+          directory: checkpoint,
+          head: fresh.head,
+          counts: fresh.counts,
+          ownershipNonce: fresh.marker.ownershipNonce,
+          prefix: fresh.prefix,
+        };
+        const docker = promisify(execFile);
+        const container = fresh.marker.ownedContainer;
+        const state = await docker('docker', [
+          'inspect',
+          '-f',
+          '{{.State.Status}}',
+          container,
+        ]);
+        assert.equal(
+          state.stdout.trim(),
+          'exited',
+          'FRESH_PREFIX_MUST_BE_SEALED_AND_STOPPED',
+        );
+        startedContainer = container;
+        await docker('docker', ['start', container]);
+        const deadline = Date.now() + 45000;
+        for (;;) {
+          try {
+            await docker('docker', [
+              'exec',
+              container,
+              'pg_isready',
+              '-h',
+              '/var/run/postgresql',
+              '-U',
+              'postgres',
+            ]);
+            break;
+          } catch (error) {
+            if (Date.now() >= deadline) throw error;
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+        }
+      }
       prepared = await restoreCommittedRegisteredCheckpoint({
         repositoryRoot: root,
         evidenceDirectory: preparationDirectory,
@@ -99,12 +159,51 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
       const originals = JSON.parse(
         await readFile(path.join(checkpoint, 'driver-progress.json'), 'utf8'),
       );
-      assert.equal(originals.originals.length, 6);
-      assert.equal(originals.stored.length, 6);
-      assert.deepEqual(row(initial).head, {
+      const prefixHead = fresh?.head ?? {
         worldVersion: '6',
         eventSequence: '6',
-      });
+      };
+      assert.deepEqual(row(initial).head, prefixHead);
+      if (fresh) {
+        assert.deepEqual(prepared.receipt.before, fresh.counts);
+        const ids = originals.originals.map(
+          (o: { request: { commandId: string } }) => o.request.commandId,
+        );
+        assert.equal(new Set(ids).size, ids.length);
+        for (const commandId of fresh.prefix) assert(ids.includes(commandId));
+        assert.equal(initial.receipts.length, Number(fresh.counts.receipts));
+        assert.equal(initial.commands.length, Number(fresh.counts.commands));
+        const extra = originals.stored.filter(
+          (r: { commandId: string }) => !ids.includes(r.commandId),
+        );
+        assert.deepEqual(extra, fresh.publishedMatches);
+        for (const r of extra) {
+          assert.equal(r.commandType, 'CORE_SOCIAL_JOB_MATCH_SETTLEMENT_V1');
+          assert.equal(r.countryId, 'COUNTRY_02');
+          assert.equal(r.outcome, 'COMMITTED');
+        }
+        assert.deepEqual(
+          originals.stored
+            .map((r: { commandId: string }) => r.commandId)
+            .sort(),
+          initial.receipts.map((r: [string, string, string]) => r[0]).sort(),
+        );
+        assert.equal(
+          new Set(
+            originals.stored.map((r: { commandId: string }) => r.commandId),
+          ).size,
+          originals.stored.length,
+        );
+        for (const id of ids)
+          assert(
+            originals.stored.some(
+              (r: { commandId: string }) => r.commandId === id,
+            ),
+          );
+      } else {
+        assert.equal(originals.originals.length, 6);
+        assert.equal(originals.stored.length, 6);
+      }
       report.renewal = await renewResumedNativeExecution(
         prepared,
         path.join(preparationDirectory, 'finite-execution-renewal.json'),
@@ -120,66 +219,84 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
       );
       await originalFixture.clone.installer.query(sql);
       report.bridgeSqlSha256 = sha(sql);
-      const fxSql = await readFile(
-        path.join(
-          root,
-          'database/proposals/postwar-day-one-fx-quotes-read.sql',
-        ),
-        'utf8',
-      );
-      assert.equal(
-        sha(fxSql),
-        '50dcdfa0b87b1ff0a4c9c5b055d80c313fc77f587acc5e5365996344de9337c5',
-      );
-      await originalFixture.clone.installer.query(fxSql);
-      report.fxReadSqlSha256 = sha(fxSql);
-      const socialSqlPath =
-        'database/proposals/postwar-social-application-prefix.sql';
-      const socialSql = await readFile(path.join(root, socialSqlPath), 'utf8');
-      const socialManifest = JSON.parse(
-        await readFile(
+      const extraDdl: { name: string; sha256: string; status: string }[] = [];
+      if (!fresh) {
+        const fxSql = await readFile(
           path.join(
             root,
-            'database/proposals/postwar-social-application-prefix.manifest.json',
+            'database/proposals/postwar-day-one-fx-quotes-read.sql',
           ),
           'utf8',
-        ),
-      );
-      assert.equal(
-        sha(socialSql),
-        '026a6b1c4ee9b021da3c26c981ef058d15eeebac444219597adcef8655566647',
-      );
-      assert.equal(socialManifest.sqlSha256, sha(socialSql));
-      for (const [file, hash] of Object.entries(
-        socialManifest.requiredPredecessorFiles,
-      ))
-        assert.equal(sha(await readFile(path.join(root, file))), hash);
-      const socialSignatures = socialManifest.replacedFunctions.map(
-        (f: { signature: string }) => f.signature,
-      );
-      assert.equal(socialSignatures.length, 6);
-      const functionIdentity = async () =>
-        (
-          await originalFixture.clone.installer.query(
-            'select x.signature,p.oid::text,p.proowner::text,p.proacl::text,p.prosecdef,p.proconfig from unnest($1::text[])x(signature)join pg_proc p on p.oid=to_regprocedure(x.signature)order by x.signature',
-            [socialSignatures],
-          )
-        ).rows;
-      const beforeSocialFunctions = await functionIdentity();
-      assert.equal(beforeSocialFunctions.length, 6);
-      await originalFixture.clone.installer.query(socialSql);
-      const afterSocialFunctions = await functionIdentity();
-      assert.deepEqual(
-        afterSocialFunctions,
-        beforeSocialFunctions,
-        'SOCIAL_FORWARD_PRESERVES_SIX_OIDS_OWNERS_ACLS',
-      );
-      report.socialForward = {
-        sqlSha256: sha(socialSql),
-        before: beforeSocialFunctions,
-        after: afterSocialFunctions,
-      };
+        );
+        assert.equal(
+          sha(fxSql),
+          '50dcdfa0b87b1ff0a4c9c5b055d80c313fc77f587acc5e5365996344de9337c5',
+        );
+        await originalFixture.clone.installer.query(fxSql);
+        report.fxReadSqlSha256 = sha(fxSql);
+        const socialSqlPath =
+          'database/proposals/postwar-social-application-prefix.sql';
+        const socialSql = await readFile(
+          path.join(root, socialSqlPath),
+          'utf8',
+        );
+        const socialManifest = JSON.parse(
+          await readFile(
+            path.join(
+              root,
+              'database/proposals/postwar-social-application-prefix.manifest.json',
+            ),
+            'utf8',
+          ),
+        );
+        assert.equal(
+          sha(socialSql),
+          '026a6b1c4ee9b021da3c26c981ef058d15eeebac444219597adcef8655566647',
+        );
+        assert.equal(socialManifest.sqlSha256, sha(socialSql));
+        for (const [file, hash] of Object.entries(
+          socialManifest.requiredPredecessorFiles,
+        ))
+          assert.equal(sha(await readFile(path.join(root, file))), hash);
+        const socialSignatures = socialManifest.replacedFunctions.map(
+          (f: { signature: string }) => f.signature,
+        );
+        assert.equal(socialSignatures.length, 6);
+        const functionIdentity = async () =>
+          (
+            await originalFixture.clone.installer.query(
+              'select x.signature,p.oid::text,p.proowner::text,p.proacl::text,p.prosecdef,p.proconfig from unnest($1::text[])x(signature)join pg_proc p on p.oid=to_regprocedure(x.signature)order by x.signature',
+              [socialSignatures],
+            )
+          ).rows;
+        const beforeSocialFunctions = await functionIdentity();
+        assert.equal(beforeSocialFunctions.length, 6);
+        await originalFixture.clone.installer.query(socialSql);
+        const afterSocialFunctions = await functionIdentity();
+        assert.deepEqual(
+          afterSocialFunctions,
+          beforeSocialFunctions,
+          'SOCIAL_FORWARD_PRESERVES_SIX_OIDS_OWNERS_ACLS',
+        );
+        report.socialForward = {
+          sqlSha256: sha(socialSql),
+          before: beforeSocialFunctions,
+          after: afterSocialFunctions,
+        };
 
+        extraDdl.push(
+          {
+            name: 'postwar-day-one-fx-quotes-read',
+            sha256: sha(fxSql),
+            status: 'DDL_COMMITTED',
+          },
+          {
+            name: 'postwar-social-application-prefix',
+            sha256: sha(socialSql),
+            status: 'DDL_COMMITTED',
+          },
+        );
+      }
       const lease = (
         await originalFixture.clone.installer.query(
           'select holder_id,fencing_token::text from world_v2.world_writer_lease where world_id=$1',
@@ -193,8 +310,8 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
         workerId: prepared.descriptor.workerId,
         oldRegistrationRef: prepared.descriptor.registrationRef,
         fencingToken: String(lease[0]!.fencing_token),
-        worldVersion: '6',
-        eventSequence: '6',
+        worldVersion: prefixHead.worldVersion,
+        eventSequence: prefixHead.eventSequence,
         observationRef:
           'CLOCK_OBSERVATION_' + randomUUID().replaceAll('-', '').toUpperCase(),
       };
@@ -290,16 +407,7 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
         sha256: sha(sql),
         status: 'DDL_COMMITTED',
       });
-      ddl.entries.push({
-        name: 'postwar-day-one-fx-quotes-read',
-        sha256: sha(fxSql),
-        status: 'DDL_COMMITTED',
-      });
-      ddl.entries.push({
-        name: 'postwar-social-application-prefix',
-        sha256: sha(socialSql),
-        status: 'DDL_COMMITTED',
-      });
+      ddl.entries.push(...extraDdl);
       await writeFile(
         path.join(preparationDirectory, 'setup-ddl.json'),
         JSON.stringify(ddl, null, 2) + '\n',
@@ -311,7 +419,10 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
             classification: 'PREPARED_OWNED_DATABASE_NOT_RESTORED_AUTHORITY',
             ownershipNonce: marker.ownershipNonce,
             templateDatabase: db,
-            head: { world_version: '6', event_sequence: '6' },
+            head: {
+              world_version: prefixHead.worldVersion,
+              event_sequence: prefixHead.eventSequence,
+            },
             economicCounts: counts,
             h0RestoreEligible: false,
             resourceState: 'PREPARED_OWNED_CLONE',
@@ -380,25 +491,27 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
       }
       assert.deepEqual((await ledger()).facts, initial);
       await save();
-      report.fxQuotesBefore = await probeRetainedFxQuotes({
-        driver: d,
-        installer: f.clone.installer,
-        worldId: marker.worldId,
-        browser: {
-          applicationOrigin: 'https://pages-test.example',
-          authSubject: s.subjects.COUNTRY_02,
-          countryId: 'COUNTRY_02',
-          countryDisplayId: '02',
-          readConfiguration: descriptor.configuration,
-          getAccessToken: () => 'Bearer ' + s.signToken('COUNTRY_02'),
-        },
-      });
-      assert.deepEqual(
-        (await ledger()).facts,
-        initial,
-        'FX_READS_MUST_NOT_EXECUTE',
-      );
-      await save();
+      if (!fresh) {
+        report.fxQuotesBefore = await probeRetainedFxQuotes({
+          driver: d,
+          installer: f.clone.installer,
+          worldId: marker.worldId,
+          browser: {
+            applicationOrigin: 'https://pages-test.example',
+            authSubject: s.subjects.COUNTRY_02,
+            countryId: 'COUNTRY_02',
+            countryDisplayId: '02',
+            readConfiguration: descriptor.configuration,
+            getAccessToken: () => 'Bearer ' + s.signToken('COUNTRY_02'),
+          },
+        });
+        assert.deepEqual(
+          (await ledger()).facts,
+          initial,
+          'FX_READS_MUST_NOT_EXECUTE',
+        );
+        await save();
+      }
       publisher = poolFor(s.roles.industryPublication);
       report.c10 = await runRetainedC10Completion({
         driver: d,
@@ -410,21 +523,23 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
       });
       await publisher.end();
       publisher = undefined;
-      report.socialApplication = await runRetainedSocialApplication({
-        driver: d,
-        installer: f.clone.installer,
-        worldId: marker.worldId,
-        evidencePath: path.join(out, 'social-application.json'),
-        ledgerSnapshot: ledger,
-        browser: {
-          applicationOrigin: 'https://pages-test.example',
-          authSubject: s.subjects.COUNTRY_02,
-          countryId: 'COUNTRY_02',
-          countryDisplayId: '02',
-          readConfiguration: descriptor.configuration,
-          getAccessToken: () => 'Bearer ' + s.signToken('COUNTRY_02'),
-        },
-      });
+      if (!fresh) {
+        report.socialApplication = await runRetainedSocialApplication({
+          driver: d,
+          installer: f.clone.installer,
+          worldId: marker.worldId,
+          evidencePath: path.join(out, 'social-application.json'),
+          ledgerSnapshot: ledger,
+          browser: {
+            applicationOrigin: 'https://pages-test.example',
+            authSubject: s.subjects.COUNTRY_02,
+            countryId: 'COUNTRY_02',
+            countryDisplayId: '02',
+            readConfiguration: descriptor.configuration,
+            getAccessToken: () => 'Bearer ' + s.signToken('COUNTRY_02'),
+          },
+        });
+      }
       report.beforeRestart = await ledger();
       await save();
       const head = await d.readHead(),
@@ -440,11 +555,7 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
         (report.coldFinalRecoveries as unknown[]).push(
           await d.recover(original, { duplicateProbe: false }),
         );
-      const book = d.originals.find(
-        (o) =>
-          o.request.commandType === 'INDUSTRY_FIRST_DAY_LOGISTICS_EXECUTE_V1' &&
-          row(row(o.request.payload).operation).action === 'BOOK',
-      )!;
+      const book = findRetainedLogisticsBook(d.originals);
       report.coldLogistics = await d.rpc('C10_LOGISTICS_ORDERS', {
         countryId: 'COUNTRY_10',
         facilityId: 'OPEN-10-REFINED_FUEL',
@@ -453,17 +564,57 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
         refPrefix: 'C10_COLD_RESTORE',
       });
       assert.equal(row(report.coldLogistics).status, 'ALREADY_DELIVERED');
-      report.socialApplicationAfterRestart =
-        await recoverRetainedSocialApplication({
+      if (!fresh) {
+        report.socialApplicationAfterRestart =
+          await recoverRetainedSocialApplication({
+            driver: d,
+            worldId: marker.worldId,
+            prior: row(report.socialApplication),
+          });
+        report.fxQuotesAfterRestart = await probeRetainedFxQuotes({
           driver: d,
+          installer: f.clone.installer,
           worldId: marker.worldId,
-          prior: row(report.socialApplication),
         });
-      report.fxQuotesAfterRestart = await probeRetainedFxQuotes({
-        driver: d,
-        installer: f.clone.installer,
-        worldId: marker.worldId,
-      });
+      }
+      if (fresh) {
+        report.c10Reconciliation = reconcileFreshC10Delivery(
+          (await ledger()).facts,
+          book,
+          row(report.c10),
+        );
+        const deliver = d.originals.find(
+          (o) =>
+            o.request.commandType ===
+              'INDUSTRY_FIRST_DAY_LOGISTICS_EXECUTE_V1' &&
+            row(row(o.request.payload).operation).action === 'DELIVER',
+        );
+        assert(deliver);
+        const authSubject = (s.subjects as Record<string, string>).COUNTRY_10;
+        assert(authSubject, 'C10_REGISTERED_BROWSER_SUBJECT_REQUIRED');
+        const stages = await createRegisteredOfficeBrowserStages({
+          applicationOrigin: 'https://pages-test.example',
+          actualOrigin: d.origin(),
+          evidenceDir: path.join(out, 'c10-browser'),
+          readConfiguration: descriptor.configuration,
+          countryId: 'COUNTRY_10',
+          countryDisplayId: '10',
+          authSubject,
+          getAccessToken: () =>
+            'Bearer ' +
+            (s.signToken as (country: string) => string)('COUNTRY_10'),
+        });
+        try {
+          const page = await stages.open('industry');
+          await page.reloadRestore(deliver, { recover: false });
+          report.c10ColdBrowser = await page.recoverFinal({
+            expectedHead: head,
+            requireCurrent: true,
+          });
+        } finally {
+          await stages.close();
+        }
+      }
       report.finalLedger = await ledger();
       assert.deepEqual(report.finalLedger, report.beforeRestart);
       report.status =
@@ -510,6 +661,18 @@ native('retained H6 finite observed clock and genuine C10 completion', () => {
       ]) {
         try {
           await close();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (startedContainer) {
+        try {
+          await promisify(execFile)('docker', [
+            'stop',
+            '--time',
+            '10',
+            startedContainer,
+          ]);
         } catch (error) {
           failures.push(error);
         }

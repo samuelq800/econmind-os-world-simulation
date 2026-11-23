@@ -852,11 +852,13 @@ async function runChildRehearsal(
             sessions.rows[0]?.count === '0',
             'NO_OTHER_OWNED_CLONE_CONNECTIONS_BEFORE_RETAIN',
           );
-          const head = await clone.installer.query(
-            'select world_version::text,event_sequence::text from world_v2.world_head where world_id=$1',
+          const {
+            rows: [economicCounts],
+          } = await clone.installer.query(
+            'select h.world_version::text as "worldVersion",h.event_sequence::text as "eventSequence",(select count(*)::text from world_v2.command_submission where world_id=$1)commands,(select count(*)::text from world_v2.command_receipt where world_id=$1)receipts,(select count(*)::text from world_v2.authoritative_event where world_id=$1)events,(select count(*)::text from world_v2.financial_posting_batch where world_id=$1)batches,(select count(*)::text from world_v2.inventory_posting where world_id=$1)inventory,(select count(*)::text from world_v2.command_queue where world_id=$1)queues from world_v2.world_head h where h.world_id=$1',
             [marker.worldId],
           );
-          must(head.rows.length === 1, 'ACTUAL_CHECKPOINT_HEAD_REQUIRED');
+          must(!!economicCounts, 'ACTUAL_CHECKPOINT_HEAD_REQUIRED');
           await clone.close();
           await sealPostwarReferenceClone(marker, clone.database);
           await run('docker', ['stop', '--time', '10', marker.ownedContainer], {
@@ -907,7 +909,14 @@ async function runChildRehearsal(
             volume: marker.pgDataStorage,
             markerPath: marker.markerPath,
             templateDatabase: clone.database,
-            head: head.rows[0],
+            head: {
+              world_version: economicCounts.worldVersion,
+              event_sequence: economicCounts.eventSequence,
+            },
+            economicCounts,
+            h0RestoreEligible: Object.values(economicCounts).every(
+              (v) => v === '0',
+            ),
             allowConnections: false,
             isTemplate: true,
             restore: {
