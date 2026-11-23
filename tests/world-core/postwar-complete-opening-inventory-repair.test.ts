@@ -3,6 +3,9 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
+import type { PoolClient } from 'pg';
+import { installRetainedCurrentBundles } from '../support/install-retained-current-bundles.js';
+import path from 'node:path';
 import { it, expect } from 'vitest';
 import * as C from '@econmind/core';
 import { OPENING_PUBLICATION_SIGNATURE_DOMAIN } from '../../apps/world-worker/src/admission/private-opening-admission-authority.js';
@@ -279,12 +282,22 @@ it('appends complete inventory from exact adopted seed without changing legacy p
       ).rows[0]?.fn,
     ).toBeNull();
     await db.exec(candidate);
-    await db.exec(
-      await read('database/proposals/postwar-office-current-bundle.sql'),
+    const bundleClient = {
+      query: async (sql: string, parameters?: unknown[]) =>
+        parameters ? db.query(sql, parameters) : (await db.exec(sql)).at(-1),
+    } as unknown as Pick<PoolClient, 'query'>;
+    const installedBundles = await installRetainedCurrentBundles(
+      bundleClient,
+      path.resolve(import.meta.dirname, '../..'),
     );
-    await db.exec(
-      await read('database/proposals/postwar-current-countries-bundle.sql'),
-    );
+    expect(installedBundles.entries).toHaveLength(2);
+    expect(installedBundles.addedFunctions).toHaveLength(8);
+    await expect(
+      installRetainedCurrentBundles(
+        bundleClient,
+        path.resolve(import.meta.dirname, '../..'),
+      ),
+    ).rejects.toThrow('BUNDLE_INSTALL_REQUIRES_ABSENT_FIXED_OBJECTS');
     const bulkAcl = (
       await db.query<{ publisher: boolean; reader: boolean }>(
         "select has_function_privilege($1,'world_v2.publish_postwar_current_countries_bundle(text,jsonb)','EXECUTE') publisher,has_function_privilege($2,'world_v2.publish_postwar_current_countries_bundle(text,jsonb)','EXECUTE') reader",

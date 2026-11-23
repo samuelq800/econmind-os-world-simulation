@@ -543,3 +543,113 @@ export async function recoverRetainedSocialApplication(input: {
     head,
   };
 }
+
+/** Recover a known committed APPLY whose original post-commit browser check
+ * failed. No staging, submit, consume, eligibility decision or payment. */
+export async function recoverCommittedRetainedSocialApplication(input: {
+  driver: Driver;
+  worldId: string;
+  prior: Record<string, unknown>;
+  browser: BrowserInput;
+  evidenceDirectory: string;
+}) {
+  const original = input.prior.original as AuthenticatedOfficeCommandRequestDto;
+  assert.equal(original.request.worldId, input.worldId);
+  assert.equal(original.request.countryId, 'COUNTRY_02');
+  assert.equal(
+    original.request.commandType,
+    'CORE_SOCIAL_LABOUR_PROGRAMME_APPLY_V1',
+  );
+  const actual = row(input.prior.actual);
+  assert.equal(actual.commandId, original.request.commandId);
+  assert.equal(actual.outcome, 'COMMITTED');
+  assert.equal(actual.financialBatchCount, 0);
+  assert.equal(actual.inventoryPostingCount, 0);
+  assert.deepEqual(
+    await input.driver.inspect(original.request.commandId),
+    actual,
+  );
+  const head = await input.driver.readHead();
+  const recovered = await input.driver.recover(original, {
+    duplicateProbe: false,
+  });
+  const readback = await pages(
+    input.driver,
+    'social-labour-programme-applications',
+    input.worldId,
+  );
+  const matched = readback
+    .flatMap((p) =>
+      (p.rows as unknown[]).map(parseSocialProgrammeApplicationRowDto),
+    )
+    .filter((r) => r.commandId === original.request.commandId);
+  assert.equal(matched.length, 1);
+  const application = matched[0]!,
+    payload = row(original.request.payload),
+    selection = row(input.prior.selection);
+  assert.equal(application.applicationId, payload.applicationId);
+  assert.equal(application.programmeId, payload.programmeId);
+  assert.equal(
+    application.programmeCommandFingerprint,
+    payload.programmeCommandFingerprint,
+  );
+  assert.deepEqual(application.applicant, payload.applicant);
+  assert.equal(application.personCount, selection.personCount);
+  assert.equal(application.status, 'APPLIED');
+  const manager = await createRegisteredOfficeBrowserStages({
+    ...input.browser,
+    actualOrigin: input.driver.origin(),
+    evidenceDir: input.evidenceDirectory,
+  });
+  let session: RegisteredOfficeBrowserSession | undefined;
+  const submitted: unknown[] = [];
+  try {
+    session = await manager.open('social');
+    const page = session.page as BrowserPage;
+    const capture = (request: BrowserRequest) => {
+      if (
+        request.method() === 'POST' &&
+        new URL(request.url()).pathname === '/v1/office-command'
+      )
+        submitted.push(request.postDataJSON());
+    };
+    page.on('request', capture);
+    try {
+      await session.reloadRestore(original, { recover: false });
+      const first = await session.recoverFinal({
+        expectedHead: head,
+        requireCurrent: true,
+      });
+      assert.equal(first.receipt?.commandId, original.request.commandId);
+      await session.reloadRestore(original, { recover: false });
+      const refreshed = await session.recoverFinal({
+        expectedHead: head,
+        requireCurrent: true,
+      });
+      assert.equal(refreshed.receipt?.commandId, original.request.commandId);
+      assert.equal(
+        submitted.length,
+        0,
+        'COMMITTED_APPLICATION_RECOVERY_MUST_NEVER_SUBMIT',
+      );
+    } finally {
+      page.off('request', capture);
+    }
+    assert.deepEqual(await input.driver.readHead(), head);
+    return {
+      status: 'COMMITTED_APPLICATION_FINAL_BROWSER_AND_F5_RECOVERED',
+      original,
+      recovered,
+      application,
+      head,
+      actualHttpSubmissions: submitted.length,
+      browser: manager.evidence,
+    };
+  } finally {
+    try {
+      await session?.close();
+    } finally {
+      await manager.close();
+    }
+  }
+}
