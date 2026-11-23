@@ -122,6 +122,8 @@ export async function installFormalSchemaIntoOwnedDatabase(
         await save();
       },
     });
+    report.status = 'CHECKING_FINAL_CATALOG';
+    await save();
     report.functionContracts = await readFormalInstalledFunctionContracts(
       input.pool,
       plan.contracts,
@@ -134,7 +136,10 @@ export async function installFormalSchemaIntoOwnedDatabase(
     await save();
     return plan.steps.map(({ path: file, sha256 }) => ({ path: file, sha256 }));
   } catch (error) {
-    report.status = 'FAILED_INSTALLATION';
+    report.status =
+      report.status === 'CHECKING_FINAL_CATALOG'
+        ? 'FAILED_FINAL_CATALOG'
+        : 'FAILED_INSTALLATION';
     report.error = String(error);
     await save();
     throw error;
@@ -160,7 +165,7 @@ export async function readFormalInstalledFunctionContracts(
         p.proconfig configuration,
         exists(select 1 from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
           where a.grantee=0 and a.privilege_type='EXECUTE') public_execute,
-        coalesce((select array_agg(pg_get_userbyid(a.grantee) order by pg_get_userbyid(a.grantee))
+        coalesce((select array_agg(pg_get_userbyid(a.grantee)::text order by pg_get_userbyid(a.grantee))
           from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
           where a.grantee<>0 and a.grantee<>p.proowner and a.privilege_type='EXECUTE'),array[]::text[]) execute_roles
        from pg_proc p where p.oid=to_regprocedure($1)`,
