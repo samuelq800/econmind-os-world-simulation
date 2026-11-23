@@ -68,6 +68,31 @@ export async function startGOwnedPg16Cluster() {
         : ['volume', 'rm', name],
     );
   }
+  async function stopPreserving() {
+    if (closed) return;
+    closed = true;
+    const errors: unknown[] = [];
+    try {
+      await admin.end();
+    } catch (error) {
+      errors.push(error);
+    }
+    try {
+      const inspected = JSON.parse(
+        (await run(['inspect', container])).stdout,
+      ) as Array<{ Config: { Labels: Record<string, string> } }>;
+      if (
+        inspected.length !== 1 ||
+        inspected[0]?.Config.Labels[ownerLabel] !== nonce
+      )
+        throw Error('G_INTAKE_RESOURCE_OWNERSHIP_MISMATCH');
+      await run(['stop', '--time', '10', container]);
+    } catch (error) {
+      errors.push(error);
+    }
+    if (errors.length)
+      throw new AggregateError(errors, 'G_INTAKE_PRESERVING_STOP_UNCONFIRMED');
+  }
   async function close() {
     if (closed) return;
     closed = true;
@@ -193,6 +218,7 @@ export async function startGOwnedPg16Cluster() {
       socket,
       port,
       close,
+      stopPreserving,
       ownership: Object.freeze({ container, volume, nonce, image }),
       assertHealthy() {
         if (idleErrors.length)

@@ -1,0 +1,59 @@
+# 双仓固定版本的全新隔离安装
+
+此入口用于空数据库的安装与功能验收，不是生产部署或性能验收。
+EconMind 使用已有迁移和运行入口；不要为安装再维护另一份 SQL 顺序，
+也不要从 H9/H10 或历史经济数据库恢复后称为新装。
+
+## 固定输入与唯一安装路径
+
+World 和 companion 都先本地提交、保持工作树干净，记录两个完整 SHA。
+正式计划来自 companion 的
+`scripts/world-v2-postwar-installation-plan.mjs`：
+
+- `loadPostwarFreshInstallationPlan` 从指定 World SHA 校验原始文件、依赖与最终函数契约。
+- `installPostwarFreshDatabase` 只接受空的隔离 PostgreSQL 数据库，执行同一计划，逐步记录已提交收据。失败或结果未知立即停止，不自动重放。
+- 默认安装 23 项 baseline 和 91 项适用 proposal；两项 Clock proposal 不进入该路径。离线源读取 policy 默认排除。
+- 新世界离线源准入需要该 policy 时，可显式设置 `includeOfflineSourcePolicy: true`，总数为 92 proposals。调用前必须存在无登录、无超级权限、无 BYPASSRLS、无建库/建角色/复制权限的 `world_v2_postwar_offline_seed_reader` 组。这是本次隔离环境的安装条件，不是扩权生产读者。
+
+新增目录中的六项 SQL 使用 World 原件，不改变原件内容。
+其中 `postwar-budget-frame-state-hash-once` 必须在 paged-current 后、
+后续 mixed-industry/pending-programme/Social 修补前执行。
+后续正式语义覆盖必须保留，不能把该历史提案追加到末尾而覆盖 Social 行为。
+发布整组 current 页、国家组 current 页、席位读者和混合页 dispatch 的
+依赖均由同一计划决定，不在启动时补临时 SQL。
+
+## 原生 schema 验收
+
+使用仓库固定 Node `24.20.0`、pnpm `12.3.4`，先安装冻结依赖并构建 Core/Worker/API。
+Docker 必须已有固定 PostgreSQL 16.15 镜像（本入口不会拉取镜像），
+并可创建独占的无网络容器及 Unix socket。
+两个 SHA 和 companion 路径由调用者填写，不使用旧验收的默认值。
+
+```bash
+export ECONMIND_FORMAL_FRESH_INSTALL_NATIVE=1
+export ECONMIND_FORMAL_INSTALL_WORLD_SHA="$(git rev-parse HEAD)"
+export ECONMIND_FORMAL_INSTALL_COMPANION_ROOT=/absolute/path/to/companion
+export ECONMIND_FORMAL_INSTALL_COMPANION_SHA="$(git -C "$ECONMIND_FORMAL_INSTALL_COMPANION_ROOT" rev-parse HEAD)"
+export ECONMIND_FORMAL_INSTALL_EVIDENCE_DIR=/workspace/.cloud-setup/evidence/fresh-schema-new-run
+pnpm exec vitest run tests/world-core/postwar-formal-fresh-install-native.test.ts --maxWorkers=1
+```
+
+证据目录必须为新目录。`formal-install.json` 保存每步原件哈希与提交收据，
+并逐一核对最终函数的 owner、SECURITY DEFINER、search_path、PUBLIC/显式执行 ACL。
+`contract-checks.json` 记录空业务状态、canonical JSON 与 Core 一致性、普通匿名角色拒绝。
+`native-cluster.json` 记录关闭结果；测试结束停止容器但保留卷与证据，便于调查。
+这里的最小 `storage.objects`/角色前置是本地 provider SQL 夹具，不代表真实
+Supabase Auth、Storage、Realtime、邮件或 cron 服务已经接通。
+
+## 与正式运行验收的衔接
+
+`tests/support/formal-fresh-install-native.ts` 提供
+`installFormalSchemaIntoOwnedDatabase`，供新世界 initializer 使用同一正式计划。
+它不读取旧库、不生成开局、不观察 Clock、不执行经济命令。
+调用者只在它成功后使用不可变原件和已采用规则初始化新的隔离业务状态。
+所有可变请求、身份和操作记录只属于新测试库，不能导入旧 FINAL 或历史请求。
+
+schema 测试通过不代表 Node/BOOK/Social/Finance/FX/browser 已通过。
+同一对 SHA 的运行验收必须另行记录启动、受限角色、BOOK、Social 页面刷新、
+Finance/FX 和冷启动结果，以及失败与未运行项。不得将容量旧失败改写为通过；
+本轮不包含容量测量、性能优化、生产发布或治理 gate 自批。
