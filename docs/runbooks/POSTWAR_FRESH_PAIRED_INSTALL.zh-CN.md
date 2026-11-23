@@ -57,3 +57,26 @@ schema 测试通过不代表 Node/BOOK/Social/Finance/FX/browser 已通过。
 同一对 SHA 的运行验收必须另行记录启动、受限角色、BOOK、Social 页面刷新、
 Finance/FX 和冷启动结果，以及失败与未运行项。不得将容量旧失败改写为通过；
 本轮不包含容量测量、性能优化、生产发布或治理 gate 自批。
+
+业务验收复用已有 registered Node 测试的正式新装模式（需先完成上面的 schema 验收）：
+
+```bash
+export ECONMIND_FORMAL_FRESH_INSTALL_NATIVE=1
+export ECONMIND_FORMAL_FRESH_INSTALL=1
+export ECONMIND_FRESH_REGISTERED_NODE_NATIVE=1
+export ECONMIND_REGISTERED_FINAL_NODE_NATIVE=1
+export ECONMIND_FRESH_C10_PREFIX=1
+export ECONMIND_FORMAL_COMPANION_ROOT=/absolute/path/to/companion
+export ECONMIND_REGISTERED_FINAL_CANDIDATE_SHA="$(git rev-parse HEAD)"
+export ECONMIND_REGISTERED_FINAL_COMPANION_SHA="$(git -C "$ECONMIND_FORMAL_COMPANION_ROOT" rev-parse HEAD)"
+export ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR=/workspace/.cloud-setup/evidence/fn23-new-run
+export ECONMIND_FRESH_SOURCE_MANIFEST=/absolute/path/to/immutable-source/manifest.json
+pnpm exec vitest run tests/world-core/postwar-fresh-registered-node-native.test.ts --maxWorkers=1
+```
+
+来源 manifest 是不可变原件与既有规则的哈希绑定，不是旧数据库检查点。
+正式模式禁止 `ECONMIND_FRESH_COMPLETED_H0` 和既有 reference marker。
+新库从零命令开始；业务验收生成新的请求 ID，不能重新消费旧请求。
+C10 此入口仅执行 RUN/BOOK/SHIP，Clock 保持零，不把尚未发生的 WORK/PAY/DELIVER
+当成已验证。Social 必须完成真实创建与页面 F5；若真实岗位已满，MATCH 应明确记录为
+无岗位条件下未运行，不制造岗位来通过测试。
