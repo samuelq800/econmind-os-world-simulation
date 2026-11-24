@@ -131,3 +131,5 @@ pnpm exec vitest run tests/world-core/postwar-fresh-business-readback-native.tes
 ```
 
 此入口从交付检查点建立单独副本，按原请求恢复回执，在冷启动的实际服务上刷新 Industry 和 Social 页面，并比较前后账本摘要。它复用原模拟时间。
+
+该读回用例还通过注册发布器对 COUNTRY_02 和 COUNTRY_10 发起一次同版本批量发布，分别从各自席位经 HTTP 读取 Trade 库存页和 Industry 劳动页，核对页面国家、worldVersion 与 eventSequence。编译此原生入口及 WORK 后工资接续入口使用 `pnpm exec tsc -p tests/support/tsconfig.formal-fresh-runtime.json`。没有封存检查点时，默认测试跳过不能作为业务通过。

@@ -10,6 +10,7 @@ import { createRegisteredOfficeBrowserStages } from '../../tools/office-connecti
 import { wireColdError } from '../../tools/office-connection/native-mixed-cold-errors.mjs';
 import { createRegisteredFinalDriver } from '../support/postwar-registered-final-driver.js';
 import { restoreCommittedRegisteredCheckpoint } from '../support/restore-completed-fresh-h0.js';
+import { publishAndReadPairedCurrent } from '../support/registered-paired-current.js';
 import { renewResumedNativeExecution } from '../support/renew-resumed-native-execution.js';
 import {
   ledgerSql,
@@ -144,6 +145,7 @@ describe.runIf(process.env.ECONMIND_FRESH_BUSINESS_READBACK_NATIVE === '1')(
         }
         report.receipts = history.stored.length;
         report.head = head;
+        report.pairedCurrent = await publishAndReadPairedCurrent(d);
         report.industry = await verifyDeliveredC10InBrowser({
           d,
           out,
