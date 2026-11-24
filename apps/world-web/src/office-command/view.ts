@@ -220,12 +220,19 @@ export function installOfficeCommand(
           payload.operation === 'SET_ENVELOPE'
             ? '设定预算额度'
             : '新增预算科目';
-        const envelope = row(payload.scope)?.envelopeRef;
+        const scope = row(payload.scope);
         dialog.append(
           node('p', `${action} · ${payload.amount} ${payload.currency}`),
         );
-        if (typeof envelope === 'string')
-          dialog.append(node('p', `预算额度编号 ${envelope}`));
+        if (typeof scope?.envelopeRef === 'string')
+          dialog.append(node('p', `预算额度编号 ${scope.envelopeRef}`));
+        if (
+          payload.operation === 'APPROVE_NEW_LINE' &&
+          typeof payload.lineRef === 'string'
+        )
+          dialog.append(node('p', `预算科目 ${payload.lineRef}`));
+        if (typeof scope?.effectivePeriodRef === 'string')
+          dialog.append(node('p', `生效时期 ${scope.effectivePeriodRef}`));
       }
     }
     const technical = budget ? details : dialog;

@@ -425,53 +425,77 @@ describe('budget submission and automatic receipt recovery', () => {
     c.disconnect();
   });
 
-  it('renders the original amount and a retryable page state after a committed receipt', async () => {
-    vi.stubGlobal(
-      'MutationObserver',
-      class {
-        observe() {}
-      },
-    );
-    vi.useFakeTimers();
-    const f = fixedOfficeCommandFixture('finance');
-    f.read('empty');
-    const doc = new HostDocument('finance');
-    let c!: ReturnType<typeof createOfficeCommandController>;
-    const api = installOfficeCommand(
-      doc as unknown as Document,
-      { addEventListener() {} } as unknown as Window,
-      (b, view) => {
-        c = createOfficeCommandController(b, view, {
-          fetcher: f.fetcher,
-          requestId: () => f.request.requestId,
-        });
-        return c;
-      },
-    );
-    api.connect(f.binding);
-    const find = (key: string) =>
-      doc.root.all().find((e) => e.dataset.officeCommandAction === key);
-    find('open')!.click();
-    await c.refresh();
-    expect(c.stage(f.request)).toBe(true);
-    expect(c.review()).toBe(true);
-    expect(doc.root.textContent).toContain('设定预算额度 · 100 LC_TEST');
-    expect(find('confirm')?.textContent).toContain('确认提交');
-    f.submit('ack');
-    f.recover('final');
-    f.read('unavailable');
-    const confirmed = c.confirm();
-    await vi.advanceTimersByTimeAsync(500);
-    await confirmed;
-    expect(doc.root.textContent).toContain('预算申请已生效，当前页暂不可用');
-    expect(find('refresh')?.textContent).toContain('刷新页面');
-    expect(find('next-request')).toBeUndefined();
-    expect(find('confirm')).toBeUndefined();
-    f.read('empty');
-    await c.refresh();
-    expect(find('next-request')?.textContent).toContain('准备下一笔');
-    f.invalidate();
-    expect(doc.root.textContent).not.toContain('100 LC_TEST');
-    expect(writes(f)).toBe(1);
-  });
+  it.each([
+    ['SET_ENVELOPE', null, '设定预算额度'],
+    ['APPROVE_NEW_LINE', 'LINE_TEST_ONLY_HEALTH', '新增预算科目'],
+  ] as const)(
+    'renders the original %s scope before confirmation and keeps the receipt on read failure',
+    async (operation, lineRef, action) => {
+      vi.stubGlobal(
+        'MutationObserver',
+        class {
+          observe() {}
+        },
+      );
+      vi.useFakeTimers();
+      const f = fixedOfficeCommandFixture('finance');
+      f.read('empty');
+      const doc = new HostDocument('finance');
+      let c!: ReturnType<typeof createOfficeCommandController>;
+      const api = installOfficeCommand(
+        doc as unknown as Document,
+        { addEventListener() {} } as unknown as Window,
+        (b, view) => {
+          c = createOfficeCommandController(b, view, {
+            fetcher: f.fetcher,
+            requestId: () => f.request.requestId,
+          });
+          return c;
+        },
+      );
+      api.connect(f.binding);
+      const find = (key: string) =>
+        doc.root.all().find((e) => e.dataset.officeCommandAction === key);
+      find('open')!.click();
+      await c.refresh();
+      const intent = {
+        ...f.request,
+        request: {
+          ...f.request.request,
+          payload: { ...f.request.request.payload, operation, lineRef },
+        },
+      };
+      expect(c.stage(intent)).toBe(true);
+      expect(c.review()).toBe(true);
+      const dialog = doc.root.all().find((e) => e.tag === 'dialog')!;
+      const summary = dialog.children
+        .filter((e) => e.tag === 'p')
+        .map((e) => e.textContent);
+      expect(summary).toContain(`${action} · 100 LC_TEST`);
+      expect(summary).toContain('生效时期 PERIOD_TEST_ONLY');
+      if (lineRef) expect(summary).toContain(`预算科目 ${lineRef}`);
+      else
+        expect(summary.some((text) => text.startsWith('预算科目 '))).toBe(
+          false,
+        );
+      expect(writes(f)).toBe(0);
+      expect(find('confirm')?.textContent).toContain('确认提交');
+      f.submit('ack');
+      f.recover('final');
+      f.read('unavailable');
+      const confirmed = c.confirm();
+      await vi.advanceTimersByTimeAsync(500);
+      await confirmed;
+      expect(doc.root.textContent).toContain('预算申请已生效，当前页暂不可用');
+      expect(find('refresh')?.textContent).toContain('刷新页面');
+      expect(find('next-request')).toBeUndefined();
+      expect(find('confirm')).toBeUndefined();
+      f.read('empty');
+      await c.refresh();
+      expect(find('next-request')?.textContent).toContain('准备下一笔');
+      f.invalidate();
+      expect(doc.root.textContent).not.toContain('100 LC_TEST');
+      expect(writes(f)).toBe(1);
+    },
+  );
 });
