@@ -458,11 +458,16 @@ describe('budget submission and automatic receipt recovery', () => {
         doc.root.all().find((e) => e.dataset.officeCommandAction === key);
       find('open')!.click();
       await c.refresh();
+      const payload = f.request.request.payload;
+      if (payload === null || typeof payload !== 'object')
+        throw new Error(
+          'Expected the finance fixture to contain a budget payload',
+        );
       const intent = {
         ...f.request,
         request: {
           ...f.request.request,
-          payload: { ...f.request.request.payload, operation, lineRef },
+          payload: { ...payload, operation, lineRef },
         },
       };
       expect(c.stage(intent)).toBe(true);
