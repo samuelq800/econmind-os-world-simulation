@@ -1,6 +1,7 @@
 /** Actual shipped client/controller/form with TEST_ONLY wire and DOM. No
  * quote publication, monetary execution, DB or browser acceptance is claimed. */
 import { describe, expect, it } from 'vitest';
+import { createFxTabRecovery } from '../../apps/world-web/src/finance-fx/tab-recovery.js';
 import {
   buildTreasuryFxRequest,
   renderTreasuryFxForm,
@@ -385,4 +386,83 @@ describe('explicit registered first-day Treasury FX form', () => {
       c.disconnect();
     }
   });
+});
+
+it('keeps one scoped tab recovery reference for a confirmed FX with a lost intake response and retrieves its real FINAL without an enqueue', async () => {
+  const f = fixture(),
+    stored = new Map<string, string>();
+  const window = {
+    sessionStorage: {
+      setItem: (k: string, v: string) => {
+        stored.set(k, v);
+      },
+      getItem: (k: string) => stored.get(k) ?? null,
+      removeItem: (k: string) => stored.delete(k),
+    },
+  } as unknown as Window;
+  const read = f.binding.read,
+    c = f.create(),
+    fresh = f.create();
+  f.setKnown();
+  try {
+    await c.refresh();
+    expect(c.stageTreasuryFx(draft)).toBe(true);
+    expect(c.review()).toBe(true);
+    await c.confirm();
+    const original = c.getState().intent!;
+    expect(c.getState().status).toBe('UNKNOWN');
+    createFxTabRecovery(window, read)!.remember(original);
+    expect(stored.size).toBe(1);
+    expect(
+      createFxTabRecovery(window, {
+        ...read,
+        identity: {
+          ...read.identity,
+          authSubjectId: '33333333-3333-4333-8333-333333333333',
+        },
+      })?.original(),
+    ).toBeNull();
+    expect(
+      createFxTabRecovery(window, {
+        ...read,
+        identity: { ...read.identity, countryId: 'COUNTRY_03' },
+      })?.original(),
+    ).toBeNull();
+    expect(
+      createFxTabRecovery(window, {
+        ...read,
+        identity: { ...read.identity, officeId: 'TRADE' },
+      }),
+    ).toBeNull();
+    await fresh.refresh();
+    expect(
+      fresh.restoreOriginalForRecovery(
+        createFxTabRecovery(window, read)!.original(),
+      ),
+    ).toBe(true);
+    await fresh.recoverOriginal();
+    expect(fresh.getState().receipt?.commandId).toBe(
+      original.request.commandId,
+    );
+    expect(f.calls.filter((x) => x.path === '/v1/office-command')).toHaveLength(
+      1,
+    );
+    const [k] = [...stored.keys()];
+    const changed = {
+      ...original,
+      request: {
+        ...original.request,
+        payload: {
+          ...(original.request.payload as object),
+          extraField: 'test',
+        },
+      },
+    };
+    stored.set(k!, JSON.stringify(changed));
+    expect(createFxTabRecovery(window, read)!.original()).toBeNull();
+    expect(stored.size).toBe(0);
+  } finally {
+    c.disconnect();
+    fresh.disconnect();
+  }
 });

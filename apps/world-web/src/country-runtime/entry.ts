@@ -13,6 +13,7 @@ import {
 import { installFinancialIntake } from '../financial-intake/view.js';
 import { installTrustedHost } from '../trusted-host/bootstrap.js';
 import { installOfficeCommand } from '../office-command/view.js';
+import { createSameOriginPlayerSeat } from '../trusted-host/same-origin-player.js';
 import { installFormalSessionAdapter } from '../trusted-host/formal-session-adapter.js';
 import { installMainOfficeFields } from '../main-office-fields/binder.js';
 
@@ -329,6 +330,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     document,
     window,
     window.EconMindTrustedHost,
+  );
+  window.EconMindPlayerSeat = createSameOriginPlayerSeat(
+    window,
+    window.EconMindFormalSession,
+    window.EconMindOfficeCommand,
   );
   document.dispatchEvent(new Event('econmind-country-runtime-ready'));
 }

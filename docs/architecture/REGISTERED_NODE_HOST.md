@@ -200,3 +200,26 @@ partly completed when an error occurs; retry the same original ID after fixing
 the cause. `UNAVAILABLE` exits unsuccessfully and is not a completed readback.
 The action cannot be combined with consumption or water-grant publication and
 drains its service on completion. Ordinary FINAL recovery remains read-only.
+
+### Same-origin player seat
+
+An authenticated Companion page can mount the shipped country office iframe
+under its own HTTPS origin. The parent reads `POST /v1/current-seat` with the
+ordinary player's website session and offers only its active office bindings.
+The iframe exposes `EconMindPlayerSeat.bind` when its country runtime loads.
+The parent supplies its live SDK auth provider, that seat receipt, the selected
+country and office, and the configured deployment reference. Credentials stay
+in the SDK and the authenticated requests. The iframe URL contains only the
+public country and office selection. The same HTTPS origin must route World
+read, intake and recovery paths to the registered execution host. World rechecks
+the player's seat and reads the authorized current page before displaying it.
+
+The Finance drawer keeps the most recent confirmed Treasury FX request in the
+current tab's session storage. The recovery endpoint requires its exact original
+intent, including the account and quote references and local amount. Storage is
+partitioned by authenticated subject, World, admitted source and office seat.
+It contains no password, bearer, server balance or receipt. After signing back
+in to the same seat in the same tab, choose **查询上次换汇回执**. This only recovers
+through the authenticated server endpoint. Closing the tab or clearing site
+data can remove the saved request. Cross-device recovery requires the original
+request. Browsers with storage disabled retain manual recovery.

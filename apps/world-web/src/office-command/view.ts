@@ -1,3 +1,4 @@
+import { createFxTabRecovery } from '../finance-fx/tab-recovery.js';
 import { renderTreasuryFxForm } from '../finance-fx/form.js';
 import { parseSocialProgrammeApplicationRowDto } from '@econmind/core/social-labour-programme-public-contract';
 import { parseIndustryUtilisationTargetRow } from '@econmind/core/postwar-industry-utilisation-targets-contract';
@@ -79,6 +80,8 @@ export function installOfficeCommand(
   host: Window,
   factory: typeof createOfficeCommandController = createOfficeCommandController,
 ) {
+  let playerBinding: OfficeCommandBinding | null = null;
+  let tabRecovery: ReturnType<typeof createFxTabRecovery> = null;
   let root = document.querySelector<HTMLElement>('.country-game');
   const currentView = (): OfficeProjectionView | null => {
     const r = document.querySelector<HTMLElement>('.country-game'),
@@ -721,6 +724,21 @@ export function installOfficeCommand(
           ),
         );
     }
+    const earlierFx = tabRecovery?.original();
+    if (
+      earlierFx &&
+      state.currentHead &&
+      state.canRestoreOriginal &&
+      !state.intent
+    ) {
+      dialog.append(
+        button('查询上次换汇回执', 'recover-last-fx', true, async () => {
+          if (owner.restoreOriginalForRecovery(earlierFx))
+            await owner.recoverOriginal();
+          else tabRecovery?.clear();
+        }),
+      );
+    }
     const draft = document.createElement('textarea');
     draft.setAttribute(
       'aria-label',
@@ -968,11 +986,19 @@ export function installOfficeCommand(
     for (const fn of [...listeners]) fn();
   }
   function changed() {
+    const state = controller.getState();
+    if (
+      state.intent &&
+      (state.status === 'SUBMITTING' || state.acknowledgement)
+    )
+      tabRecovery?.remember(state.intent);
     reconcile(true);
     notify();
   }
   let stop = controller.subscribe(changed);
   function retire() {
+    playerBinding = null;
+    tabRecovery = null;
     generation++;
     stop();
     stop = () => undefined;
@@ -1110,6 +1136,7 @@ export function installOfficeCommand(
       sync();
       retire();
       root = document.querySelector<HTMLElement>('.country-game');
+      playerBinding = binding;
       controller = factory(binding, currentView);
       const owner = controller,
         lifetime = generation;
@@ -1119,6 +1146,21 @@ export function installOfficeCommand(
       reconcile(true);
       notify();
       return controller.getState().status;
+    },
+    async openCurrentPage(): Promise<boolean> {
+      sync();
+      const owner = controller;
+      if (!dialog || !playerBinding || !owner.getState().canRead) return false;
+      tabRecovery = createFxTabRecovery(host, playerBinding.read);
+      if (!dialog.open) dialog.showModal();
+      await owner.refresh();
+      const state = owner.getState();
+      return (
+        owner === controller &&
+        dialog?.open === true &&
+        state.status === 'CURRENT_AUTHORIZED_HEAD' &&
+        !!state.runtimePage
+      );
     },
     disconnect: () => controller.disconnect(),
     getState: () => controller.getState(),
