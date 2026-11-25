@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { wireColdError } from './native-mixed-cold-errors.mjs';
+import { registeredFinalCommandOrigin } from './registered-final-command-origin.mjs';
 import { registeredFinalNativePoolMax } from './registered-final-native-pool.mjs';
 if (process.env.ECONMIND_REGISTERED_FINAL_NODE_CHILD !== '1' || !process.send)
   throw Error('EXPLICIT_OWNED_REGISTERED_NODE_CHILD_REQUIRED');
@@ -479,6 +480,10 @@ async function initialize(d) {
     },
   };
   const readConfiguration = { ...d.configuration, auth };
+  const commandOrigin = registeredFinalCommandOrigin(
+    readConfiguration,
+    d.playerCommandOrigin,
+  );
   const policyBytes = await readFile(
     new URL('../../config/postwar-genesis/day-one-fx.v1.json', import.meta.url),
     'utf8',
@@ -516,7 +521,7 @@ async function initialize(d) {
       auth,
       clock,
       resolveActorId: actor.resolveActorId,
-      allowedOrigins: ['https://pages-test.example'],
+      allowedOrigins: [commandOrigin],
     },
     socialStartupSeed: seed,
     socialStartupBeneficialHousingRentSource: rentSource,
@@ -527,7 +532,7 @@ async function initialize(d) {
       startupBeneficialHousingRentSource: rentSource,
     },
     read: readConfiguration,
-    financeAllowedOrigins: ['https://pages-test.example'],
+    financeAllowedOrigins: [commandOrigin],
   });
   const ports = Shared.readPostwarFinanceSocialRuntimeBinding(binding);
   return {
