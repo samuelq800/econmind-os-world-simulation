@@ -97,6 +97,7 @@ function fixture(
   failure?: 'http' | 'hash' | 'terrain-hash',
   initialLocale?: 'zh' | 'en',
 ) {
+  const images: Node[] = [];
   const mission = new Node();
   const scene = new Node();
   const root = new Node();
@@ -181,7 +182,11 @@ function fixture(
       ...(initialLocale ? { window: localeWindow } : {}),
       document: {
         createElement: (name: string) => new Node(name),
-        createElementNS: (_ns: string, name: string) => new Node(name),
+        createElementNS: (_ns: string, name: string) => {
+          const element = new Node(name);
+          if (name === 'image') images.push(element);
+          return element;
+        },
       },
       ResizeObserver: class {
         constructor(callback: () => void) {
@@ -254,6 +259,7 @@ function fixture(
   };
   return {
     api,
+    images,
     root,
     mission,
     scene,
@@ -732,6 +738,74 @@ describe('country HOME source-coordinate surroundings, not ownership', () => {
     expect(
       api.regionalViewBox(country('54').frame, 0, 844, 1774, 887),
     ).toBeNull();
+  });
+
+  it('assigns neighbor detail URLs only when the geographic camera first shows them', async () => {
+    const f = fixture();
+    await f.api.mountCountrySurroundings(f.root, country('01'));
+    const [viewport, , controls, mode] = f.scene.children;
+    const svg = viewport!.children[0]!;
+    const layer = svg.children.find(
+      (n) => n.attributes['data-geographic-detail-context'] === 'true',
+    )!;
+    const sourced = () =>
+      f.images.filter(
+        (n) => n.attributes['data-neighbor-detail'] && n.attributes.href,
+      );
+    const click = (button: Node) =>
+      button.addEventListener.mock.calls.find(
+        ([event]) => event === 'click',
+      )![1]();
+    const visibleNumbers = () => {
+      const [x, y, w, h] = svg.attributes.viewBox!.split(' ').map(Number) as [
+        number,
+        number,
+        number,
+        number,
+      ];
+      const index = JSON.parse(detailIndexBytes.toString()) as {
+        number: string;
+        viewBox: [number, number, number, number];
+      }[];
+      return index
+        .filter(
+          ({ number, viewBox: [left, top, width, height] }) =>
+            number !== '01' &&
+            left < x + w &&
+            left + width > x &&
+            top < y + h &&
+            top + height > y,
+        )
+        .map(({ number }) => number);
+    };
+    const visible = () =>
+      layer.children.map((n) => n.attributes['data-neighbor-detail']);
+
+    expect(sourced()).toHaveLength(0);
+    click(mode!);
+    const first = [...layer.children];
+    expect(first.length).toBeGreaterThan(0);
+    expect(visible()).toEqual(visibleNumbers());
+    expect(sourced()).toHaveLength(first.length);
+    for (const distant of ['66', '67', '68', '70'])
+      expect(visible()).not.toContain(distant);
+
+    // Zoom out until at least one new neighbor intersects. Fitting the original
+    // camera and zooming out again must reuse its original image node.
+    let steps = 0;
+    while (layer.children.length === first.length && steps < 6) {
+      click(controls!.children[1]!);
+      steps++;
+    }
+    expect(layer.children.length).toBeGreaterThan(first.length);
+    expect(visible()).toEqual(visibleNumbers());
+    const expanded = [...layer.children];
+    expect(sourced()).toHaveLength(expanded.length);
+    click(controls!.children[2]!);
+    expect(visible()).toEqual(visibleNumbers());
+    for (let i = 0; i < steps; i++) click(controls!.children[1]!);
+    expect(layer.children.every((node, i) => node === expanded[i])).toBe(true);
+    expect(sourced()).toHaveLength(expanded.length);
   });
 
   it('defaults HOME to the original illustration, retains explicit geography, caches immutable sources and disposes the prior observer', async () => {
