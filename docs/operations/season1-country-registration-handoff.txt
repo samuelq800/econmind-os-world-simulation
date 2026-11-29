@@ -99,11 +99,16 @@ After that release is approved, not now:
 - With the release-owner connection only, use a parameterized JSON argument to
   select public.import_season1_country_allocations($1::jsonb,true). Inspect every
   row: READY, ALREADY_CORRECT, held drift or conflict. No guessed identity joins.
-- For a small canary, pass a copy of the same plan retaining batch ID, hashes,
-  provenance and protection sets but only a reviewed subset of rows. Call with
-  false in a transaction, read back exact matching new rows, and commit only after
-  confirming no source or authority changes. Then import the remaining stable rows.
-  Do not reroll countries or overwrite conflicts. Replay inserts zero rows.
+- Read the SHA-256 of the full reviewed private plan from the release record.
+  Prepare a small canary by selecting one-based rows in first-then-second order:
+  node scripts/prepare-season1-registration-batch.mjs APPROVED_FILE APPROVED_SHA256 NEW_PRIVATE_FILE 1
+  Include more approved row positions if needed. With no row positions the tool
+  preserves the original bytes for the full batch. It checks the whole file
+  before deriving the subset and preserves all protection sets and batch metadata.
+  Keep inputs and outputs outside the repositories. Use this file as the owner's
+  parameterized JSON input; inspect the dry run, then apply only the reviewed
+  rows in a transaction. Check source stability and the stored rows before commit.
+
 - Verify MyTeam -> World on an authorized ordinary member (captain alone is
   insufficient), same-country teammate, another team, unbound account, sign-out
   and re-login. No impersonation or real roster changes for acceptance.
