@@ -38,8 +38,9 @@ const roles = {
 } as const;
 // PostgreSQL on macOS can fail during startup when a credential-empty parent
 // has no valid locale. Pin only the disposable child process environment.
+const postgresBin = process.env.O_TEST_POSTGRES_BIN ?? '/opt/homebrew/bin';
 const postgresEnvironment = {
-  PATH: '/opt/homebrew/bin:/usr/bin:/bin',
+  PATH: postgresBin + ':/usr/bin:/bin',
   LC_ALL: 'C',
   LANG: 'C',
 } as const;
@@ -72,7 +73,7 @@ export async function createOAuthenticatedFinancialRoundtripFixture() {
     await Promise.all(pools.map((pool) => pool.end()));
     if (started) {
       execFileSync(
-        '/opt/homebrew/bin/pg_ctl',
+        join(postgresBin, 'pg_ctl'),
         ['-D', join(root, 'data'), '-m', 'immediate', '-w', 'stop'],
         { stdio: 'pipe', env: postgresEnvironment },
       );
@@ -94,7 +95,7 @@ export async function createOAuthenticatedFinancialRoundtripFixture() {
   };
   try {
     execFileSync(
-      '/opt/homebrew/bin/initdb',
+      join(postgresBin, 'initdb'),
       [
         '-D',
         join(root, 'data'),
@@ -109,7 +110,7 @@ export async function createOAuthenticatedFinancialRoundtripFixture() {
       { stdio: 'pipe', env: postgresEnvironment },
     );
     execFileSync(
-      '/opt/homebrew/bin/pg_ctl',
+      join(postgresBin, 'pg_ctl'),
       [
         '-D',
         join(root, 'data'),
