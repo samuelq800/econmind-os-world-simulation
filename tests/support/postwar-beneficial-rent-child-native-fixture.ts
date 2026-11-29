@@ -1,3 +1,5 @@
+import { stopLocalReference } from './local-reference-pg.js';
+import { localReferenceHost } from './postwar-native-reference-db.js';
 /** Explicit independent child-world rehearsal. Creates a NEW owned TEST_ONLY
  * cluster, never changes/reinitializes a retained cfc database. Full Core family
  * validation occurs once; the private token is borrowed thereafter. */
@@ -836,6 +838,40 @@ async function runChildRehearsal(
         } catch (error) {
           cleanupErrors.push(String(error));
         }
+      // A formal local rehearsal owns a process and directory, never Docker resources.
+      // Stop it and retain its actual data for inspection, including partial initialization.
+      if (marker?.pgDataStorage.kind === 'PRIVATE_PGDATA') {
+        try {
+          await clone?.close();
+          await stopLocalReference(localReferenceHost(marker));
+        } catch (error) {
+          cleanupErrors.push(String(error));
+        }
+        if (createdToken && token) retireBeneficialHousingRentSource(token);
+        cleanupErrors.push(...idleErrors);
+        await writeFile(
+          path.join(input.evidenceDirectory, 'cleanup.json'),
+          JSON.stringify(
+            {
+              complete: cleanupErrors.length === 0,
+              resourceState: cleanupErrors.length
+                ? 'UNCONFIRMED'
+                : 'RETAINED_STOPPED',
+              database: clone?.database,
+              markerPath: marker.markerPath,
+              errors: cleanupErrors,
+            },
+            null,
+            2,
+          ) + '\n',
+        );
+        if (cleanupErrors.length)
+          throw new AggregateError(
+            failed ? [originalFailure, ...cleanupErrors] : cleanupErrors,
+            'Owned local reference cleanup requires recovery',
+          );
+        return;
+      }
       const retain =
         input.retainOwnedCheckpointOnCleanup === true &&
         marker !== undefined &&

@@ -7,6 +7,11 @@ import { readFile, writeFile, mkdir, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
 import {
+  initializeLocalReference,
+  stopLocalReference,
+  verifyLocalReference,
+} from './local-reference-pg.js';
+import {
   canonicalSerialize,
   parseOpeningSeed,
   OFFICE_DEFINITIONS,
@@ -53,9 +58,9 @@ export interface PostwarNativeReferenceMarker {
   ownedContainer: string;
   ownershipNonce: string;
   pgDataStorage: Readonly<{
-    kind: 'DOCKER_NAMED_VOLUME';
+    kind: 'DOCKER_NAMED_VOLUME' | 'PRIVATE_PGDATA';
     name: string;
-    mountPath: '/var/lib/postgresql/data';
+    mountPath: string;
     ownershipNonce: string;
     /** Formal fresh runs retain an owned local backing directory across stops. */
     backingDirectory?: string;
@@ -113,7 +118,39 @@ function pool(
   );
   return result;
 }
+export function localReferenceHost(marker: PostwarNativeReferenceMarker) {
+  if (
+    marker.pgDataStorage.kind !== 'PRIVATE_PGDATA' ||
+    marker.ownedContainer !== '' ||
+    marker.image !== 'LOCAL_POSTGRESQL_16_15' ||
+    marker.pgDataStorage.ownershipNonce !== marker.ownershipNonce ||
+    marker.pgDataStorage.mountPath !== marker.pgDataStorage.backingDirectory ||
+    marker.socket !==
+      path.join(
+        marker.evidenceDirectory,
+        'socket-' + marker.ownershipNonce.slice(0, 8),
+      ) ||
+    !marker.socket.startsWith('/workspace/.cloud-setup/evidence/')
+  )
+    throw Error('LOCAL_REFERENCE_MARKER_MISMATCH');
+  return {
+    dataDirectory: marker.pgDataStorage.mountPath,
+    socket: marker.socket,
+    nonce: marker.ownershipNonce,
+    port: marker.port,
+  };
+}
 async function owned(marker: PostwarNativeReferenceMarker) {
+  if (marker.pgDataStorage?.kind === 'PRIVATE_PGDATA') {
+    if (
+      marker.schemaVersion !== 'postwar-native-reference-v1' ||
+      marker.classification !== 'TEST_ONLY_ISOLATED_REFERENCE_NOT_PRODUCTION'
+    )
+      throw Error('REFERENCE_MARKER_SCOPE_DENIED');
+    identifier(marker.database);
+    await verifyLocalReference(localReferenceHost(marker));
+    return;
+  }
   if (
     marker.schemaVersion !== 'postwar-native-reference-v1' ||
     !marker.socket.startsWith('/workspace/.cloud-setup/evidence/') ||
@@ -350,17 +387,28 @@ export async function createPostwarNativeReferenceDatabase(
   // Only newly created formal-install fixtures use the larger local scratch
   // filesystem. This remains a retained named volume, never tmpfs or a caller
   // selected external directory; legacy fixtures keep their existing storage.
+  const local =
+    !!input.formalInstallation && !!process.env.ECONMIND_TEST_REFERENCE_PG_ROOT;
   const backingDirectory = input.formalInstallation
     ? '/tmp/econmind-install-pg-' + nonce
     : undefined;
-  if (backingDirectory) await mkdir(backingDirectory, { mode: 0o700 });
-  const pgDataStorage = Object.freeze({
-    kind: 'DOCKER_NAMED_VOLUME' as const,
-    name: storageVolume,
-    mountPath: '/var/lib/postgresql/data' as const,
-    ownershipNonce: nonce,
-    ...(backingDirectory ? { backingDirectory } : {}),
-  });
+  if (backingDirectory && !local)
+    await mkdir(backingDirectory, { mode: 0o700 });
+  const pgDataStorage = local
+    ? Object.freeze({
+        kind: 'PRIVATE_PGDATA' as const,
+        name: 'local-' + nonce,
+        mountPath: backingDirectory + '/PGDATA',
+        backingDirectory: backingDirectory + '/PGDATA',
+        ownershipNonce: nonce,
+      })
+    : Object.freeze({
+        kind: 'DOCKER_NAMED_VOLUME' as const,
+        name: storageVolume,
+        mountPath: '/var/lib/postgresql/data' as const,
+        ownershipNonce: nonce,
+        ...(backingDirectory ? { backingDirectory } : {}),
+      });
   const socket = path.join(
       input.evidenceDirectory,
       `socket-${nonce.slice(0, 8)}`,
@@ -369,105 +417,120 @@ export async function createPostwarNativeReferenceDatabase(
   if (socket.length + 20 > 107)
     throw Error('REFERENCE_UNIX_SOCKET_PATH_TOO_LONG');
   await mkdir(socket, { recursive: true });
-  await chmod(socket, 0o777);
-  await writeFile(
-    path.join(input.evidenceDirectory, 'owned-container.json'),
-    JSON.stringify(
-      {
-        ownedContainer: container,
-        ownershipNonce: nonce,
-        image: POSTWAR_REFERENCE_IMAGE,
-        pgDataStorage,
-        socket,
-        cleanupCommand: ['docker', 'rm', '--force', container],
-        cleanupStorageCommand: ['docker', 'volume', 'rm', storageVolume],
-      },
-      null,
-      2,
-    ) + '\n',
-  );
-  // --pull=never pins the already cached image; network=none and an empty TCP
-  // listener protect this helper even when the host has production env vars.
-  await run(
-    'docker',
-    [
-      'volume',
-      'create',
-      '--label',
-      `econmind.reference.nonce=${nonce}`,
-      '--label',
-      'econmind.reference.classification=TEST_ONLY',
-      ...(backingDirectory
-        ? [
-            '--driver',
-            'local',
-            '--opt',
-            'type=none',
-            '--opt',
-            'o=bind',
-            '--opt',
-            'device=' + backingDirectory,
-          ]
-        : []),
-      storageVolume,
-    ],
-    { maxBuffer: 1048576 },
-  );
-  await run(
-    'docker',
-    [
-      'run',
-      '--detach',
-      '--pull=never',
-      '--name',
-      container,
-      '--label',
-      `econmind.reference.nonce=${nonce}`,
-      '--network',
-      'none',
-      '--cpus',
-      '1',
-      '--memory',
-      '3g',
-      '--shm-size',
-      '256m',
-      '--read-only',
-      '--mount',
-      `type=volume,src=${storageVolume},dst=/var/lib/postgresql/data`,
-      '--tmpfs',
-      '/tmp:rw,nosuid,size=128m',
-      '--mount',
-      `type=bind,src=${socket},dst=/var/run/postgresql`,
-      '--env',
-      'POSTGRES_HOST_AUTH_METHOD=trust',
-      POSTWAR_REFERENCE_IMAGE,
-      'postgres',
-      '-c',
-      'listen_addresses=',
-      '-c',
-      'unix_socket_directories=/var/run/postgresql',
-      '-c',
-      'unix_socket_permissions=0777',
-      '-c',
-      'shared_buffers=128MB',
-      '-c',
-      'max_connections=24',
-      '-c',
-      'timezone=UTC',
-    ],
-    { maxBuffer: 1048576 },
-  );
+  await chmod(socket, local ? 0o700 : 0o777);
+  const native = {
+    dataDirectory: pgDataStorage.mountPath,
+    socket,
+    nonce,
+    port: 5432,
+  };
+  if (local) {
+    await writeFile(
+      path.join(input.evidenceDirectory, 'owned-native.json'),
+      JSON.stringify(native, null, 2) + '\n',
+      { flag: 'wx', mode: 0o600 },
+    );
+    await initializeLocalReference(native);
+  } else {
+    await writeFile(
+      path.join(input.evidenceDirectory, 'owned-container.json'),
+      JSON.stringify(
+        {
+          ownedContainer: container,
+          ownershipNonce: nonce,
+          image: POSTWAR_REFERENCE_IMAGE,
+          pgDataStorage,
+          socket,
+          cleanupCommand: ['docker', 'rm', '--force', container],
+          cleanupStorageCommand: ['docker', 'volume', 'rm', storageVolume],
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+    // --pull=never pins the already cached image; network=none and an empty TCP
+    // listener protect this helper even when the host has production env vars.
+    await run(
+      'docker',
+      [
+        'volume',
+        'create',
+        '--label',
+        `econmind.reference.nonce=${nonce}`,
+        '--label',
+        'econmind.reference.classification=TEST_ONLY',
+        ...(backingDirectory
+          ? [
+              '--driver',
+              'local',
+              '--opt',
+              'type=none',
+              '--opt',
+              'o=bind',
+              '--opt',
+              'device=' + backingDirectory,
+            ]
+          : []),
+        storageVolume,
+      ],
+      { maxBuffer: 1048576 },
+    );
+    await run(
+      'docker',
+      [
+        'run',
+        '--detach',
+        '--pull=never',
+        '--name',
+        container,
+        '--label',
+        `econmind.reference.nonce=${nonce}`,
+        '--network',
+        'none',
+        '--cpus',
+        '1',
+        '--memory',
+        '3g',
+        '--shm-size',
+        '256m',
+        '--read-only',
+        '--mount',
+        `type=volume,src=${storageVolume},dst=/var/lib/postgresql/data`,
+        '--tmpfs',
+        '/tmp:rw,nosuid,size=128m',
+        '--mount',
+        `type=bind,src=${socket},dst=/var/run/postgresql`,
+        '--env',
+        'POSTGRES_HOST_AUTH_METHOD=trust',
+        POSTWAR_REFERENCE_IMAGE,
+        'postgres',
+        '-c',
+        'listen_addresses=',
+        '-c',
+        'unix_socket_directories=/var/run/postgresql',
+        '-c',
+        'unix_socket_permissions=0777',
+        '-c',
+        'shared_buffers=128MB',
+        '-c',
+        'max_connections=24',
+        '-c',
+        'timezone=UTC',
+      ],
+      { maxBuffer: 1048576 },
+    );
+  }
   const connection = { socket, port: 5432 as const };
   const admin = pool(connection, 'postgres');
   let marker: PostwarNativeReferenceMarker | undefined;
   let durableBootstrapCompleted = false;
   let stageVerification: Record<string, boolean | string> = {};
   try {
-    let ready = false;
+    let ready = local;
     const startupDeadline = Date.now() + 45000;
     for (
       let attempt = 0;
-      attempt < 120 && Date.now() < startupDeadline;
+      !ready && attempt < 120 && Date.now() < startupDeadline;
       attempt++
     ) {
       try {
@@ -861,10 +924,10 @@ export async function createPostwarNativeReferenceDatabase(
         classification: 'TEST_ONLY_ISOLATED_REFERENCE_NOT_PRODUCTION',
         evidenceDirectory: input.evidenceDirectory,
         markerPath,
-        ownedContainer: container,
+        ownedContainer: local ? '' : container,
         ownershipNonce: nonce,
         pgDataStorage,
-        image: POSTWAR_REFERENCE_IMAGE,
+        image: local ? 'LOCAL_POSTGRESQL_16_15' : POSTWAR_REFERENCE_IMAGE,
         socket,
         port: 5432,
         database,
@@ -889,8 +952,10 @@ export async function createPostwarNativeReferenceDatabase(
           'TEST_ONLY_EXACT_CANONICAL_SOURCE_SET_NOT_PRODUCTION_BUNDLE',
         verification,
         installedArtifacts: artifacts,
-        cleanupCommand: ['docker', 'rm', '--force', container],
-        cleanupStorageCommand: ['docker', 'volume', 'rm', storageVolume],
+        cleanupCommand: local ? [] : ['docker', 'rm', '--force', container],
+        cleanupStorageCommand: local
+          ? []
+          : ['docker', 'volume', 'rm', storageVolume],
       };
       await phase('SEALING_CLONEABLE_BASELINE');
     } finally {
@@ -908,7 +973,9 @@ export async function createPostwarNativeReferenceDatabase(
     await writeFile(markerPath, JSON.stringify(marker, null, 2) + '\n');
     await writeFile(
       path.join(input.evidenceDirectory, 'README.txt'),
-      `TEST_ONLY isolated PG16 reference; baseline disallows connections. Persistent PGDATA: named volume ${storageVolume}, ownership nonce ${nonce}. This fixes the former tmpfs restart-loss defect; initial READY is not itself a restart/readback PASS. Clone via helper before tests. Cluster roles are global: role/membership mutations must be transactionally rolled back or coordinated; never revoke shared roles outside a rollback. No production admission or Owner signature or signing-key persistence. After all consumers stop, cleanup container first: docker rm --force ${container}; then owned volume: docker volume rm ${storageVolume}\n`,
+      local
+        ? `TEST_ONLY owned PG16.15, Unix socket only. PGDATA: ${native.dataDirectory}. Retain the database after stopping with pg_ctl. Keep owned-native.json with the marker.\n`
+        : `TEST_ONLY isolated PG16 reference; baseline disallows connections. Persistent PGDATA: named volume ${storageVolume}, ownership nonce ${nonce}. This fixes the former tmpfs restart-loss defect; initial READY is not itself a restart/readback PASS. Clone via helper before tests. Cluster roles are global: role/membership mutations must be transactionally rolled back or coordinated; never revoke shared roles outside a rollback. No production admission or Owner signature or signing-key persistence. After all consumers stop, cleanup container first: docker rm --force ${container}; then owned volume: docker volume rm ${storageVolume}\n`,
     );
     return marker;
   } catch (error) {
@@ -919,7 +986,7 @@ export async function createPostwarNativeReferenceDatabase(
           name: error instanceof Error ? error.name : 'UNKNOWN',
           message: error instanceof Error ? error.message : String(error),
           at: new Date().toISOString(),
-          ownedContainer: container,
+          ownedContainer: local ? '' : container,
           pgDataStorage,
           database,
           socket,
@@ -927,8 +994,10 @@ export async function createPostwarNativeReferenceDatabase(
             ? 'FAILED_NOT_READY'
             : 'FAILED_CLEANED',
           verification: stageVerification,
-          cleanupCommand: ['docker', 'rm', '--force', container],
-          cleanupStorageCommand: ['docker', 'volume', 'rm', storageVolume],
+          cleanupCommand: local ? [] : ['docker', 'rm', '--force', container],
+          cleanupStorageCommand: local
+            ? []
+            : ['docker', 'volume', 'rm', storageVolume],
         },
         null,
         2,
@@ -937,7 +1006,13 @@ export async function createPostwarNativeReferenceDatabase(
     throw error;
   } finally {
     await admin.end();
-    if (!marker?.baselineSealed && !durableBootstrapCompleted) {
+    if (local && !marker?.baselineSealed) {
+      await stopLocalReference(native);
+    } else if (
+      !local &&
+      !marker?.baselineSealed &&
+      !durableBootstrapCompleted
+    ) {
       await run('docker', ['rm', '--force', container], {
         maxBuffer: 1048576,
       }).catch(() => undefined);
