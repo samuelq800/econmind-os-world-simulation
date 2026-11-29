@@ -22,8 +22,10 @@ const record = verifyBrandRecord(recordBytes);
 const countryRecordPath = 'docs/reports/country-context-20261010/SOURCE.json';
 const countryRecord = JSON.parse(await readFile(countryRecordPath, 'utf8'));
 const deltaRecordPath =
-  'docs/reports/G_SCENE_LAKE_REPAIR_20261018/BRAND_SOURCE_DELTA_V2.json';
+  'docs/reports/COUNTRY_HOME_MAP_20261129/BRAND_SOURCE_DELTA.json';
 const previousDeltaRecordPath =
+  'docs/reports/G_SCENE_LAKE_REPAIR_20261018/BRAND_SOURCE_DELTA_V2.json';
+const originalDeltaRecordPath =
   'docs/reports/G_SCENE_LAKE_REPAIR_20261018/BRAND_SOURCE_DELTA.json';
 const deltaBytes = await readFile(deltaRecordPath);
 const owned: string[] = [];
@@ -44,6 +46,7 @@ async function fixture() {
   await copy(countryRecordPath);
   await copy(deltaRecordPath);
   await copy(previousDeltaRecordPath);
+  await copy(originalDeltaRecordPath);
   for (const file of [
     ...countryRecord.immutableInputs,
     ...countryRecord.adaptedSources,
@@ -68,7 +71,16 @@ describe('pinned public brand shell derivation', () => {
   it('binds only exact fixed source postimages and retains the pinned historical records', async () => {
     const proof = verifyBrandSourceDelta(deltaBytes);
     const delta = JSON.parse(deltaBytes.toString('utf8'));
-    expect(delta.rows).toHaveLength(5);
+    const previous = JSON.parse(
+      await readFile(previousDeltaRecordPath, 'utf8'),
+    );
+    expect(delta.rows.slice(0, -1)).toEqual(previous.rows);
+    expect(delta.rows.at(-1).path).toBe(
+      'apps/world-web/public/country-home-surroundings.js',
+    );
+    expect(sha256(await readFile(originalDeltaRecordPath))).toBe(
+      previous.previousDeltaRecordSha256,
+    );
     expect(sha256(await readFile(previousDeltaRecordPath))).toBe(
       delta.previousDeltaRecordSha256,
     );
@@ -189,6 +201,7 @@ describe('pinned public brand shell derivation', () => {
     'map-record',
     'delta-record',
     'previous-delta-record',
+    'original-delta-record',
   ] as const)(
     'fails before writing either page when the %s input differs',
     async (kind) => {
@@ -210,7 +223,9 @@ describe('pinned public brand shell derivation', () => {
                 ? deltaRecordPath
                 : kind === 'previous-delta-record'
                   ? previousDeltaRecordPath
-                  : `apps/world-web/dist/${record.immutablePageInputs[1].path}`;
+                  : kind === 'original-delta-record'
+                    ? originalDeltaRecordPath
+                    : `apps/world-web/dist/${record.immutablePageInputs[1].path}`;
       await writeFile(path.join(root, changed), 'changed');
       await expect(publishBrandShell(root)).rejects.toThrow(
         kind === 'asset'
@@ -223,7 +238,9 @@ describe('pinned public brand shell derivation', () => {
                 ? 'BRAND_SOURCE_DELTA_RECORD_HASH_MISMATCH'
                 : kind === 'previous-delta-record'
                   ? 'BRAND_PREVIOUS_SOURCE_DELTA_HASH_MISMATCH'
-                  : 'BRAND_BUILD_INPUT_NOT_SOURCE',
+                  : kind === 'original-delta-record'
+                    ? 'BRAND_ORIGINAL_SOURCE_DELTA_HASH_MISMATCH'
+                    : 'BRAND_BUILD_INPUT_NOT_SOURCE',
       );
       expect(await readFile(first)).toEqual(before);
     },

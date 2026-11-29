@@ -436,22 +436,27 @@ export async function mountCountrySurroundings(root, country) {
         const clip = node('clipPath', { id, clipPathUnits: 'userSpaceOnUse' });
         clip.append(node('path', { d: territory.path }));
         neighborDefs.append(clip);
+        let image;
         return {
           box: m.viewBox,
-          node: node('image', {
-            href: new URL(
-              `season1-immersive/countries/assets/details/${m.file}#svgView(preserveAspectRatio(none))`,
-              moduleUrl,
-            ).href,
-            x: m.viewBox[0],
-            y: m.viewBox[1],
-            width: m.viewBox[2],
-            height: m.viewBox[3],
-            preserveAspectRatio: 'none',
-            'clip-path': `url(#${id})`,
-            'pointer-events': 'none',
-            'data-neighbor-detail': m.number,
-          }),
+          get image() {
+            // Chromium can fetch an SVG image as soon as its href is set,
+            // even before its element is attached to the visible layer.
+            return (image ??= node('image', {
+              href: new URL(
+                `season1-immersive/countries/assets/details/${m.file}#svgView(preserveAspectRatio(none))`,
+                moduleUrl,
+              ).href,
+              x: m.viewBox[0],
+              y: m.viewBox[1],
+              width: m.viewBox[2],
+              height: m.viewBox[3],
+              preserveAspectRatio: 'none',
+              'clip-path': `url(#${id})`,
+              'pointer-events': 'none',
+              'data-neighbor-detail': m.number,
+            }));
+          },
         };
       });
     svg.insertBefore(neighborDetails, svg.children[1]);
@@ -481,7 +486,6 @@ export async function mountCountrySurroundings(root, country) {
       }),
     );
     root.dataset.homeMap = 'true';
-    root.dataset.mapPresentation = 'geographic';
     root.dataset.cameraPolicy = 'COUNTRY_CENTERED_UNMAPPED_EDGE_BLANK';
     scene.setAttribute('role', 'region');
     scene.setAttribute(
@@ -599,15 +603,18 @@ export async function mountCountrySurroundings(root, country) {
     const render = () => {
       if (!box) return;
       svg.setAttribute('viewBox', box.join(' '));
-      const visibleDetails = neighborImages
-        .filter(
-          (m) =>
-            m.box[0] < box[0] + box[2] &&
-            m.box[0] + m.box[2] > box[0] &&
-            m.box[1] < box[1] + box[3] &&
-            m.box[1] + m.box[3] > box[1],
-        )
-        .map((m) => m.node);
+      const visibleDetails =
+        root.dataset.mapPresentation === 'geographic'
+          ? neighborImages
+              .filter(
+                (m) =>
+                  m.box[0] < box[0] + box[2] &&
+                  m.box[0] + m.box[2] > box[0] &&
+                  m.box[1] < box[1] + box[3] &&
+                  m.box[1] + m.box[3] > box[1],
+              )
+              .map((m) => m.image)
+          : [];
       if (
         visibleDetails.length !== neighborDetails.children.length ||
         visibleDetails.some((n, i) => neighborDetails.children[i] !== n)
