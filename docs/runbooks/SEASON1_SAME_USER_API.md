@@ -68,3 +68,22 @@ Captain/member roles and role preferences remain lobby data only.
 Dedicated tests exercise the real local API server with injected, non-network
 fetch responses, plus the unchanged approved reader and runtime regressions.
 They demonstrate protocol behavior, not live Supabase/session connectivity.
+
+## Confirmed country navigation on the registered Node
+
+The registered Node can also serve `GET /v1/season1/my-country`. Enable
+`WORLD_LOBBY_COUNTRY_NAVIGATION_ENABLED=true` alongside the lobby settings
+above after installing the country-registration RPC in the same database as
+the ordinary player accounts. The server checks that the registered JWT
+issuer and lobby RPC belong to the same project. It accepts only the
+registered browser origins and uses the verified player's bearer on the
+zero-argument `get_world_preseason_my_country` RPC.
+
+A signed-in player uses My Team on the same origin. A confirmed allocation
+returns a public Atlas country code with `worldAuthorityGranted: false`.
+An unbound player stays in My Team. Office access continues through
+`/v1/current-seat` and its separate authorization. When a private gateway
+serves OS and World together, route the Atlas entry to the World build and
+keep the OS home at its existing path. The Atlas URL contains only display
+parameters. Unset the country-navigation flag to disable this optional route
+while keeping the team reader active.

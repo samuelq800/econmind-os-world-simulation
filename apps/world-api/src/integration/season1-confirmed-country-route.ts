@@ -65,20 +65,28 @@ function reply(response: ServerResponse, status: number, body: object) {
  * Intended for a same-origin API proxy. No CORS grant or cookie fallback.
  */
 export function createSeason1ConfirmedCountryRoute(input: {
-  readonly browserOrigin: string;
+  readonly browserOrigin: string | readonly string[];
   readonly expectedIssuer: string;
   readonly audience: string;
   readonly seasonId: string;
   readonly verifier: JwtSignatureVerifier;
   readonly source: Season1CountryNavigationSource;
 }) {
-  const origin = new URL(input.browserOrigin);
-  if (
-    origin.origin !== input.browserOrigin ||
-    (origin.protocol !== 'https:' &&
-      !(origin.protocol === 'http:' && origin.hostname === '127.0.0.1'))
-  )
-    throw new Error('INVALID_NAVIGATION_ORIGIN');
+  const origins = new Set(
+    typeof input.browserOrigin === 'string'
+      ? [input.browserOrigin]
+      : input.browserOrigin,
+  );
+  if (!origins.size) throw new Error('INVALID_NAVIGATION_ORIGIN');
+  for (const value of origins) {
+    const origin = new URL(value);
+    if (
+      origin.origin !== value ||
+      (origin.protocol !== 'https:' &&
+        !(origin.protocol === 'http:' && origin.hostname === '127.0.0.1'))
+    )
+      throw new Error('INVALID_NAVIGATION_ORIGIN');
+  }
   let inFlight = 0;
   return async (request: IncomingMessage, response: ServerResponse) => {
     const fail = (status: number, code: string) =>
@@ -102,7 +110,7 @@ export function createSeason1ConfirmedCountryRoute(input: {
     }
     if (
       request.headers.origin !== undefined &&
-      request.headers.origin !== input.browserOrigin
+      !origins.has(request.headers.origin)
     )
       return fail(403, 'ORIGIN_NOT_ALLOWED');
     const authorizationCount = request.rawHeaders.filter(

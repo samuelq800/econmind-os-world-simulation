@@ -11,10 +11,14 @@ import {
 } from 'node:http';
 import {
   createSeason1MyTeamRoute,
-  readSeason1MyTeamRouteConfiguration,
   SEASON1_MY_TEAM_PATH,
 } from './integration/season1-my-team-route.js';
-import type { Season1LobbySupabaseConfiguration } from './integration/season1-lobby-supabase-reader.js';
+import { SEASON1_CONFIRMED_COUNTRY_PATH } from './integration/season1-confirmed-country-route.js';
+import {
+  createRegisteredSeason1CountryRoute,
+  readSeason1NodeRoutes,
+  type Season1NodeRoutes,
+} from './integration/season1-registered-navigation.js';
 import {
   createOfficialCountryBaselineRoute,
   OFFICIAL_COUNTRY_LIST_PATH,
@@ -59,8 +63,7 @@ import {
 const supportedEnvironments = new Set(['local', 'ci', 'staging', 'production']);
 const supportedHosts = new Set(['127.0.0.1', 'localhost', '::1', '0.0.0.0']);
 
-export interface ApiRuntimeConfig {
-  readonly season1MyTeam?: Season1LobbySupabaseConfiguration;
+export interface ApiRuntimeConfig extends Season1NodeRoutes {
   readonly officialCountryDatabase?: OfficialCountryDatabaseConfiguration;
   readonly officialAllData?: true;
   readonly officialPublicCorsOrigins?: readonly string[];
@@ -105,7 +108,7 @@ export function readApiRuntimeConfig(
   if (!supportedEnvironments.has(environmentName)) {
     throw new Error(`Unsupported ECONMIND_ENV: ${environmentName}`);
   }
-  const season1MyTeam = readSeason1MyTeamRouteConfiguration(environment);
+  const season1 = readSeason1NodeRoutes(environment);
   const officialCountryDatabase = readOfficialCountryDatabaseConfiguration(
     environment,
     environmentName,
@@ -128,7 +131,7 @@ export function readApiRuntimeConfig(
     );
   }
   return {
-    ...(season1MyTeam === undefined ? {} : { season1MyTeam }),
+    ...season1,
     ...(officialCountryDatabase === undefined
       ? {}
       : { officialCountryDatabase }),
@@ -368,6 +371,13 @@ function createApiServer(
           configuration: config.season1MyTeam,
           ...(requestFetch === undefined ? {} : { fetch: requestFetch }),
         });
+  const season1Country = config.season1ConfirmedCountry
+    ? createRegisteredSeason1CountryRoute(
+        config.season1MyTeam,
+        postwarReadConfiguration,
+        requestFetch,
+      )
+    : undefined;
   const server = createServer((request, response) => {
     if (officeReadRoute?.matches(request)) {
       void officeReadRoute.handle(request, response).catch(() => {
@@ -451,8 +461,14 @@ function createApiServer(
       });
       return;
     }
-    if (path === SEASON1_MY_TEAM_PATH && season1MyTeam !== undefined) {
-      void season1MyTeam(request, response).catch(() => {
+    const season1Route =
+      path === SEASON1_MY_TEAM_PATH
+        ? season1MyTeam
+        : path === SEASON1_CONFIRMED_COUNTRY_PATH
+          ? season1Country
+          : undefined;
+    if (season1Route) {
+      void season1Route(request, response).catch(() => {
         if (!response.headersSent && !response.destroyed) {
           sendJson(request, response, 503, {
             ok: false,

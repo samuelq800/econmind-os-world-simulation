@@ -4,6 +4,7 @@ import { loadPostwarIndustryRuntimeSourceContext } from '@econmind/world-worker/
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
+import { readSeason1NodeRoutes } from '../integration/season1-registered-navigation.js';
 import {
   createPostwarSocialRuntimeConnection,
   loadPostwarSocialConnectionOpeningAdoption,
@@ -42,6 +43,7 @@ export async function startConfiguredRegisteredNodeService(input: {
   );
   if (input.environment.ECONMIND_ENV !== c.environment)
     throw Error('NODE_EXACT_ENVIRONMENT_REQUIRED');
+  const season1 = readSeason1NodeRoutes(input.environment);
   const urls = registeredNodeDatabaseUrls(input.environment, {
     industryPublisher: c.install?.industry === true,
   });
@@ -247,6 +249,7 @@ export async function startConfiguredRegisteredNodeService(input: {
     node = await startRegisteredPostwarOfficeNodeBootstrap({
       binding,
       api: {
+        ...season1,
         environment: c.environment,
         host: '0.0.0.0',
         port: c.port,

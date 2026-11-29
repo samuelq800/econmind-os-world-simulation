@@ -22,9 +22,16 @@ export async function enterConfirmedSeason1Country(input: {
   | { readonly kind: 'BLOCKED'; readonly reason: string }
 > {
   const blocked = (reason: string) => ({ kind: 'BLOCKED' as const, reason });
-  const origin = new URL(input.origin);
+  let origin: URL;
+  try {
+    origin = new URL(input.origin);
+  } catch {
+    return blocked('INVALID_ORIGIN');
+  }
   if (
     origin.origin !== input.origin ||
+    (typeof window !== 'undefined' &&
+      window.location.origin !== origin.origin) ||
     (origin.protocol !== 'https:' &&
       !(origin.protocol === 'http:' && origin.hostname === '127.0.0.1'))
   )
@@ -61,6 +68,7 @@ export async function enterConfirmedSeason1Country(input: {
       new URL('/v1/season1/my-country', origin).href,
       {
         method: 'GET',
+        mode: 'same-origin',
         headers: { authorization: `Bearer ${token}` },
         credentials: 'omit',
         cache: 'no-store',

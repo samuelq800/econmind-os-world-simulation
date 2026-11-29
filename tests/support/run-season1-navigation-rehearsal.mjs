@@ -58,6 +58,7 @@ const command = serve
       'tests/world-api/season1-navigation-integration-native.test.mjs',
       'tests/world-api/season1-my-team-current-contract-native.test.mjs',
       'tests/world-api/season1-allocation-plan-native.test.mjs',
+      'tests/world-api/season1-registration-batch-native.test.mjs',
     ];
 const child = spawn(process.execPath, command, {
   cwd: root,

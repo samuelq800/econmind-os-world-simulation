@@ -94,12 +94,39 @@ test('saved browser fixture session survives reload and re-login resolves consis
     );
   }));
 
+test('a browser requires its own origin before asking for a session or country', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    value: { location: { origin: 'https://player.example' } },
+    configurable: true,
+  });
+  try {
+    const unreachable = () =>
+      assert.fail('foreign origin reached an authorized operation');
+    const result = await enterConfirmedSeason1Country({
+      origin: 'https://other.example',
+      auth: {
+        currentSession: unreachable,
+        getAccessToken: unreachable,
+        subscribe: unreachable,
+      },
+      fetch: unreachable,
+      replace: unreachable,
+    });
+    assert.deepEqual(result, { kind: 'BLOCKED', reason: 'INVALID_ORIGIN' });
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'window', original);
+    else delete globalThis.window;
+  }
+});
+
 test('browser fetch is invoked without rebinding its receiver to configuration', async () =>
   fixture(async (host) => {
     const session = await login(host),
       navigations = [];
     async function browserLikeFetch(...args) {
       assert.equal(this, undefined);
+      assert.equal(args[1].mode, 'same-origin');
       return fetch(...args);
     }
     const result = await enterConfirmedSeason1Country({
