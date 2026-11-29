@@ -48,12 +48,16 @@ async function startLocalGCluster(
   const idleErrors: unknown[] = [];
   admin.on('error', (error) => idleErrors.push(error));
   let stop: Promise<void> | undefined;
-  function stopPreserving() {
+  function stopOnce(removeData: boolean) {
     return (stop ??= (async () => {
       try {
         await admin.end();
       } finally {
         await stopLocalReference(ref);
+      }
+      if (removeData) {
+        await rm(dataRoot, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true });
       }
     })());
   }
@@ -61,17 +65,13 @@ async function startLocalGCluster(
     admin,
     socket,
     port,
-    stopPreserving,
+    stopPreserving: () => stopOnce(false),
     ownership: Object.freeze({
       kind: 'LOCAL_PRIVATE_PG16',
       nonce,
       dataDirectory: ref.dataDirectory,
     }),
-    async close() {
-      await stopPreserving();
-      await rm(dataRoot, { recursive: true, force: true });
-      await rm(root, { recursive: true, force: true });
-    },
+    close: () => stopOnce(true),
     assertHealthy() {
       if (idleErrors.length)
         throw new AggregateError(
