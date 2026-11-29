@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { wireColdError } from './native-mixed-cold-errors.mjs';
+import { registeredFinalSeason1Navigation } from './registered-final-season1-navigation.mjs';
 import { registeredFinalCommandOrigin } from './registered-final-command-origin.mjs';
 import { registeredFinalNativePoolMax } from './registered-final-native-pool.mjs';
 if (process.env.ECONMIND_REGISTERED_FINAL_NODE_CHILD !== '1' || !process.send)
@@ -495,9 +496,12 @@ async function initialize(d) {
     ),
     'utf8',
   );
+  const season1 = registeredFinalSeason1Navigation(d);
   node = await startRegisteredPostwarOfficeNodeBootstrap({
     binding,
+    ...(season1 ? { season1Fetch: season1.fetch } : {}),
     api: {
+      ...(season1?.api ?? {}),
       environment: 'staging',
       host: '127.0.0.1',
       port: 0,
