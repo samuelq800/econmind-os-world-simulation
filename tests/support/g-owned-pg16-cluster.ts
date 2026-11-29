@@ -6,6 +6,10 @@ import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { Pool } from 'pg';
+import {
+  initializeLocalReference,
+  stopLocalReference,
+} from './local-reference-pg.js';
 
 const exec = promisify(execFile);
 // Same already-cached official digest as the existing isolated native fixture.
@@ -16,6 +20,68 @@ const adminUser = 'g_test_only_cluster_admin';
 const run = (args: string[]) =>
   exec('docker', args, { timeout: 20000, maxBuffer: 1048576 });
 
+/** Linux opt-in shares the same cluster lifecycle as the reference installer.
+ * Keep the owned data directory on a preserving stop or an unconfirmed stop. */
+async function startLocalGCluster(
+  nonce: string,
+  root: string,
+  socket: string,
+  port: number,
+) {
+  const dataRoot = '/tmp/econmind-install-pg-' + nonce;
+  const ref = {
+    nonce,
+    port,
+    socket,
+    superuser: adminUser,
+    dataDirectory: join(dataRoot, 'PGDATA'),
+  };
+  await initializeLocalReference(ref);
+  const admin = new Pool({
+    host: socket,
+    port,
+    user: adminUser,
+    database: 'postgres',
+    max: 2,
+    connectionTimeoutMillis: 1000,
+  });
+  const idleErrors: unknown[] = [];
+  admin.on('error', (error) => idleErrors.push(error));
+  let stop: Promise<void> | undefined;
+  function stopPreserving() {
+    return (stop ??= (async () => {
+      try {
+        await admin.end();
+      } finally {
+        await stopLocalReference(ref);
+      }
+    })());
+  }
+  return Object.freeze({
+    admin,
+    socket,
+    port,
+    stopPreserving,
+    ownership: Object.freeze({
+      kind: 'LOCAL_PRIVATE_PG16',
+      nonce,
+      dataDirectory: ref.dataDirectory,
+    }),
+    async close() {
+      await stopPreserving();
+      await rm(dataRoot, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
+    },
+    assertHealthy() {
+      if (idleErrors.length)
+        throw new AggregateError(
+          idleErrors,
+          'G_INTAKE_IDLE_CONNECTION_FAILURE',
+        );
+    },
+  });
+}
+
 export async function startGOwnedPg16Cluster() {
   const nonce = randomUUID(),
     suffix = nonce.replaceAll('-', ''),
@@ -24,7 +90,9 @@ export async function startGOwnedPg16Cluster() {
     root = await mkdtemp('/tmp/g-intake-test-'),
     socket = join(root, 'socket'),
     port = 5448;
-  await mkdir(socket);
+  await mkdir(socket, { mode: 0o700 });
+  if (process.env.ECONMIND_TEST_REFERENCE_PG_ROOT !== undefined)
+    return startLocalGCluster(nonce, root, socket, port);
   // The container's postgres UID differs from the host UID. The socket's
   // enclosing mkdtemp directory remains 0700 and no host port is published.
   await chmod(socket, 0o777);
