@@ -259,6 +259,8 @@ describe('actual cfc Treasury FX fixed Worker connection', () => {
           );
         const request = makeRequest('COMMIT', '0');
         expect((await submit(request)).status).toBe('QUEUED');
+        const superseded = makeRequest('SUPERSEDED', '0');
+        expect((await submit(superseded)).status).toBe('QUEUED');
         connection.startPreparation();
         summary.stage = 'CONSUMING_FIRST_COMMAND';
         const committed = await connection.consumeOnce();
@@ -325,6 +327,21 @@ describe('actual cfc Treasury FX fixed Worker connection', () => {
           version: '1',
         });
         summary.countsAfterFirstCommit = await counts();
+        const stale = await connection.consumeOnce();
+        expect(stale).toMatchObject({
+          status: 'PROCESSED',
+          source: 'NEW_FINAL',
+          commandId: superseded.commandId,
+          receipt: {
+            outcome: 'REJECTED',
+            reasonCode: 'WORLD_VERSION_MISMATCH',
+            transitionId: null,
+            eventIds: [],
+          },
+        });
+        expect((await submit(superseded)).status).toBe('FINALIZED');
+        expect(await counts()).toEqual(summary.countsAfterFirstCommit);
+        summary.supersededRequest = stale;
         summary.counterLegs = batches;
         summary.stage = 'EXACT_FINAL_INTAKE_RETRY';
         expect((await submit(request)).status).toBe('FINALIZED');

@@ -46,6 +46,7 @@ import {
 } from '@econmind/core';
 import { POSTWAR_DAY_ONE_TREASURY_FX_SPOT_COMMAND } from '@econmind/core/authenticated-office-command-contract';
 import {
+  parsePostwarDayOneTreasuryFxPayload,
   calculatePostwarDayOneTreasuryFx,
   applyPostwarDayOneTreasuryFx,
   assertPostwarDayOneTreasuryFxCommitBinding,
@@ -102,6 +103,11 @@ export interface DayOneFxSourceCommitAudit {
   readonly protectionMode: 'HELD_SOURCE_GUARDS';
 }
 export interface DayOneFxSourceCommitProtectionPort {
+  lockSupersededOriginalFrom(
+    tx: SqlExecutor,
+    command: CanonicalCommand,
+    observedAtReal: string,
+  ): Promise<void>;
   assertCurrentFrom(
     tx: SqlExecutor,
     request: Readonly<DayOneFxSourceCommitRequest>,
@@ -313,7 +319,7 @@ export function createPostwarDayOneFxRuntime(config: {
     );
     return p;
   };
-  async function derive(
+  async function lockCurrentOriginal(
     tx: SqlExecutor,
     command: CanonicalCommand,
     at: string,
@@ -339,6 +345,14 @@ export function createPostwarDayOneFxRuntime(config: {
       original.seedFingerprint !== p.policy.seedFingerprint
     )
       invalid('REGISTERED_ORIGINAL_DIFFERS_FROM_VERIFIED_SOURCE');
+    return { p, quote, original };
+  }
+  async function derive(
+    tx: SqlExecutor,
+    command: CanonicalCommand,
+    at: string,
+  ) {
+    const { p, quote, original } = await lockCurrentOriginal(tx, command, at);
     const replayContext = await (async () => {
       if (config.mixedSocialConnection) {
         const paged = await readPagedFromPreparedSocialBaseOnHeldExecutor(tx, {
@@ -780,6 +794,31 @@ export function createPostwarDayOneFxRuntime(config: {
   }
   const sourceCommitProtectionPort: DayOneFxSourceCommitProtectionPort =
     Object.freeze({
+      async lockSupersededOriginalFrom(
+        tx: SqlExecutor,
+        command: CanonicalCommand,
+        at: string,
+      ) {
+        return track(async () => {
+          const { quote, original } = await lockCurrentOriginal(
+            tx,
+            command,
+            at,
+          );
+          const payload = parsePostwarDayOneTreasuryFxPayload(
+            JSON.parse(command.canonicalPayload),
+          );
+          if (
+            payload.quoteRef !== quote.quoteRef ||
+            payload.expectedQuoteSha256 !== quote.quoteSha256 ||
+            payload.localCurrency !== quote.localCurrency ||
+            payload.dealerGcuAccountId !== quote.dealerGcuAccountId ||
+            BigInt(original.head.worldVersion) <=
+              BigInt(command.expectedWorldVersion!)
+          )
+            invalid('EXACT_SUPERSEDED_QUOTE_REQUIRED');
+        });
+      },
       async assertCurrentFrom(
         tx: SqlExecutor,
         request: Readonly<DayOneFxSourceCommitRequest>,

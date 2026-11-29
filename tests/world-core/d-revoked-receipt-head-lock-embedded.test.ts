@@ -1,11 +1,14 @@
 // TEST_ONLY embedded serial functional checks; NOT native concurrency evidence.
 // Typed with the existing repository PGlite preparation configuration.
 import path from 'node:path';
+import { POSTWAR_DAY_ONE_TREASURY_FX_SPOT_COMMAND } from '@econmind/core/authenticated-office-command-contract';
+import { authorizeManualOfficeCommand } from '../../apps/world-worker/src/preparation/manual-office-command-composition.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPGliteV09AtomicTestDatabase } from '../support/v09-atomic-database.js';
 import { loadFrozenRenewalMigrationFixture } from '../support/renewal-frozen-migration-fixture.js';
 import {
   fixture,
+  recordedAt,
   footprint,
   isHeadLock,
   observe,
@@ -188,5 +191,79 @@ describe('zero-effect revoked receipt — same-World negative predicate', () => 
       queue: 'CLAIMED',
       receipts: 0,
     });
+  });
+});
+
+describe('superseded Treasury FX FIFO requests', () => {
+  async function queuedFx(suffix: string) {
+    const f = fixture(suffix, 'REJECTED', {
+      commandType: POSTWAR_DAY_ONE_TREASURY_FX_SPOT_COMMAND,
+      payload: {
+        schemaVersion: 'postwar-day-one-treasury-fx-command-v1',
+        quoteRef: 'QUOTE_TEST_ONLY',
+        expectedQuoteSha256: 'a'.repeat(64),
+        payerTreasuryAccountId: 'TGA_TEST_ONLY',
+        payerGcuAccountId: 'GOV_GCU_TEST_ONLY',
+        dealerGcuAccountId: 'BANK_GCU_TEST_ONLY',
+        localCurrency: 'XAJ',
+        localAmount: '1',
+      },
+    });
+    await seed(database, f, true);
+    const input = {
+      command: f.command,
+      authorization: await authorizeManualOfficeCommand({
+        database,
+        command: f.command,
+      }),
+      simTime: f.command.simTime,
+      observedAtReal: recordedAt,
+    };
+    return { f, input };
+  }
+  it('preserves the original intent on a matching head and cannot reject a stale head without its registered source', async () => {
+    const { f, input } = await queuedFx('FX_STALE');
+    const repo = repository(database);
+    expect(await repo.rejectSupersededTreasuryFx(input)).toBeNull();
+    await database.query(
+      'update world_v2.world_head set world_version=1 where world_id=$1',
+      [f.command.worldId],
+    );
+    const before = await footprint(database, f);
+    await expect(repo.rejectSupersededTreasuryFx(input)).rejects.toMatchObject({
+      cause: { message: expect.stringContaining('registered source') },
+    });
+    expect(await repo.readFinalReceipt(f.command)).toBeNull();
+    expect(await footprint(database, f)).toEqual(before);
+  });
+  it('leaves a superseded request unchanged after seat revocation or loss of the writer lease', async () => {
+    const { f, input } = await queuedFx('FX_DENY');
+    await database.query(
+      'update world_v2.world_head set world_version=1 where world_id=$1',
+      [f.command.worldId],
+    );
+    await database.query(
+      'update world_v2.current_commit_authorization set active=false where world_id=$1',
+      [f.command.worldId],
+    );
+    const repo = repository(database);
+    await expect(repo.rejectSupersededTreasuryFx(input)).rejects.toMatchObject({
+      cause: { message: expect.stringContaining('current seat') },
+    });
+    await database.query(
+      'update world_v2.current_commit_authorization set active=true where world_id=$1',
+      [f.command.worldId],
+    );
+    const later = '2026-10-10T00:06:00.000Z';
+    await database.query(
+      'select * from world_v2.acquire_world_writer_lease($1,$2,$3,$4)',
+      [f.command.worldId, 'OTHER_WRITER', later, '300000'],
+    );
+    await expect(
+      repo.rejectSupersededTreasuryFx({ ...input, observedAtReal: later }),
+    ).rejects.toMatchObject({
+      cause: { code: 'WRITER_FENCE_STALE' },
+    });
+    expect(await repo.readFinalReceipt(f.command)).toBeNull();
   });
 });

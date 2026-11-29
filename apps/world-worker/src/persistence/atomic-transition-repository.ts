@@ -1,3 +1,4 @@
+import { WORKER_CURRENT_AUTHORIZATION_LOCK_QUERY } from './worker-authorization-sql.js';
 import {
   isPostwarSocialEmploymentServiceCreationSourceCommitProtectionPort,
   type SocialServiceCreationSourceCommitProtectionPort,
@@ -62,6 +63,7 @@ import {
   canonicalSerialize,
   canonicalSha256,
   commandId,
+  createFinalCommandReceipt,
   createFinancialPostingBatch,
   createInventoryPosting,
   createProductionConsumptionPosting,
@@ -71,12 +73,14 @@ import {
   PRODUCTION_SETTLED_EVENT_TYPE,
   eventId,
   idempotencyKey,
+  isAuthorizedOfficeContext,
   isCommitAuthorizationProof,
   parseCanonicalCommand,
   validateCanonicalCommand,
   validateFinalReceiptForCommand,
   worldId,
   workerId,
+  type AuthorizedOfficeContext,
   type AuthoritativeTransition,
   type CanonicalCommand,
   type CommitAuthorizationProof,
@@ -1282,6 +1286,126 @@ export class AtomicTransitionRepository {
     command: CanonicalCommand,
   ): Promise<Readonly<FinalCommandReceipt> | null> {
     return readFinalReceiptFrom(executor, command);
+  }
+
+  /** A later FIFO commit permanently supersedes the immutable quoted head.
+   * Finalize that original FX request without applying a posting or advancing H. */
+  async rejectSupersededTreasuryFx(input: {
+    command: CanonicalCommand;
+    authorization: AuthorizedOfficeContext;
+    simTime: SimTime;
+    observedAtReal: string;
+  }): Promise<Readonly<{
+    source: 'EXISTING_FINAL' | 'NEW_FINAL';
+    receipt: FinalCommandReceipt;
+  }> | null> {
+    const { command, authorization, simTime, observedAtReal } = input;
+    if (
+      command.commandType !== POSTWAR_DAY_ONE_TREASURY_FX_SPOT_COMMAND ||
+      command.expectedWorldVersion === null ||
+      command.simTime.ticks > simTime.ticks ||
+      !isAuthorizedOfficeContext(authorization) ||
+      authorization.capability !== 'FINANCE_TREASURY' ||
+      authorization.officeId !== 'FINANCE' ||
+      authorization.officeId !== command.officeId ||
+      authorization.worldId !== command.worldId ||
+      authorization.countryId !== command.countryId ||
+      authorization.authSubject !== command.authSubject
+    )
+      invalid('Superseded FX requires its due canonical Treasury seat command');
+    const expected = BigInt(command.expectedWorldVersion);
+    return this.#database.transaction(async (tx) => {
+      await lockAndValidateSubmission(tx, command, this.#sha256Hex, command);
+      const existing = await readReceipt(tx, command);
+      if (existing)
+        return { source: 'EXISTING_FINAL', receipt: existing } as const;
+      const fence = await this.#readCurrentClaimFencingToken(
+        tx,
+        command,
+        observedAtReal,
+      );
+      const head = await tx.query<{ world_version: string }>(
+        'select world_version::text from world_v2.world_head where world_id=$1 for share',
+        [command.worldId],
+      );
+      requireOneRow(head, 'FX rejection requires an actual World head');
+      if (
+        BigInt(
+          databaseInteger(head.rows[0]?.world_version, 'FX current head'),
+        ) <= expected
+      )
+        return null;
+      const current = await tx.query<{
+        team_id: string;
+        authorization_version: string;
+      }>(WORKER_CURRENT_AUTHORIZATION_LOCK_QUERY, [
+        command.worldId,
+        command.authSubject,
+        command.countryId,
+        command.officeId,
+        authorization.capability,
+      ]);
+      if (
+        current.rows.length !== 1 ||
+        current.rows[0]?.team_id !== authorization.teamId ||
+        current.rows[0]?.authorization_version !==
+          authorization.authorizationVersion
+      )
+        invalid(
+          'FX rejection requires current seat and authorization revision',
+        );
+      const next = await tx.query<{ command_id: string }>(
+        `select command_id from world_v2.command_queue where world_id=$1
+           and queue_state in ('PENDING','CLAIMED') and available_at_sim_time <= $2::bigint
+           order by available_at_sim_time, priority_rank, command_id limit 1 for update`,
+        [command.worldId, simTime.toCanonicalValue()],
+      );
+      if (
+        next.rows.length !== 1 ||
+        next.rows[0]?.command_id !== command.commandId
+      )
+        invalid('FX rejection requires the due FIFO head');
+      if (!this.#dayOneFxSourceCommitProtectionPort)
+        invalid('FX rejection requires its registered source');
+      await this.#dayOneFxSourceCommitProtectionPort.lockSupersededOriginalFrom(
+        tx,
+        command,
+        observedAtReal,
+      );
+      const claim = await tx.query(
+        `update world_v2.command_queue
+            set queue_state='CLAIMED', claimed_by=$3,
+                claimed_at_real=case when queue_state='PENDING' then $4::timestamptz else claimed_at_real end,
+                claim_fencing_token=$5::bigint,
+                attempt_count=attempt_count+case when queue_state='PENDING' then 1 else 0 end
+          where world_id=$1 and command_id=$2 and authority_kind='DISCRETIONARY_USER'
+            and available_at_sim_time <= $6::bigint
+            and (queue_state='PENDING' or (queue_state='CLAIMED' and claimed_by=$3 and claim_fencing_token=$5::bigint))`,
+        [
+          command.worldId,
+          command.commandId,
+          this.#workerId,
+          observedAtReal,
+          fence,
+          simTime.toCanonicalValue(),
+        ],
+      );
+      requireOneRow(
+        claim,
+        'FX rejection requires the original due queue member and current fence',
+      );
+      const receipt = createFinalCommandReceipt({
+        command,
+        outcome: 'REJECTED',
+        reasonCode: 'WORLD_VERSION_MISMATCH',
+        transition: null,
+        simTime,
+        recordedAtReal: observedAtReal,
+      });
+      await this.#insertReceipt(tx, receipt);
+      await this.#finalizeQueue(tx, command, observedAtReal, fence);
+      return { source: 'NEW_FINAL', receipt } as const;
+    });
   }
 
   async recordZeroEffectReceipt(

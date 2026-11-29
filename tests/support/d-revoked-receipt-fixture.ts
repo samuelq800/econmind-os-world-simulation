@@ -23,6 +23,13 @@ export const subject = '550e8400-e29b-41d4-a716-446655440000';
 export function fixture(
   suffix: string,
   outcome: 'AUTHORIZATION_REVOKED' | 'REJECTED' = 'AUTHORIZATION_REVOKED',
+  intent = {
+    commandType: 'TEST_REVOKED_RECEIPT',
+    payload: { operation: 'TEST_ONLY_REVOKED_RECEIPT' } as Record<
+      string,
+      string
+    >,
+  },
 ) {
   const command = parseCanonicalCommand(
     {
@@ -32,14 +39,14 @@ export function fixture(
       authSubject: subject,
       countryId: 'COUNTRY_D',
       officeId: 'FINANCE',
-      commandType: 'TEST_REVOKED_RECEIPT',
+      commandType: intent.commandType,
       schemaVersion: COMMAND_SCHEMA_VERSION,
       correlationId: `CORRELATION_D_${suffix}`,
       idempotencyKey: `IDEMPOTENCY_D_${suffix}`,
       expectedWorldVersion: '0',
       simTime: '10000',
       submittedAtReal: t0,
-      payload: { operation: 'TEST_ONLY_REVOKED_RECEIPT' },
+      payload: intent.payload,
     },
     sha256Hex,
   );

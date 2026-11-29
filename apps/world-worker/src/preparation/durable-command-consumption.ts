@@ -1199,6 +1199,20 @@ function createDurableCommandConsumer(
           database: input.database,
           command,
         });
+        if (command.commandType === POSTWAR_DAY_ONE_TREASURY_FX_SPOT_COMMAND) {
+          const stale = await execution.repository.rejectSupersededTreasuryFx({
+            command,
+            authorization,
+            simTime,
+            observedAtReal: at,
+          });
+          if (stale)
+            return Object.freeze({
+              status: 'PROCESSED',
+              commandId: command.commandId,
+              ...stale,
+            });
+        }
         await composition.assertSourceBeforeClaim(at);
         await claimManual(command, authorization, at, simTime);
         const result = await execution.executeQueuedCommand({
