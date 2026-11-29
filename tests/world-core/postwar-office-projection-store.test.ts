@@ -342,6 +342,63 @@ describe('bounded exact-country projection SQL and runtime reader', () => {
       [world, subject],
     );
   });
+  it('proves zero active grants only for this admitted world and subject while preserving the existing SQL contract', async () => {
+    const emptySubject = '01000000-0000-4000-8000-000000000099';
+    const proof = async (worldId: string, who: string) => {
+      await db.exec(
+        "select set_config('econmind.postwar_seat_absence','check',true)",
+      );
+      const seats = await store.readCurrentSeatHeadersFrom(executor, {
+        worldId,
+      });
+      const marker = (
+        await db.query<{ confirmed: boolean }>(
+          "select current_setting('econmind.postwar_seat_absence',true)=$1 as confirmed",
+          [worldId + ':' + who],
+        )
+      ).rows[0];
+      return { seats, confirmed: marker?.confirmed };
+    };
+    const metadata = () =>
+      db.query(
+        "select oid,proowner,proacl,proconfig,prosecdef from pg_proc where oid='world_v2.read_postwar_office_projection_seats(text)'::regprocedure",
+      );
+    await admin();
+    await db.exec(
+      await read('database/proposals/postwar-office-seat-admission-once.sql'),
+    );
+    const before = (await metadata()).rows;
+    await readerSession(emptySubject);
+    await db.query(
+      "select set_config('econmind.postwar_seat_absence',$1,false)",
+      [world + ':' + emptySubject],
+    );
+    expect(await proof(world, emptySubject)).toEqual({
+      seats: [],
+      confirmed: false,
+    });
+    await admin();
+    const upgrade = await read(
+      'database/proposals/postwar-office-seat-absence-proof.sql',
+    );
+    await db.exec(upgrade);
+    await db.exec(upgrade);
+    expect((await metadata()).rows).toEqual(before);
+    await readerSession(emptySubject);
+    expect(await proof(world, emptySubject)).toEqual({
+      seats: [],
+      confirmed: true,
+    });
+    expect(await proof('WORLD_TEST_ONLY_OTHER', emptySubject)).toEqual({
+      seats: [],
+      confirmed: false,
+    });
+    await readerSession(subject);
+    const seated = await proof(world, subject);
+    expect(seated.seats).toHaveLength(1);
+    expect(seated.confirmed).toBe(false);
+    await admin();
+  });
   it('reads a verified empty CB security declaration from admitted bounded source docs without OMO adoption or synthetic accounts', async () => {
     await admin();
     await db.query(

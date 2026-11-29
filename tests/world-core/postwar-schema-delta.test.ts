@@ -15,12 +15,16 @@ import {
   preparePostwarSchemaDelta,
 } from '../../tools/office-connection/postwar-schema-delta.mjs';
 const sha = (v: Buffer) => createHash('sha256').update(v).digest('hex');
-// Explicit source inventory, with both isolated Clock proposals excluded.
+// World and Companion databases have separate installation chains.
 // New proposals require an explicit
 // inventory update; never accept an arbitrary directory count or widen scope.
 const EXCLUDED_CLOCK_PROPOSALS = Object.freeze([
   'isolated-world-clock.sql',
   'postwar-test-only-finite-clock-observation.sql',
+]);
+const COMPANION_SEASON_PROPOSALS = Object.freeze([
+  'season1-country-navigation-registration.sql',
+  'season1-country-preference-guards.sql',
 ]);
 const EXPECTED_NON_CLOCK_PROPOSALS = Object.freeze([
   'canonical-json-scalar-fast-path.sql',
@@ -82,6 +86,7 @@ const EXPECTED_NON_CLOCK_PROPOSALS = Object.freeze([
   'postwar-budget-frame-state-hash-once.sql',
   'postwar-mixed-current-page-dispatch.sql',
   'postwar-office-seat-admission-once.sql',
+  'postwar-office-seat-absence-proof.sql',
   'postwar-office-opening-read-base-repair.sql',
   'postwar-office-recovery-read.sql',
   'postwar-physical-inventory-provenance.sql',
@@ -388,12 +393,18 @@ describe('unapproved postwar schema delta package boundary', () => {
       names = await readdir(directory);
     const selected = names
       .filter(
-        (n) => n.endsWith('.sql') && !EXCLUDED_CLOCK_PROPOSALS.includes(n),
+        (n) =>
+          n.endsWith('.sql') &&
+          !EXCLUDED_CLOCK_PROPOSALS.includes(n) &&
+          !COMPANION_SEASON_PROPOSALS.includes(n),
       )
       .sort();
     expect(selected).toEqual([...EXPECTED_NON_CLOCK_PROPOSALS].sort());
-    expect(selected).toHaveLength(92);
-    for (const name of EXCLUDED_CLOCK_PROPOSALS) {
+    expect(selected).toHaveLength(93);
+    for (const name of [
+      ...EXCLUDED_CLOCK_PROPOSALS,
+      ...COMPANION_SEASON_PROPOSALS,
+    ]) {
       expect(names).toContain(name);
       expect(selected).not.toContain(name);
     }

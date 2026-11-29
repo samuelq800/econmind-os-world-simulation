@@ -1431,11 +1431,22 @@ export function createPostwarOfficeRuntimeReadService(
             },
             async (read) => {
               try {
+                // A pooled session (or a schema predating the proof) must never
+                // supply an earlier same-subject result for this request.
+                await read.query(
+                  "select set_config('econmind.postwar_seat_absence','check',true)",
+                );
                 const headers = await store.readCurrentSeatHeadersFrom(read, {
                   worldId: c.admittedWorldPins.worldId,
                 });
                 if (!headers.length) {
-                  return fail(503, 'READ_BINDING_UNAVAILABLE');
+                  const absence = await read.query<{ confirmed: boolean }>(
+                    "select current_setting('econmind.postwar_seat_absence',true)=$1 as confirmed",
+                    [c.admittedWorldPins.worldId + ':' + claims.authSubject],
+                  );
+                  return absence.rows[0]?.confirmed === true
+                    ? fail(403, 'CURRENT_SEAT_REQUIRED')
+                    : fail(503, 'READ_BINDING_UNAVAILABLE');
                 }
                 if (headers.some((header) => !validHeader(header, claims)))
                   return fail(503, 'READ_BINDING_UNAVAILABLE');

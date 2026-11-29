@@ -352,6 +352,35 @@ native(
         ),
       ).toBe(false);
     });
+    it('recognizes an ordinary authenticated subject without a seat only after the reviewed SQL upgrade', async () => {
+      const withoutSeat = '01000000-0000-4000-8000-000000000099';
+      const request = () =>
+        call(
+          { schemaVersion: AUTHENTICATED_CURRENT_SEAT_SCHEMA, requestId: id },
+          AUTHENTICATED_CURRENT_SEAT_PATH,
+          { authorization: token(withoutSeat) },
+        );
+      const proposal = (name: string) =>
+        readFile(
+          new URL('../../database/proposals/' + name + '.sql', import.meta.url),
+          'utf8',
+        );
+      await clone.installer.query(
+        await proposal('postwar-office-seat-admission-once'),
+      );
+      try {
+        const legacy = await request();
+        expect(legacy.response.status).toBe(503);
+        expect(legacy.body.error.code).toBe('READ_BINDING_UNAVAILABLE');
+      } finally {
+        await clone.installer.query(
+          await proposal('postwar-office-seat-absence-proof'),
+        );
+      }
+      const empty = await request();
+      expect(empty.response.status).toBe(403);
+      expect(empty.body.error.code).toBe('CURRENT_SEAT_REQUIRED');
+    });
     it('reads exact own-country source fields, bounded pages and independent scope/version continuation', async () => {
       const first = await call();
       expect(first.response.status).toBe(200);
