@@ -87,6 +87,7 @@ const EXPECTED_NON_CLOCK_PROPOSALS = Object.freeze([
   'postwar-mixed-current-page-dispatch.sql',
   'postwar-office-seat-admission-once.sql',
   'postwar-office-seat-absence-proof.sql',
+  'postwar-office-seat-absence-pins.sql',
   'postwar-office-opening-read-base-repair.sql',
   'postwar-office-recovery-read.sql',
   'postwar-physical-inventory-provenance.sql',
@@ -400,7 +401,7 @@ describe('unapproved postwar schema delta package boundary', () => {
       )
       .sort();
     expect(selected).toEqual([...EXPECTED_NON_CLOCK_PROPOSALS].sort());
-    expect(selected).toHaveLength(93);
+    expect(selected).toHaveLength(94);
     for (const name of [
       ...EXCLUDED_CLOCK_PROPOSALS,
       ...COMPANION_SEASON_PROPOSALS,

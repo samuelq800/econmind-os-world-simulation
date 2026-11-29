@@ -29,11 +29,12 @@ describe('formal complete fresh non-Clock PostgreSQL installation', () => {
       });
       const checks: Record<string, unknown> = {};
       try {
-        expect(fixture.steps).toHaveLength(23 + 92);
+        expect(fixture.steps).toHaveLength(23 + 93);
         const paths = fixture.steps.map((step) => step.path);
-        expect(paths.at(-1)).toBe(
+        expect(paths.slice(-2)).toEqual([
           'database/proposals/postwar-office-seat-absence-proof.sql',
-        );
+          'database/proposals/postwar-office-seat-absence-pins.sql',
+        ]);
         expect(paths.slice(0, -1)).toContain(
           'database/proposals/postwar-office-seat-admission-once.sql',
         );
@@ -47,7 +48,7 @@ describe('formal complete fresh non-Clock PostgreSQL installation', () => {
           installation: { completed: unknown[] };
         };
         expect(actual.functionContracts).toHaveLength(168);
-        expect(actual.installation.completed).toHaveLength(115);
+        expect(actual.installation.completed).toHaveLength(116);
         const states = await fixture.pool.query<{
           worlds: string;
           commands: string;

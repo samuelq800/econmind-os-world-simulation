@@ -399,6 +399,53 @@ describe('bounded exact-country projection SQL and runtime reader', () => {
     expect(seated.confirmed).toBe(false);
     await admin();
   });
+  it('publishes the actual admission, model and head only in a fresh v2 absence check', async () => {
+    const noSeat = '01000000-0000-4000-8000-000000000099';
+    const current = async (who: string) => {
+      await readerSession(who);
+      await db.exec(
+        "select set_config('econmind.postwar_seat_absence','{}',true)",
+      );
+      const seats = await store.readCurrentSeatHeadersFrom(executor, {
+        worldId: world,
+      });
+      const { rows } = await db.query(
+        "select current_setting('econmind.postwar_seat_absence', true)::jsonb as proof",
+      );
+      return { seats, proof: rows[0]?.proof };
+    };
+    await admin();
+    await db.exec(
+      await read('database/proposals/postwar-office-seat-admission-once.sql'),
+    );
+    await db.exec(
+      await read('database/proposals/postwar-office-seat-absence-proof.sql'),
+    );
+    expect(await current(noSeat)).toEqual({ seats: [], proof: {} });
+    await admin();
+    const pins = await read(
+      'database/proposals/postwar-office-seat-absence-pins.sql',
+    );
+    await db.exec(pins);
+    await db.exec(pins);
+    expect(await current(noSeat)).toEqual({
+      seats: [],
+      proof: {
+        protocol: 'verified-seat-absence-v2',
+        worldId: world,
+        subject: noSeat,
+        seedRef: seed.seedId,
+        contentHash: seed.fingerprint,
+        admissionRef,
+        modelVersion: seed.replayBinding.modelVersion,
+        worldVersion: '0',
+      },
+    });
+    const seated = await current(subject);
+    expect(seated.seats).toHaveLength(1);
+    expect(seated.proof).toEqual({});
+    await admin();
+  });
   it('reads a verified empty CB security declaration from admitted bounded source docs without OMO adoption or synthetic accounts', async () => {
     await admin();
     await db.query(

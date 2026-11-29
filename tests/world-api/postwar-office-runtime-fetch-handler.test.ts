@@ -368,18 +368,39 @@ native(
       await clone.installer.query(
         await proposal('postwar-office-seat-admission-once'),
       );
-      try {
-        const legacy = await request();
-        expect(legacy.response.status).toBe(503);
-        expect(legacy.body.error.code).toBe('READ_BINDING_UNAVAILABLE');
-      } finally {
-        await clone.installer.query(
-          await proposal('postwar-office-seat-absence-proof'),
-        );
-      }
+      const legacy = await request();
+      expect(legacy.response.status).toBe(503);
+      expect(legacy.body.error.code).toBe('READ_BINDING_UNAVAILABLE');
+      await clone.installer.query(
+        await proposal('postwar-office-seat-absence-proof'),
+      );
+      const unpinned = await request();
+      expect(unpinned.response.status).toBe(503);
+      expect(unpinned.body.error.code).toBe('READ_BINDING_UNAVAILABLE');
+      await clone.installer.query(
+        await proposal('postwar-office-seat-absence-pins'),
+      );
       const empty = await request();
       expect(empty.response.status).toBe(403);
       expect(empty.body.error.code).toBe('CURRENT_SEAT_REQUIRED');
+      try {
+        for (const changed of [
+          { minimumWorldVersion: '9223372036854775807' },
+          { admissionRef: 'ADMISSION_OTHER' },
+          { seedRef: 'SEED_OTHER' },
+          { contentHash: 'sha256:' + '1'.repeat(64) },
+        ]) {
+          seatHandler = createPostwarCurrentSeatFetchHandler({
+            ...config,
+            admittedWorldPins: { ...config.admittedWorldPins, ...changed },
+          });
+          const mismatch = await request();
+          expect(mismatch.response.status).toBe(503);
+          expect(mismatch.body.error.code).toBe('READ_BINDING_UNAVAILABLE');
+        }
+      } finally {
+        seatHandler = createPostwarCurrentSeatFetchHandler(config);
+      }
     });
     it('reads exact own-country source fields, bounded pages and independent scope/version continuation', async () => {
       const first = await call();

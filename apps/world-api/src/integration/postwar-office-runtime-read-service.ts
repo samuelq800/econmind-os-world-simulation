@@ -1434,15 +1434,28 @@ export function createPostwarOfficeRuntimeReadService(
                 // A pooled session (or a schema predating the proof) must never
                 // supply an earlier same-subject result for this request.
                 await read.query(
-                  "select set_config('econmind.postwar_seat_absence','check',true)",
+                  "select set_config('econmind.postwar_seat_absence','{}',true)",
                 );
                 const headers = await store.readCurrentSeatHeadersFrom(read, {
                   worldId: c.admittedWorldPins.worldId,
                 });
                 if (!headers.length) {
                   const absence = await read.query<{ confirmed: boolean }>(
-                    "select current_setting('econmind.postwar_seat_absence',true)=$1 as confirmed",
-                    [c.admittedWorldPins.worldId + ':' + claims.authSubject],
+                    `select (proof - 'worldVersion') = $1::jsonb
+                        and (proof->>'worldVersion')::bigint >= $2::bigint as confirmed
+                     from (select current_setting('econmind.postwar_seat_absence',true)::jsonb as proof) marker`,
+                    [
+                      JSON.stringify({
+                        protocol: 'verified-seat-absence-v2',
+                        worldId: c.admittedWorldPins.worldId,
+                        subject: claims.authSubject,
+                        modelVersion: c.modelVersion,
+                        seedRef: c.admittedWorldPins.seedRef,
+                        contentHash: c.admittedWorldPins.contentHash,
+                        admissionRef: c.admittedWorldPins.admissionRef,
+                      }),
+                      c.admittedWorldPins.minimumWorldVersion,
+                    ],
                   );
                   return absence.rows[0]?.confirmed === true
                     ? fail(403, 'CURRENT_SEAT_REQUIRED')
