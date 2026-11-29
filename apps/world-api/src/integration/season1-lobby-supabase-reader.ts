@@ -26,6 +26,9 @@ export interface Season1MyTeam {
   readonly preferredLanguage: string;
   readonly teamStyle: string;
   readonly captainUserId: string;
+  /** Present in the current OS RPC; absent in historical validated snapshots.
+   * Recruitment state is not a formal country allocation or Office grant. */
+  readonly recruitmentLocked?: boolean;
 }
 
 export interface Season1MyTeamMembership {
@@ -263,6 +266,7 @@ function timestamp(value: unknown): value is string {
 function team(value: unknown): Season1MyTeam | null {
   if (value === null) return null;
   const record = object(value);
+  const hasLock = record !== null && Object.hasOwn(record, 'recruitmentLocked');
   if (
     record === null ||
     !hasExactKeys(record, [
@@ -276,7 +280,9 @@ function team(value: unknown): Season1MyTeam | null {
       'preferredLanguage',
       'teamStyle',
       'captainUserId',
+      ...(hasLock ? ['recruitmentLocked'] : []),
     ]) ||
+    (hasLock && typeof record.recruitmentLocked !== 'boolean') ||
     !uuid(record.id) ||
     !text(record.name) ||
     !text(record.code) ||
@@ -302,6 +308,9 @@ function team(value: unknown): Season1MyTeam | null {
     preferredLanguage: record.preferredLanguage,
     teamStyle: record.teamStyle,
     captainUserId: record.captainUserId,
+    ...(hasLock
+      ? { recruitmentLocked: record.recruitmentLocked as boolean }
+      : {}),
   });
 }
 

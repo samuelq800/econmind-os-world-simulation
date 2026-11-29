@@ -1,0 +1,139 @@
+Season 1 country registration and navigation — inactive candidate
+Status: IMPLEMENTED_UNVERIFIED. No production migration, import or publication.
+
+Scope and decisions
+The owner confirmed the original 15 saved choices on 2026-11-29 at 13:42:59 UTC,
+and authorized assignment to other unselected locked OR full teams at 13:43:15 UTC.
+The private local plan holds those exact decision references and timestamps.
+These decisions approve country ownership/navigation, not Office seats, command
+permissions, an admitted World, economics, clocks, migrations or deployment.
+The independent candidate is based on 9d060114f8dbc61ae0acce420c6784cc4a0ed359.
+Neither shared working tree was modified. This proposal is not mounted by default.
+
+Production evidence on 2026-11-29
+The registered OS project is vimksjrhaxdpnkvgsavz; season-1 UUID is
+fc5d344d-bb6a-4935-bbab-4cc7df7aa292. Production queries were READ ONLY.
+There is no public.season1_country_allocations table or country-only final RPC.
+The current preference records are releasable choices, not a final allocation
+registry. Legacy competition mappings do not reference these team UUIDs.
+World's public root is a GitHub Pages static preview. /season1/entry/,
+/v1/season1/my-country and /v1/season1/my-team return 404. The configured staging
+API is ALIVE_NOT_ACTIVATED/HOLD and has no Season 1 team route.
+The main-site Explore World link points to the generic World root.
+OS sessions persist per origin; there is no cross-origin session handoff.
+The existing Supabase gateway allows https://econmind.group only: actual OPTIONS
+from that origin returns 204 with exact allow-origin, while the World origin
+returns 403. Do not copy bearer tokens into URLs or between localStorage origins.
+A real signed-in captain's existing link reached the generic map. That observation
+is not ordinary-member acceptance. No real ordinary-player credentials were used.
+
+Fixed two-batch plan (private artifacts live outside this repository)
+Both batches use the same 13:47:49 UTC snapshot. Revalidation at 14:06:28 UTC
+kept all 15 original choices and all 8 additional assignments; zero held conflicts.
+The season maximum is 6. Second batch is 4 full unlocked teams and 4 locked teams;
+two of the latter have one valid member. The owner's OR rule includes them.
+First batch represents 60 current accounts; second batch 32, combined 92.
+All 15 current saved choices remain reserved. The official getter/setter enumerate
+01..70. No extra reserved/nonplayer flags were found in the inspected source and
+configuration. The planner accepts explicit exclusions and never releases them.
+Additional teams draw from the 55 remaining countries, using fixed cryptographic
+seed, canonical UUID/code ordering, HMAC-SHA256 rejection sampling and independent
+TEAMS/COUNTRIES Fisher-Yates permutations, without replacement. The fixed plan and
+seed must not be regenerated after drift. Revalidation holds affected items and
+never draws replacements. No player names, contact details or account UUIDs belong
+in reports, commits, logs or browser evidence. Private plan has team UUIDs and
+DB-calculated membership fingerprints only; file permissions are 0600.
+
+Candidate implementation
+1. database/proposals/season1-country-navigation-registration.sql creates only a
+   country allocation registry and same-user read RPC, plus private dry-run/import
+   and batch rollback helpers. Direct table and helper access is revoked from
+   PUBLIC, anon and authenticated; the minimal own-country RPC is authenticated.
+   It derives membership from auth.uid(), checks active participant and registered
+   nonanonymous account, and grants no authority. Country URLs use the existing
+   /?atlas=explorer&country=NN route. No World activation/admission is needed.
+2. database/proposals/season1-country-preference-guards.sql pins exact current
+   getter/setter hashes, then preserves formal-country reservations and prevents
+   finalized choices from being overwritten through the preference save RPC.
+   Both this setter and the importer share an advisory lock. Import additionally
+   locks source relations for a coherent small batch and has a 2-second timeout.
+   It recomputes source team/member hashes and eligibility, checks current choices
+   and allocations, skips drift/conflicts, leaves correct rows alone, and never
+   changes source teams, roster, preference rows, seats or roles.
+3. season1-country-navigation-rpc-source.ts reads only the new same-user RPC using
+   validated ephemeral bearer and reviewed public project configuration. It does
+   not fall back to preferences or Office/seat authorization when the RPC is absent.
+   season1-confirmed-country-route.ts supplies an explicit inactive same-origin
+   HTTP factory, existing cryptographic issuer/audience/expiry verification,
+   selector refusal, fresh source read, bounded concurrency/timeouts and no-store.
+   confirmed-country-client.ts consumes the existing FormalAuthProvider interface,
+   fences session switches, and validates the exact geography URL and false grant.
+4. The MyTeam decoder now accepts the live optional boolean recruitmentLocked
+   field while retaining old response compatibility and exact validation.
+5. The manifest source is an isolated reviewed-manifest adapter/rehearsal option;
+   the private plan is NOT a deployed source of truth. Preferred production
+   composition is the allocation registry plus same-user RPC above.
+
+Exact remaining controlled release work (not authorized/executed here)
+Use the approved migration publication chain and independent P0 review to publish
+one country-navigation release bundle: registration + preference guard migrations;
+World-origin real authentication provider/approved auth transport; explicit entry
+and same-origin API mounts using the new RPC source; main-site link to entry.
+The current Node HTTP factory is not a drop-in Cloudflare Worker handler. A host
+adapter must preserve its same-origin, bearer, expiry and fresh-read contract in
+the selected official API host. Supply actual login provider composition from the
+main World build; the current fixture provider and in-memory keys must never ship.
+The existing interface and endpoints are identified; the owner need not invent an
+API URL. Do not add wildcard CORS, loosen the main gateway, or copy JWTs to URLs.
+Use an approved exact World auth transport/redirect allowlist in that release.
+No need to activate economics or create Office/runtime read seats for navigation.
+This candidate does not claim that the full real host/auth release is implemented.
+
+After that release is approved, not now:
+- Re-run the read-only allocation snapshot and compare the fixed private plan;
+  protect all current choices/allocations/exclusions. The current audit query
+  deliberately refuses to infer existing new-table rows: extend it read-only to
+  capture that table before any later import. Do not treat a present table as empty.
+- Take a precise pre-write target snapshot and keep the fixed plan and source
+  hashes with the release evidence. Validate both guarded source definitions.
+- With the release-owner connection only, use a parameterized JSON argument to
+  select public.import_season1_country_allocations($1::jsonb,true). Inspect every
+  row: READY, ALREADY_CORRECT, held drift or conflict. No guessed identity joins.
+- For a small canary, pass a copy of the same plan retaining batch ID, hashes,
+  provenance and protection sets but only a reviewed subset of rows. Call with
+  false in a transaction, read back exact matching new rows, and commit only after
+  confirming no source or authority changes. Then import the remaining stable rows.
+  Do not reroll countries or overwrite conflicts. Replay inserts zero rows.
+- Verify MyTeam -> World on an authorized ordinary member (captain alone is
+  insufficient), same-country teammate, another team, unbound account, sign-out
+  and re-login. No impersonation or real roster changes for acceptance.
+- Country selection is public geography navigation, never an operation entitlement.
+  Verify unchanged command authorization with the actual production command host;
+  the isolated harness contains no command/Office routes and cannot establish that
+  host's full command policy. No economic transaction is needed for acceptance.
+- Roll back only inserted rows owned by this exact batch using
+  public.rollback_season1_country_allocations(batch_id,$1::jsonb). It refuses
+  changed targets and preserves other batches. Keep existing correct rows in their
+  original batch. This is data rollback, not a schema drop. Reverse host/link/auth
+  deployment through its approved release process if needed; never reset source
+  preferences or roles. The proposal does not auto-execute any of these steps.
+
+Local reproducible validation
+Pinned Node 24.20.0 and TypeScript 6.0.3; frozen shared dependencies read only.
+  node tests/support/run-season1-navigation-rehearsal.mjs
+  node tests/support/season1-country-registration-postgres.mjs
+  node tests/support/run-season1-navigation-rehearsal.mjs --serve
+The PostgreSQL command accepts no external database URL and creates/tears down
+only its own temporary PG16 cluster/private Unix socket with synthetic records.
+Native suite: 40 passing, including signed HTTP, source/client contracts and draw.
+Existing MyTeam regression suites: 19 passing. Disposable PostgreSQL: 9 passing
+groups including real concurrent preference-save fencing, own-country read,
+no client writes, drift skips, idempotence, source preservation and exact rollback.
+Browser fixture: synthetic ordinary-member country, teammate, other team, reload,
+re-login, draft/unbound cases and URL override. This is not production acceptance.
+The six changed/added runtime modules pass the existing boundary analyzer.
+The whole-repository boundary command was attempted and failed closed because
+shared workspace dependency links resolve outside this isolated checkout or are
+unbuilt; it is not a passing whole-repository gate. No checker was weakened.
+Full application build and policy-valid independent review remain NOT_RUN.
+Do not mark VERIFIED or merge/publish based only on these local checks.
