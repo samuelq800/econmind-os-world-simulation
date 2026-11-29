@@ -15,13 +15,17 @@ export const brandRecordSha256 =
 export const countryRecordSha256 =
   '356cf7aabd1e5cd47bfbc60b6b0457c4edbda1c03e0b2f18807841b35b2c0855';
 const deltaRecordPath =
-  'docs/reports/G_SCENE_LAKE_REPAIR_20261018/BRAND_SOURCE_DELTA_V2.json';
+  'docs/reports/COUNTRY_HOME_MAP_20261129/BRAND_SOURCE_DELTA.json';
 const previousDeltaRecordPath =
+  'docs/reports/G_SCENE_LAKE_REPAIR_20261018/BRAND_SOURCE_DELTA_V2.json';
+const originalDeltaRecordPath =
   'docs/reports/G_SCENE_LAKE_REPAIR_20261018/BRAND_SOURCE_DELTA.json';
-const previousDeltaRecordSha256 =
+const originalDeltaRecordSha256 =
   '2b381e93354c1e50b6d7f8e5f97eb05401e02c9660bd73ddab5ef6c6f523ab89';
-export const brandSourceDeltaSha256 =
+const previousDeltaRecordSha256 =
   '047159060f16d5a9918925c8eedbbb9f28f99fe9824fbda654ee79b24af41ef1';
+export const brandSourceDeltaSha256 =
+  '0a29ae18ed2212c5ee426791feb1b21637db499417255030c4639255cebaf959';
 const sourceDeltaProofs = new WeakMap();
 export const sha256 = (bytes) =>
   createHash('sha256').update(bytes).digest('hex');
@@ -44,7 +48,7 @@ export function verifyBrandRecord(bytes) {
   return JSON.parse(bytes.toString('utf8'));
 }
 
-// A separate fixed record preserves the old records and binds five fixed
+// A separate fixed record preserves the old records and binds six fixed
 // source postimages. It grants no changes to selected HTML, archives or map data.
 export function verifyBrandSourceDelta(bytes) {
   if (sha256(bytes) !== brandSourceDeltaSha256)
@@ -56,6 +60,7 @@ export function verifyBrandSourceDelta(bytes) {
     [recordPath, 'apps/world-web/src/world-preview/PublicWorldPreview.tsx'],
     [countryRecordPath, 'apps/world-web/src/map-explorer/WorldExplorer.tsx'],
     [recordPath, 'apps/world-web/src/world-preview/public-world-preview.css'],
+    [countryRecordPath, 'apps/world-web/public/country-home-surroundings.js'],
   ];
   if (
     delta.schemaVersion !== 'BRAND_REVIEWED_SOURCE_DELTA_V1' ||
@@ -120,6 +125,11 @@ export async function publishBrandShell(root = repositoryRoot) {
   if (sha256(countryBytes) !== countryRecordSha256)
     throw new Error('COUNTRY_CONTEXT_RECORD_HASH_MISMATCH');
   const countryRecord = JSON.parse(countryBytes.toString('utf8'));
+  if (
+    sha256(await readFile(path.join(root, originalDeltaRecordPath))) !==
+    originalDeltaRecordSha256
+  )
+    throw new Error('BRAND_ORIGINAL_SOURCE_DELTA_HASH_MISMATCH');
   if (
     sha256(await readFile(path.join(root, previousDeltaRecordPath))) !==
     previousDeltaRecordSha256
