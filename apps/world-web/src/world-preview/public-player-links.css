@@ -1,0 +1,34 @@
+.public-player-links {
+  display: none;
+  min-height: 40px;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: 18px;
+  padding: 0 clamp(12px, 3vw, 32px);
+  border-bottom: 1px solid #294b59;
+  background: #0a2531;
+  font:
+    600 13px/1.4 Arial,
+    Helvetica,
+    sans-serif;
+}
+body:has(.public-world-preview, .explorer-country-view) .public-player-links {
+  display: flex;
+}
+body[data-econmind-public-preview] .public-world-preview {
+  height: calc(100dvh - 40px);
+}
+.public-player-links a {
+  display: inline-flex;
+  align-items: center;
+  color: #eed3a0;
+  text-underline-offset: 3px;
+}
+.public-player-links a:focus-visible {
+  outline: 2px solid #d5ad70;
+  outline-offset: -2px;
+}
+.public-player-links:lang(en) [lang='zh-CN'],
+.public-player-links:lang(zh) [lang='en'] {
+  display: none;
+}

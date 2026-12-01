@@ -112,9 +112,21 @@ describe('public World preview deployment', () => {
     expect(deploymentWorkflow).toContain('      - main');
     expect(landingPage).toContain('<div id="root"></div>');
     expect(landingPage).toContain('src="/src/main.tsx"');
-    expect(landingPage).toContain(
-      'season1-immersive/?role=finance&amp;country=01#country',
-    );
+    const navigation = landingPage.match(
+      /<nav class="public-player-links"[^>]*>([\s\S]*?)<\/nav>/,
+    )?.[1];
+    expect(navigation).toBeDefined();
+    expect(
+      [
+        ...navigation!.matchAll(
+          /<a\s+href="([^"]+)"\s+referrerpolicy="no-referrer"\s*>/g,
+        ),
+      ].map(([, target]) => target),
+    ).toEqual([
+      'https://econmind.group/season1/my-team/#world-office',
+      'https://econmind.group/season1/',
+    ]);
+    expect(landingPage).not.toContain('?role=finance');
     expect(landingPage).not.toContain('http-equiv="refresh"');
     expect(deploymentWorkflow).toContain(
       'pnpm --filter @econmind/world-web build',
