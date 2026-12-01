@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -42,6 +43,23 @@ function environment(
 }
 
 describe('V09 disposable PostgreSQL evidence boundary', () => {
+  it('ships a staging CLI that rejects unsupported arguments before loading a target', () => {
+    const entry = fileURLToPath(
+      new URL('../../scripts/v09-staging-evidence.mjs', import.meta.url),
+    );
+    const result = spawnSync(process.execPath, [entry, '--unsupported'], {
+      encoding: 'utf8',
+    });
+
+    expect(result.status, result.stderr).toBe(1);
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      error: expect.stringContaining('only --dry-run'),
+      productionAccess: false,
+      remoteMutation: false,
+      status: 'FAIL_CLOSED',
+    });
+  });
+
   it('rejects the registered 0023 suffix without widening the pinned staging chain or cleanup baseline', async () => {
     const manifest = JSON.parse(
       await readFile(
