@@ -99,3 +99,19 @@ gateway must expose only the country query to the production main site. The
 team, Office and command routes are outside this listener. An unsigned query
 returns 401 before a database request. Release requires an independent review
 of the host, gateway and database release evidence.
+
+## Cloudflare Worker candidate
+
+The dedicated Fetch entrypoint reuses the Node route's identity, timeout and
+country lookup rules. It uses the existing lobby settings and both enable
+flags, and needs no database connection binding or Node host. The Wrangler
+candidate is `config/cloudflare/season1-country-read.wrangler.jsonc`. It
+defines no public Worker hostname or production route.
+
+The review target for the gateway is the exact HTTPS path
+`econmind.group/v1/season1/my-country`. Verify the main domain's Cloudflare
+proxy and TLS, the Worker environment, and the production country RPC before
+attaching the route. Workerd uses manual upstream redirects and rejects their
+non-success responses. It never follows a redirect carrying a user bearer.
+Validate an ordinary account through the main-site path before opening the
+Pages feature flag. Release and rollback follow the reviewed production chain.
