@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { verifyVisualOrOriginalBytes } from '../../scripts/verify-authoritative-ui-publication.mjs';
+import {
+  verifyPublicPlayerEntry,
+  verifyVisualOrOriginalBytes,
+} from '../../scripts/verify-authoritative-ui-publication.mjs';
 
 const manifest = JSON.parse(
   readFileSync('artifacts/ui-authority/20260928T134420Z/MANIFEST.json', 'utf8'),
@@ -115,5 +118,51 @@ describe('review-bound visual publication integrity', () => {
         adaptedOutput,
       }),
     ).toThrow('UI_FILE_HASH_MISMATCH');
+  });
+});
+
+describe('reviewed public player navigation', () => {
+  const recordBytes = readFileSync(
+    'docs/reports/public-player-entry-20261201/SOURCE.json',
+  );
+  const selection = JSON.parse(
+    readFileSync('status/ui-selection.json', 'utf8'),
+  );
+  const entry = readFileSync(selection.siteEntry);
+  const stylesheet = readFileSync(
+    'apps/world-web/src/world-preview/public-player-links.css',
+  );
+  const input = { recordBytes, selection, entry, stylesheet };
+
+  it('restores the preceding atlas entry with the original no-JavaScript fallback', () => {
+    const previous = verifyPublicPlayerEntry(input);
+    expect(previous).toContain(
+      'href="./season1-immersive/?role=finance&amp;country=01#country"',
+    );
+    expect(previous).not.toContain('public-player-links');
+    expect(entry.toString()).toContain(
+      'https://econmind.group/season1/my-team/#world-office',
+    );
+  });
+
+  it.each([
+    ['entry', entry, 'UI_PUBLIC_PLAYER_ENTRY_MISMATCH'],
+    ['stylesheet', stylesheet, 'UI_PUBLIC_PLAYER_STYLESHEET_MISMATCH'],
+    ['recordBytes', recordBytes, 'UI_PUBLIC_PLAYER_RECORD_MISMATCH'],
+  ] as const)('requires the exact reviewed %s', (key, value, reason) => {
+    const changed = Buffer.from(value);
+    changed[0] = 0;
+    expect(() => verifyPublicPlayerEntry({ ...input, [key]: changed })).toThrow(
+      reason,
+    );
+  });
+
+  it('binds the derivation to the selected route', () => {
+    expect(() =>
+      verifyPublicPlayerEntry({
+        ...input,
+        selection: { ...selection, siteEntry: selection.legacyEntry },
+      }),
+    ).toThrow('UI_PUBLIC_PLAYER_SELECTION_MISMATCH');
   });
 });

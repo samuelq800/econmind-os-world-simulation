@@ -153,6 +153,56 @@ export function verifyVisualOrOriginalBytes({
   return 'original';
 }
 
+const playerEntryRecordPath =
+  'docs/reports/public-player-entry-20261201/SOURCE.json';
+const playerEntryRecordSha256 =
+  '8641fb9a0733376b14d112077f45c2e44a929a1a91414ed952cb468c38691909';
+const playerStylePath =
+  'apps/world-web/src/world-preview/public-player-links.css';
+
+// The November atlas and legacy UI keep their independent publication checks.
+// Reversing only the four reviewed entry edits must restore the original bytes.
+export function verifyPublicPlayerEntry({
+  recordBytes,
+  entry,
+  stylesheet,
+  selection,
+}) {
+  if (hash(recordBytes) !== playerEntryRecordSha256)
+    throw new Error('UI_PUBLIC_PLAYER_RECORD_MISMATCH');
+  const record = JSON.parse(recordBytes.toString('utf8'));
+  if (
+    record.selectionId !== selection.selectionId ||
+    record.siteEntry !== selection.siteEntry ||
+    record.stylesheet.path !== playerStylePath
+  )
+    throw new Error('UI_PUBLIC_PLAYER_SELECTION_MISMATCH');
+  if (
+    entry.length !== record.publishedEntry.bytes ||
+    hash(entry) !== record.publishedEntry.sha256
+  )
+    throw new Error('UI_PUBLIC_PLAYER_ENTRY_MISMATCH');
+  if (
+    stylesheet.length !== record.stylesheet.bytes ||
+    hash(stylesheet) !== record.stylesheet.sha256
+  )
+    throw new Error('UI_PUBLIC_PLAYER_STYLESHEET_MISMATCH');
+  let original = entry;
+  for (const edit of record.restorePreviousEntry.toReversed()) {
+    original = Buffer.concat([
+      original.subarray(0, edit.startByte),
+      Buffer.from(edit.previousText),
+      original.subarray(edit.endByteExclusive),
+    ]);
+  }
+  if (
+    original.length !== record.previousEntry.bytes ||
+    hash(original) !== record.previousEntry.sha256
+  )
+    throw new Error('UI_PUBLIC_PLAYER_PREDECESSOR_MISMATCH');
+  return original.toString('utf8');
+}
+
 async function main() {
   const publicRoot = path.join(root, 'apps/world-web/public');
   const { adaptedOutput } = JSON.parse(
@@ -326,14 +376,22 @@ async function main() {
     }
   }
 
-  const siteEntry = await readFile(
-    path.join(root, selection.siteEntry),
-    'utf8',
-  );
+  const entry = await readFile(path.join(root, selection.siteEntry));
+  const previousSiteEntry = verifyPublicPlayerEntry({
+    recordBytes: await readFile(path.join(root, playerEntryRecordPath)),
+    selection,
+    entry,
+    stylesheet: await readFile(path.join(root, playerStylePath)),
+  });
+  const siteEntry = entry.toString('utf8');
   if (
     !siteEntry.includes('<div id="root"></div>') ||
     !siteEntry.includes('src="/src/main.tsx"') ||
     !siteEntry.includes(
+      'href="https://econmind.group/season1/my-team/#world-office"',
+    ) ||
+    !siteEntry.includes('href="https://econmind.group/season1/"') ||
+    !previousSiteEntry.includes(
       'href="./season1-immersive/?role=finance&amp;country=01#country"',
     ) ||
     siteEntry.includes('http-equiv="refresh"')

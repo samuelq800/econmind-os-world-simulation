@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - .github/workflows/office-connection.yml
+      - deploy/registered-node/**
+      - pnpm-lock.yaml
+      - apps/world-api/src/registered-main.ts
+      - apps/world-api/src/runtime/registered-node-*.ts
       - tools/office-connection/**
       - config/office-connection/**
       - tests/world-web/office-connection-*.test.ts
@@ -69,4 +73,73 @@ jobs:
         with:
           name: office-connection-offline-plan
           path: node_modules/.cache/office-connection/plan.json
+          if-no-files-found: error
+
+  registered-node-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select container, entry or lock changes
+        id: select
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ -z "$BASE_SHA" ]]; then
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$BASE_SHA...HEAD" -- .github/workflows/office-connection.yml deploy/registered-node pnpm-lock.yaml apps/world-api/src/registered-main.ts 'apps/world-api/src/runtime/registered-node-*.ts'; then
+            echo 'build=false' >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            test "$status" -eq 1
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build and check the registered HTTP image without credentials or network at runtime
+        if: steps.select.outputs.build == 'true'
+        shell: bash
+        env:
+          # Immutable catalog reference for the packaging check. No database connection.
+          COMPANION_REVISION: df8bb4e520914b685b9f5f9353e7f3c184d130e0
+        run: |
+          set -euo pipefail
+          world=$(git rev-parse HEAD)
+          image="registered-node-ci:$world"
+          deploy/registered-node/context.sh "$world" |
+            docker build -f deploy/registered-node/Dockerfile --build-arg WORLD_REVISION="$world" --build-arg COMPANION_REVISION="$COMPANION_REVISION" -t "$image" -
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$world"
+          test "$(docker image inspect -f '{{index .Config.Labels "io.econmind.companion.revision"}}' "$image")" = "$COMPANION_REVISION"
+          opts=(--rm --read-only --cap-drop ALL --security-opt no-new-privileges --network none)
+          docker run "${opts[@]}" --entrypoint node "$image" --input-type=module -e "
+            import assert from 'node:assert/strict';
+            import {loadPostwarSourceContext} from './apps/world-worker/dist/preparation/postwar-source-context.js';
+            assert.notEqual(process.getuid(), 0);
+            const c = await loadPostwarSourceContext(process.cwd());
+            assert.equal(c.loaded.validatedFiles.length, 93);
+            assert.equal(Object.keys(c.loaded.inputs.source.datasets).length, 34);"
+          status=0
+          docker run "${opts[@]}" "$image" > "$RUNNER_TEMP/registered-startup.log" 2>&1 || status=$?
+          test "$status" -eq 1
+          test "$(cat "$RUNNER_TEMP/registered-startup.log")" = '{"event":"REGISTERED_NODE_STARTUP_FAILED","code":"STARTUP_DEPENDENCY_FAILED"}'
+      - name: Retain the tested Linux image and checksum
+        if: steps.select.outputs.build == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          world=$(git rev-parse HEAD)
+          mkdir "$RUNNER_TEMP/registered-image"
+          cd "$RUNNER_TEMP/registered-image"
+          docker save "registered-node-ci:$world" | gzip -1 > registered-node.tar.gz
+          sha256sum registered-node.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: steps.select.outputs.build == 'true'
+        with:
+          name: registered-http-image-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/registered-image/
+          retention-days: 5
+          compression-level: 0
           if-no-files-found: error

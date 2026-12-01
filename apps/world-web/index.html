@@ -8,16 +8,44 @@
       href="./season1-immersive/assets/lobby/econmind-badge-48.png"
     />
     <link rel="stylesheet" href="./shared/econmind-os-visual.css" />
+    <link rel="stylesheet" href="/src/world-preview/public-player-links.css" />
     <title>EconMind World · Asterra Atlas</title>
   </head>
   <body>
+    <nav class="public-player-links" aria-label="Season 1">
+      <a
+        href="https://econmind.group/season1/my-team/#world-office"
+        referrerpolicy="no-referrer"
+      >
+        <span lang="zh-CN">进入我的操作台</span
+        ><span lang="en">Open my office</span>
+      </a>
+      <a href="https://econmind.group/season1/" referrerpolicy="no-referrer">
+        <span lang="zh-CN">参加 Season 1</span
+        ><span lang="en">Join Season 1</span>
+      </a>
+    </nav>
     <div id="root"></div>
     <noscript>
-      查看地图需要启用 JavaScript。仍可直接进入
-      <a href="./season1-immersive/?role=finance&amp;country=01#country"
-        >Season 1 国家操作页面</a
+      查看地图需要启用 JavaScript。<a
+        href="https://econmind.group/season1/my-team/#world-office"
+        referrerpolicy="no-referrer"
+        >进入我的操作台</a
       >。
     </noscript>
+    <script type="module">
+      import {
+        readPreviewLocale,
+        subscribePreviewLocale,
+      } from '/src/world-preview/locale.ts';
+      const navigation = document.querySelector('.public-player-links');
+      const syncLanguage = () => {
+        navigation.lang =
+          document.documentElement.dataset.language ?? readPreviewLocale();
+      };
+      syncLanguage();
+      subscribePreviewLocale(syncLanguage);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
