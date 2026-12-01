@@ -87,3 +87,15 @@ serves OS and World together, route the Atlas entry to the World build and
 keep the OS home at its existing path. The Atlas URL contains only display
 parameters. Unset the country-navigation flag to disable this optional route
 while keeping the team reader active.
+
+## Country-only Node candidate
+
+The separate loopback entry uses the same registered JWT verifier and fixed
+country RPC. It requires the two opt-in flags and the existing lobby Supabase
+settings above. Build Core, Worker and API with the pinned toolchain, then
+run `node scripts/run-season1-country-read-node.mjs` on the intended host.
+It listens on 127.0.0.1 and uses WORLD_API_PORT or 4101. The host's reviewed
+gateway must expose only the country query to the production main site. The
+team, Office and command routes are outside this listener. An unsigned query
+returns 401 before a database request. Release requires an independent review
+of the host, gateway and database release evidence.
