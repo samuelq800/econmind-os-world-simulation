@@ -125,3 +125,21 @@ jobs:
           docker run "${opts[@]}" "$image" > "$RUNNER_TEMP/registered-startup.log" 2>&1 || status=$?
           test "$status" -eq 1
           test "$(cat "$RUNNER_TEMP/registered-startup.log")" = '{"event":"REGISTERED_NODE_STARTUP_FAILED","code":"STARTUP_DEPENDENCY_FAILED"}'
+      - name: Retain the tested Linux image and checksum
+        if: steps.select.outputs.build == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          world=$(git rev-parse HEAD)
+          mkdir "$RUNNER_TEMP/registered-image"
+          cd "$RUNNER_TEMP/registered-image"
+          docker save "registered-node-ci:$world" | gzip -1 > registered-node.tar.gz
+          sha256sum registered-node.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: steps.select.outputs.build == 'true'
+        with:
+          name: registered-http-image-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/registered-image/
+          retention-days: 5
+          compression-level: 0
+          if-no-files-found: error

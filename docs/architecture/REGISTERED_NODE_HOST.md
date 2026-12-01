@@ -297,3 +297,12 @@ by their original receipt. Restore the previous image digest and matching
 config only after verifying their compatibility with the current catalog
 and committed events, then repeat readiness and authorized readback
 before reopening the gateway.
+
+The existing Office connection workflow retains the tested Linux image for five
+days under `registered-http-image-<World SHA>`. To use that artifact on an
+authorized host, verify the artifact digest from the GitHub run, unzip it, run
+`sha256sum -c SHA256SUMS`, and use `docker load -i registered-node.tar.gz`.
+Check both revision labels against the approved release pair. Mount the host
+configuration and its referenced secrets separately at runtime. After artifact
+expiry, the same Git revision and pinned base can be built with the command
+above. Loading an image does not activate the service or season.
