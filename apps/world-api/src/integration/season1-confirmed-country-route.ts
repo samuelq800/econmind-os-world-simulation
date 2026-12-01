@@ -61,17 +61,19 @@ function reply(response: ServerResponse, status: number, body: object) {
   response.end(data);
 }
 
-/** Explicit, inactive composition. No default runtime mount or env discovery.
+/** Shared lookup for the explicitly mounted Node and Fetch transports.
  * Intended for a same-origin API proxy. No CORS grant or cookie fallback.
  */
-export function createSeason1ConfirmedCountryRoute(input: {
+type CountryRouteConfiguration = {
   readonly browserOrigin: string | readonly string[];
   readonly expectedIssuer: string;
   readonly audience: string;
   readonly seasonId: string;
   readonly verifier: JwtSignatureVerifier;
   readonly source: Season1CountryNavigationSource;
-}) {
+};
+
+function createCountryLookup(input: CountryRouteConfiguration) {
   const origins = new Set(
     typeof input.browserOrigin === 'string'
       ? [input.browserOrigin]
@@ -88,39 +90,25 @@ export function createSeason1ConfirmedCountryRoute(input: {
       throw new Error('INVALID_NAVIGATION_ORIGIN');
   }
   let inFlight = 0;
-  return async (request: IncomingMessage, response: ServerResponse) => {
-    const fail = (status: number, code: string) =>
-      reply(response, status, {
-        ok: false,
-        error: { code },
-        worldAuthorityGranted: false,
-      });
-    if (request.method !== 'GET') {
-      request.resume();
-      return fail(405, 'METHOD_NOT_ALLOWED');
-    }
-    if (
-      request.url !== SEASON1_CONFIRMED_COUNTRY_PATH ||
-      request.headers['transfer-encoding'] !== undefined ||
-      (request.headers['content-length'] !== undefined &&
-        request.headers['content-length'] !== '0')
-    ) {
-      request.resume();
+  return async (request: {
+    method: string | undefined;
+    path: string | undefined;
+    hasBody: boolean;
+    origin: string | undefined;
+    authorization: string | undefined;
+    signal: AbortSignal;
+  }) => {
+    const fail = (status: number, code: string) => ({
+      status,
+      body: { ok: false, error: { code }, worldAuthorityGranted: false },
+    });
+    if (request.method !== 'GET') return fail(405, 'METHOD_NOT_ALLOWED');
+    if (request.path !== SEASON1_CONFIRMED_COUNTRY_PATH || request.hasBody)
       return fail(400, 'PARAMETERS_NOT_ALLOWED');
-    }
-    if (
-      request.headers.origin !== undefined &&
-      !origins.has(request.headers.origin)
-    )
+    if (request.origin !== undefined && !origins.has(request.origin))
       return fail(403, 'ORIGIN_NOT_ALLOWED');
-    const authorizationCount = request.rawHeaders.filter(
-      (_, index) =>
-        index % 2 === 0 &&
-        request.rawHeaders[index]?.toLowerCase() === 'authorization',
-    ).length;
-    const authorization = request.headers.authorization;
+    const { authorization } = request;
     if (
-      authorizationCount !== 1 ||
       typeof authorization !== 'string' ||
       authorization.length > 8_199 ||
       !/^Bearer [A-Za-z0-9._~-]+$/u.test(authorization)
@@ -130,9 +118,9 @@ export function createSeason1ConfirmedCountryRoute(input: {
     inFlight++;
     const abort = new AbortController();
     const cancel = () => abort.abort();
-    response.once('close', cancel);
+    request.signal.addEventListener('abort', cancel, { once: true });
     const timer = setTimeout(cancel, 5_000);
-    timer.unref();
+    timer.unref?.();
     // Bound even a faulty source port which ignores cancellation.
     const cancelled = new Promise<never>((_, reject) => {
       abort.signal.addEventListener(
@@ -141,6 +129,7 @@ export function createSeason1ConfirmedCountryRoute(input: {
         { once: true },
       );
     });
+    if (request.signal.aborted) cancel();
     try {
       let subject: string;
       let expiresAt: number;
@@ -192,29 +181,103 @@ export function createSeason1ConfirmedCountryRoute(input: {
           )
         )
           return fail(503, 'INVALID_NAVIGATION_SOURCE');
-        return reply(response, 200, {
-          ok: true,
-          kind: 'UNBOUND',
-          reason: result.reason,
-          worldAuthorityGranted: false,
-        });
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            kind: 'UNBOUND',
+            reason: result.reason,
+            worldAuthorityGranted: false,
+          },
+        };
       }
       if (!/^(0[1-9]|[1-6][0-9]|70)$/u.test(result.countryCode))
         return fail(409, 'INVALID_NAVIGATION_SOURCE');
       // Existing geography selector. No role, token, subject or capability in URL.
-      return reply(response, 200, {
-        ok: true,
-        kind: 'BOUND',
-        countryCode: result.countryCode,
-        href: `/?atlas=explorer&country=${result.countryCode}`,
-        worldAuthorityGranted: false,
-      });
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          kind: 'BOUND',
+          countryCode: result.countryCode,
+          href: `/?atlas=explorer&country=${result.countryCode}`,
+          worldAuthorityGranted: false,
+        },
+      };
     } catch {
       return fail(503, 'SOURCE_UNAVAILABLE');
     } finally {
       clearTimeout(timer);
-      response.off('close', cancel);
+      request.signal.removeEventListener('abort', cancel);
       inFlight--;
     }
+  };
+}
+
+export function createSeason1ConfirmedCountryRoute(
+  input: CountryRouteConfiguration,
+) {
+  const lookup = createCountryLookup(input);
+  return async (request: IncomingMessage, response: ServerResponse) => {
+    const abort = new AbortController();
+    const cancel = () => abort.abort();
+    response.once('close', cancel);
+    try {
+      const authorizationCount = request.rawHeaders.filter(
+        (header, index) =>
+          index % 2 === 0 && header.toLowerCase() === 'authorization',
+      ).length;
+      const length = request.headers['content-length'];
+      const hasBody =
+        request.headers['transfer-encoding'] !== undefined ||
+        (length !== undefined && length !== '0');
+      if (
+        request.method !== 'GET' ||
+        hasBody ||
+        request.url !== SEASON1_CONFIRMED_COUNTRY_PATH
+      )
+        request.resume();
+      const result = await lookup({
+        method: request.method,
+        path: request.url,
+        hasBody,
+        origin: request.headers.origin,
+        authorization:
+          authorizationCount === 1 ? request.headers.authorization : undefined,
+        signal: abort.signal,
+      });
+      reply(response, result.status, result.body);
+    } finally {
+      response.off('close', cancel);
+    }
+  };
+}
+
+export function createSeason1ConfirmedCountryFetchHandler(
+  input: CountryRouteConfiguration,
+) {
+  const lookup = createCountryLookup(input);
+  return async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const length = request.headers.get('content-length');
+    const result = await lookup({
+      method: request.method,
+      path: url.href.slice(url.origin.length),
+      hasBody:
+        request.body !== null ||
+        request.headers.has('transfer-encoding') ||
+        (length !== null && length !== '0'),
+      origin: request.headers.get('origin') ?? undefined,
+      authorization: request.headers.get('authorization') ?? undefined,
+      signal: request.signal,
+    });
+    return Response.json(result.body, {
+      status: result.status,
+      headers: {
+        'cache-control': 'private, no-store',
+        vary: 'Authorization',
+        'x-content-type-options': 'nosniff',
+      },
+    });
   };
 }
