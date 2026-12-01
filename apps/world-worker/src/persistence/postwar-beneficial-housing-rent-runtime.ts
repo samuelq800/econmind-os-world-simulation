@@ -47,6 +47,12 @@ import type {
   AtomicTransitionCandidateFactory,
   AtomicTransitionDraft,
 } from './atomic-transition-repository.js';
+import { readFinalReceiptFrom } from './atomic-transition-repository.js';
+import { DurableV08LedgerLineageReader } from './durable-v08-ledger-lineage-reader.js';
+import type {
+  RegisteredRentDueSelector,
+  RegisteredRentQueueResult,
+} from './postwar-beneficial-rent-due-publisher.js';
 import { decodeBoundedPostwarCanonicalPrefix } from './bounded-postwar-canonical-prefix.js';
 import { decodeBoundedPostwarJournal } from './bounded-postwar-fx-postings.js';
 import {
@@ -123,6 +129,8 @@ const runtimeSources = new WeakMap<
     readonly database: SqlDatabase;
     readonly clock: DurableConsumptionClock;
     readonly clockBindingRef: string;
+    readonly isolated: boolean;
+    readonly isolatedDueCommitPort: BeneficialHousingRentSourceCommitProtectionPort | null;
     readonly live: () => boolean;
     readonly preparation: () => PreparedBeneficialHousingRentSource;
   }
@@ -138,6 +146,7 @@ export function readPostwarBeneficialHousingRentRuntimeResources(
   database: SqlDatabase;
   clock: DurableConsumptionClock;
   clockBindingRef: string;
+  isolated: boolean;
 }> {
   const data = runtimeSources.get(value);
   if (!data || data.worldId !== world || !data.live())
@@ -149,8 +158,24 @@ export function readPostwarBeneficialHousingRentRuntimeResources(
     database: data.database,
     clock: data.clock,
     clockBindingRef: data.clockBindingRef,
+    isolated: data.isolated,
   });
 }
+export function readIsolatedBeneficialRentDueCommitPort(
+  runtime: Readonly<PostwarBeneficialHousingRentRuntime>,
+  world: string,
+): BeneficialHousingRentSourceCommitProtectionPort {
+  const data = runtimeSources.get(runtime);
+  if (
+    !data ||
+    !data.live() ||
+    data.worldId !== world ||
+    !data.isolatedDueCommitPort
+  )
+    invalid('ISOLATED_TEST_ONLY_RENT_PUBLICATION_REQUIRED');
+  return data.isolatedDueCommitPort;
+}
+
 export function readPostwarBeneficialHousingRentSourcePreparation(
   value: Readonly<PostwarBeneficialHousingRentRuntime>,
   world: string,
@@ -196,6 +221,9 @@ export interface PostwarBeneficialHousingRentRuntime {
     readonly command: CanonicalCommand;
     readonly observedAtReal: string;
   }): Promise<void>;
+  publishRegisteredDue(
+    selector: RegisteredRentDueSelector,
+  ): Promise<Readonly<RegisteredRentQueueResult>>;
   readCurrentReceipt(input: {
     readonly countryId: string;
     readonly leaseId: string;
@@ -301,6 +329,93 @@ function roleScope(workerRole: string) {
     return result.value;
   };
 }
+async function assertDirectRentWorker(
+  tx: SqlExecutor,
+  workerRole: string,
+): Promise<void> {
+  const connection = await tx.query<{
+    direct_login: boolean;
+    isolation: string;
+  }>(
+    `select current_user = session_user and current_user::text = $1 and r.rolcanlogin as direct_login,
+                    current_setting('transaction_isolation') as isolation
+               from pg_roles r where r.rolname = current_user`,
+    [workerRole],
+  );
+  if (connection.rows[0]?.direct_login !== true)
+    invalid('DIRECT_RENT_WORKER_LOGIN_REQUIRED');
+  // The locked source is followed by a revocation lookup. A transaction
+  // snapshot taken before that lock was granted must not hide revocation.
+  if (connection.rows[0].isolation !== 'read committed')
+    invalid('CURRENT_RENT_SOURCE_SNAPSHOT_REQUIRED');
+}
+
+/** Internal to the genuine runtime's transaction. No command or receipt is issued here. */
+async function enqueueRegisteredRentDueFrom(
+  tx: SqlExecutor,
+  database: SqlDatabase,
+  selector: RegisteredRentDueSelector,
+  verifySource: (
+    command: CanonicalCommand,
+    finalized: boolean,
+  ) => Promise<void>,
+): Promise<Readonly<RegisteredRentQueueResult>> {
+  const { worldId, commandId } = selector;
+  const key = [worldId, commandId];
+  // Match claim/settlement lock order. Concurrent retries serialize on the original
+  // even before it has a queue row.
+  const lock = await tx.query(
+    'select command_id from world_v2.command_submission where world_id=$1 and command_id=$2 for update',
+    key,
+  );
+  if (lock.rows.length !== 1) invalid('REGISTERED_RENT_ORIGINAL_REQUIRED');
+  const lineage = new DurableV08LedgerLineageReader({
+    database,
+    sha256Hex: sha,
+  });
+  const command = await lineage.readCommandFrom(tx, worldId, commandId);
+  const result = await tx.query<{
+    authority_kind: string;
+    priority_rank: number;
+    queue_state: string;
+    available_at_sim_time: string;
+  }>(
+    `select authority_kind, priority_rank, queue_state, available_at_sim_time::text
+       from world_v2.command_queue where world_id=$1 and command_id=$2`,
+    key,
+  );
+  const queued = result.rows[0];
+  if (
+    queued &&
+    (queued.authority_kind !== 'VERSIONED_AUTOMATIC' ||
+      queued.priority_rank !== 0 ||
+      queued.available_at_sim_time !== command.simTime.toCanonicalValue())
+  )
+    invalid('EXACT_AUTOMATIC_RENT_QUEUE_REQUIRED');
+
+  const final = await readFinalReceiptFrom(tx, command);
+  if (
+    (final && final.commandId !== commandId) ||
+    Boolean(final) !== (queued?.queue_state === 'FINALIZED')
+  )
+    invalid('EXACT_DURABLE_RENT_FINAL_REQUIRED');
+  await verifySource(command, final !== null);
+  if (queued) {
+    const status = queued.queue_state;
+    if (status !== 'PENDING' && status !== 'CLAIMED' && status !== 'FINALIZED')
+      invalid('EXACT_AUTOMATIC_RENT_QUEUE_REQUIRED');
+    return Object.freeze({ commandId, status });
+  }
+
+  const inserted = await tx.query(
+    `insert into world_v2.command_queue (world_id, command_id, authority_kind, available_at_sim_time)
+     values ($1, $2, 'VERSIONED_AUTOMATIC', $3::bigint)`,
+    [...key, command.simTime.toCanonicalValue()],
+  );
+  if (inserted.rowCount !== 1) invalid('EXACT_AUTOMATIC_RENT_QUEUE_REQUIRED');
+  return Object.freeze({ commandId, status: 'ENQUEUED' });
+}
+
 function checkBase(
   b: BeneficialHousingRentSourceData,
   row: Readonly<Record<string, unknown>>,
@@ -383,7 +498,7 @@ export function createPostwarBeneficialHousingRentRuntime(
 ): Readonly<PostwarBeneficialHousingRentRuntime> {
   if (config.environment !== 'local' && config.environment !== 'ci')
     invalid('FORMAL_CLOCK_SOURCE_CONTROL_NOT_REGISTERED');
-  return constructRentRuntime(config, null);
+  return constructRentRuntime(config, null, config.environment);
 }
 /** Genuine shared issuer only. Formal mode derives from the private binding,
  * never an environment override or caller clock callback. Actual durable
@@ -425,12 +540,14 @@ export function createPostwarBeneficialHousingRentRuntimeForSharedSource(input: 
       clockBindingRef: text(input.clockBindingRef),
     },
     scope ? d.clock : null,
+    null,
     true,
   );
 }
 function constructRentRuntime(
   config: RentRuntimeTransport,
   registeredClock: DurableConsumptionClock | null,
+  dueEnvironment: RegisteredRentDueSelector['environment'] | null,
   paged = false,
 ): Readonly<PostwarBeneficialHousingRentRuntime> {
   const world = worldId(config.worldId),
@@ -702,51 +819,96 @@ function constructRentRuntime(
       financial: applied.financial,
     };
   }
-  const port: BeneficialHousingRentSourceCommitProtectionPort = Object.freeze({
-    async assertCurrentFrom(
-      tx: SqlExecutor,
-      request: Readonly<BeneficialHousingRentSourceCommitRequest>,
-    ): Promise<Readonly<BeneficialHousingRentSourceCommitAudit>> {
-      return run(async () => {
-        if (active.has(tx)) invalid('NON_REENTRANT_SOURCE_GUARD_REQUIRED');
-        active.add(tx);
-        try {
-          if (
-            request.phase !== 'BEFORE_EVENTS' ||
-            request.purpose !== BENEFICIAL_HOUSING_RENT_SOURCE_PURPOSE ||
-            request.commitAuthorization !== null ||
-            !Array.isArray(request.currentMaterializations) ||
-            request.currentMaterializations.length !== 0
-          )
-            invalid('EXACT_AUTOMATIC_NULL_PROOF_CUTOFF_REQUIRED');
-          const fresh = await derive(
-            tx,
-            request.command,
-            request.observedAtReal,
-          );
-          if (
-            !same(request.currentHead, fresh.head) ||
-            !same(request.readBinding, fresh.binding) ||
-            !same(request.transition, fresh.transition) ||
-            !same(request.inventoryPostings, []) ||
-            !same(request.financialPostingBatches, [fresh.posting])
-          )
-            invalid('FRESH_SOURCE_TRANSITION_AND_POSTINGS_REQUIRED');
-          return Object.freeze({
-            status: 'CURRENT_SOURCE_RECHECKED_NOT_AUTHORITY',
-            purpose: BENEFICIAL_HOUSING_RENT_SOURCE_PURPOSE,
-            commandFingerprint: request.command.fingerprint,
-            currentHead: fresh.head,
-            readBindingFingerprint: hash(fresh.binding),
-            protectionMode: 'HELD_SOURCE_GUARDS',
+  function commitPort(
+    checkDatabaseCutoff: boolean,
+  ): BeneficialHousingRentSourceCommitProtectionPort {
+    const port: BeneficialHousingRentSourceCommitProtectionPort = Object.freeze(
+      {
+        async assertCurrentFrom(
+          tx: SqlExecutor,
+          request: Readonly<BeneficialHousingRentSourceCommitRequest>,
+        ): Promise<Readonly<BeneficialHousingRentSourceCommitAudit>> {
+          return run(async () => {
+            if (active.has(tx)) invalid('NON_REENTRANT_SOURCE_GUARD_REQUIRED');
+            active.add(tx);
+            try {
+              if (
+                request.phase !== 'BEFORE_EVENTS' ||
+                request.purpose !== BENEFICIAL_HOUSING_RENT_SOURCE_PURPOSE ||
+                request.commitAuthorization !== null ||
+                !Array.isArray(request.currentMaterializations) ||
+                request.currentMaterializations.length !== 0
+              )
+                invalid('EXACT_AUTOMATIC_NULL_PROOF_CUTOFF_REQUIRED');
+              const fresh = await derive(
+                tx,
+                request.command,
+                request.observedAtReal,
+              );
+              if (
+                !same(request.currentHead, fresh.head) ||
+                !same(request.readBinding, fresh.binding) ||
+                !same(request.transition, fresh.transition) ||
+                !same(request.inventoryPostings, []) ||
+                !same(request.financialPostingBatches, [fresh.posting])
+              )
+                invalid('FRESH_SOURCE_TRANSITION_AND_POSTINGS_REQUIRED');
+              if (checkDatabaseCutoff) {
+                // The transition above keeps the original event timestamp and hash.
+                // Its execution permit and claimed fence must still cover real DB time.
+                await assertDirectRentWorker(tx, config.workerRole);
+                const lease = await tx.query<{ cutoff: string }>(
+                  `
+                with observed as materialized (select clock_timestamp() as cutoff)
+                select observed.cutoff::text from world_v2.world_writer_lease l
+                  join world_v2.command_queue q on q.world_id=l.world_id
+                   and q.claimed_by=l.holder_id and q.claim_fencing_token=l.fencing_token
+                  cross join observed
+                 where l.world_id=$1 and l.holder_id=$2 and q.command_id=$3
+                   and q.authority_kind='VERSIONED_AUTOMATIC' and q.queue_state='CLAIMED'
+                   and l.renewed_at_real <= observed.cutoff and l.lease_expires_at_real > observed.cutoff
+                 for share of l,q`,
+                  [world, config.workerId, request.command.commandId],
+                );
+                if (lease.rows.length !== 1)
+                  invalid('ACTUAL_DUE_RENT_WRITER_FENCE_REQUIRED');
+                const original = await withReader(tx, () =>
+                  lockBeneficialRentOriginalFrom(tx, {
+                    worldId: world,
+                    countryId: request.command.countryId,
+                    commandId: request.command.commandId,
+                    commandFingerprint: request.command.fingerprint,
+                    observedAtReal: text(lease.rows[0]?.cutoff),
+                  }),
+                );
+                if (
+                  original.publicationRef !== fresh.binding.publicationRef ||
+                  original.registrationRef !== fresh.binding.registrationRef ||
+                  original.workerId !== config.workerId ||
+                  original.clockBindingRef !== config.clockBindingRef ||
+                  original.clockSimTime !== fresh.binding.clockSimTime
+                )
+                  invalid('EXACT_PUBLISHED_CLOCK_AND_RIGHTS_REQUIRED');
+              }
+              return Object.freeze({
+                status: 'CURRENT_SOURCE_RECHECKED_NOT_AUTHORITY',
+                purpose: BENEFICIAL_HOUSING_RENT_SOURCE_PURPOSE,
+                commandFingerprint: request.command.fingerprint,
+                currentHead: fresh.head,
+                readBindingFingerprint: hash(fresh.binding),
+                protectionMode: 'HELD_SOURCE_GUARDS',
+              });
+            } finally {
+              active.delete(tx);
+            }
           });
-        } finally {
-          active.delete(tx);
-        }
-      });
-    },
-  });
-  ports.add(port);
+        },
+      },
+    );
+    ports.add(port);
+    return port;
+  }
+  const port = commitPort(false);
   const candidateFactory: AtomicTransitionCandidateFactory = Object.freeze({
     async prepare(
       request: Parameters<AtomicTransitionCandidateFactory['prepare']>[0],
@@ -884,6 +1046,70 @@ function constructRentRuntime(
         }),
       );
     },
+    publishRegisteredDue(input: RegisteredRentDueSelector) {
+      const selector = Object.freeze({ ...input });
+      return run(async () => {
+        if (
+          !dueEnvironment ||
+          selector.environment !== dueEnvironment ||
+          selector.worldId !== world ||
+          !runtimeSources.get(runtime)?.isolated
+        )
+          invalid('ISOLATED_TEST_ONLY_RENT_PUBLICATION_REQUIRED');
+        return config.database.transaction(async (tx) => {
+          await assertDirectRentWorker(tx, config.workerRole);
+          return enqueueRegisteredRentDueFrom(
+            tx,
+            config.database,
+            selector,
+            async (command, finalized) => {
+              const p = intent(command);
+              if (
+                command.worldId !== world ||
+                command.countryId !== selector.countryId ||
+                command.commandId !== selector.commandId ||
+                p.leaseId !== selector.leaseId ||
+                p.periodIndex !== selector.periodIndex
+              )
+                invalid('EXACT_REGISTERED_RENT_LEASE_PERIOD_REQUIRED');
+              if (!finalized) {
+                // Source validity is a real-time window. The isolated host's
+                // simulated tick and injectable real-time callback cannot extend it.
+                const observed = await tx.query<{ cutoff: string }>(
+                  `select to_char(clock_timestamp() at time zone 'UTC',
+                     'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as cutoff`,
+                );
+                await derive(tx, command, text(observed.rows[0]?.cutoff));
+                return;
+              }
+              // A finalized period is no longer payable. Recover its bound receipt
+              // only while its admitted country/lease source remains readable.
+              const b = base();
+              const state = await registeredFrom(tx, b);
+              await withReader(tx, async () => {
+                const header = await lockBeneficialRentHeaderFrom(
+                  tx,
+                  world,
+                  command.countryId,
+                );
+                checkBase(b, header);
+                registeredAdmission(state, header.admission_ref);
+                const rights = b.receipts.find(
+                  (r) => r.countryId === command.countryId,
+                );
+                if (
+                  header.receipt_fingerprint !== p.receiptFingerprint ||
+                  !rights ||
+                  rights.fingerprint !== p.receiptFingerprint ||
+                  !rights.leases.some((l) => l.leaseId === p.leaseId)
+                )
+                  invalid('EXACT_COUNTRY_RIGHTS_ORIGINAL_REQUIRED');
+              });
+            },
+          );
+        });
+      });
+    },
     readCurrentReceipt(
       input: Parameters<
         PostwarBeneficialHousingRentRuntime['readCurrentReceipt']
@@ -973,6 +1199,11 @@ function constructRentRuntime(
       return closing;
     },
   });
+  const isolated =
+    !paged &&
+    world.startsWith('WORLD_TEST_ONLY_') &&
+    /^TEST_ONLY_[A-Z0-9_]+$/u.test(config.clockBindingRef) &&
+    !registeredWorldExecutionClockScope(config.clock);
   runtimes.add(runtime);
   runtimeSources.set(
     runtime,
@@ -983,6 +1214,8 @@ function constructRentRuntime(
       database: config.database,
       clock: config.clock,
       clockBindingRef: config.clockBindingRef,
+      isolated,
+      isolatedDueCommitPort: isolated ? commitPort(true) : null,
       live: () => !closed,
       preparation: () => {
         base();

@@ -20,6 +20,8 @@ import { isPostwarIndustryRunRuntime } from '../persistence/postwar-industry-run
 import { BENEFICIAL_HOUSING_RENT_COMMAND } from '@econmind/core';
 import {
   isPostwarBeneficialHousingRentRuntime,
+  type PostwarBeneficialHousingRentRuntime,
+  readIsolatedBeneficialRentDueCommitPort,
   readPostwarBeneficialHousingRentRuntimeResources,
 } from '../persistence/postwar-beneficial-housing-rent-runtime.js';
 import { createHash } from 'node:crypto';
@@ -44,6 +46,7 @@ import {
   SOCIAL_LABOUR_PROGRAMME_APPLY_COMMAND,
   SOCIAL_EMPLOYMENT_SERVICE_PLAN_COMMAND,
   canonicalSerialize,
+  commandId,
   parseWorldWriterLease,
   workerId,
   worldId,
@@ -197,6 +200,7 @@ type DurableConsumptionInput = {
   /** Trusted server constructors only; absent sources never enable a family. */
   readonly officeReaders?: ManualOfficeRuntimeReaders;
 };
+const isolatedRentConsumerOwners = new Map<string, object>();
 const FINANCE_SOCIAL_COMMAND_FAMILIES: ReadonlySet<string> = new Set([
   FINANCE_BUDGET_APPROPRIATION_COMMAND,
   SOCIAL_POSITION_OFFER_CREATE_COMMAND,
@@ -226,6 +230,34 @@ export function createDurableCommandConsumptionPreparation(
 ) {
   assertLocalPreparationEnvironment(input.environment);
   return createDurableCommandConsumer(input, null);
+}
+/** One finite FIFO consumer for an isolated rent publication. Its world, role,
+ * clock and database all come from the same live runtime. */
+export function createIsolatedBeneficialRentConsumptionPreparation(input: {
+  readonly worldId: string;
+  readonly commandId: string;
+  readonly runtime: Readonly<PostwarBeneficialHousingRentRuntime>;
+  readonly environment: NodeJS.ProcessEnv;
+}) {
+  assertLocalPreparationEnvironment(input.environment);
+  const source = readPostwarBeneficialHousingRentRuntimeResources(
+    input.runtime,
+    input.worldId,
+  );
+  if (!source.isolated) invalid('Isolated rent source required');
+  return createDurableCommandConsumer(
+    {
+      worldId: source.worldId,
+      workerId: source.workerId,
+      database: source.database,
+      clock: source.clock,
+      sha256Hex: (bytes) => createHash('sha256').update(bytes).digest('hex'),
+      environment: input.environment,
+      officeReaders: { beneficialHousingRent: input.runtime },
+    },
+    null,
+    { isolatedRentCommandId: commandId(input.commandId) },
+  );
 }
 /** Fixed private issuer only. No caller source registry, candidate or readiness flag.
  * Unsupported families remain at the actual global queue head. */
@@ -299,11 +331,16 @@ function createDurableCommandConsumer(
   serverBinding: ServerCommandHostBinding | null,
   familyBoundary:
     | 'LEGACY_GENERIC'
+    | Readonly<{ isolatedRentCommandId: string }>
     | 'FINANCE_SOCIAL'
     | 'FINANCE_SOCIAL_FX' = 'LEGACY_GENERIC',
   treasuryFxBinding: PostwarTreasuryFxSourceBinding | null = null,
   financeSocialBinding: FinanceSocialSourceBinding | null = null,
 ) {
+  const isolatedRentCommandId =
+    typeof familyBoundary === 'object'
+      ? familyBoundary.isolatedRentCommandId
+      : null;
   const world = worldId(input.worldId);
   const holder = workerId(input.workerId);
   const clock = input.clock;
@@ -667,6 +704,12 @@ function createDurableCommandConsumer(
       });
       if (selected === null) return Object.freeze({ status: 'IDLE' });
       const { command, row } = selected;
+      if (
+        isolatedRentCommandId !== null &&
+        (command.commandType !== BENEFICIAL_HOUSING_RENT_COMMAND ||
+          command.commandId !== isolatedRentCommandId)
+      )
+        return blocked('ISOLATED_RENT_DIFFERENT_FIFO_HEAD', command.commandId);
       // Keep the real global queue head. Never add an Office WHERE clause,
       // skip an unsupported head, alter its expected version, or invoke a
       // source/claim/legacy goods branch for an uninstalled family.
@@ -722,7 +765,7 @@ function createDurableCommandConsumer(
         officeReaders.industryRun.worldId === world;
       const rentRuntime = officeReaders.beneficialHousingRent;
       const rentInstalled =
-        financeSocialBinding !== null &&
+        (financeSocialBinding !== null || isolatedRentCommandId !== null) &&
         command.commandType === BENEFICIAL_HOUSING_RENT_COMMAND &&
         isPostwarBeneficialHousingRentRuntime(rentRuntime) &&
         readPostwarBeneficialHousingRentRuntimeResources(rentRuntime, world)
@@ -772,7 +815,7 @@ function createDurableCommandConsumer(
           industryLogisticsInstalled ||
           centralBankInstalled ||
           tradeInstalled ||
-          rentInstalled ||
+          (rentInstalled && financeSocialBinding !== null) ||
           industryRunInstalled ||
           industryWorkInstalled ||
           industryWageInstalled) &&
@@ -1017,7 +1060,9 @@ function createDurableCommandConsumer(
           sha256Hex: input.sha256Hex,
           candidateFactory: rentRuntime.candidateFactory,
           beneficialHousingRentSourceCommitProtectionPort:
-            rentRuntime.sourceCommitProtectionPort,
+            isolatedRentCommandId === null
+              ? rentRuntime.sourceCommitProtectionPort
+              : readIsolatedBeneficialRentDueCommitPort(rentRuntime, world),
         });
         const existing = await execution.repository.readFinalReceipt(command);
         if (existing !== null)
@@ -1303,6 +1348,11 @@ function createDurableCommandConsumer(
         );
       if (lifecycle !== 'PREPARED')
         invalid('Only a prepared instance may become ready');
+      if (isolatedRentCommandId !== null) {
+        if (isolatedRentConsumerOwners.has(world))
+          invalid('Isolated rent consumer already active');
+        isolatedRentConsumerOwners.set(world, serverConsumerOwner);
+      }
       lifecycle = 'READY';
     },
     consumeOnce(): Promise<DurableConsumptionStep> {
@@ -1330,6 +1380,11 @@ function createDurableCommandConsumer(
       stopping = (async () => {
         await active;
         lifecycle = 'STOPPED';
+        if (
+          isolatedRentCommandId !== null &&
+          isolatedRentConsumerOwners.get(world) === serverConsumerOwner
+        )
+          isolatedRentConsumerOwners.delete(world);
         if (serverBinding && clock)
           releaseRegisteredWorldFiniteConsumer(clock, serverConsumerOwner);
       })();
