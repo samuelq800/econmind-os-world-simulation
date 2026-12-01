@@ -223,3 +223,77 @@ in to the same seat in the same tab, choose **查询上次换汇回执**. This o
 through the authenticated server endpoint. Closing the tab or clearing site
 data can remove the saved request. Cross-device recovery requires the original
 request. Browsers with storage disabled retain manual recovery.
+
+## Linux container
+
+Run these commands from the matching World checkout. Set `WORLD_SHA` and
+`COMPANION_SHA` to the two full commits from the paired release record.
+Check the companion migration checkout against `COMPANION_SHA` separately.
+The image label records the expected catalog. It cannot attest the target database.
+
+```bash
+set -o pipefail
+image="econmind-registered:$WORLD_SHA"
+deploy/registered-node/context.sh "$WORLD_SHA" |
+  docker build -f deploy/registered-node/Dockerfile \
+    --build-arg WORLD_REVISION="$WORLD_SHA" \
+    --build-arg COMPANION_REVISION="$COMPANION_SHA" -t "$image" -
+docker image inspect --format '{{.Id}} {{.Config.User}} {{json .Config.Labels}}' "$image"
+docker run --rm --read-only --network none --entrypoint node "$image" \
+  --input-type=module -e "import {loadPostwarSourceContext} from './apps/world-worker/dist/preparation/postwar-source-context.js'; const c = await loadPostwarSourceContext(process.cwd()); console.log(c.loaded.validatedFiles.length, Object.keys(c.loaded.inputs.source.datasets).length)"
+```
+
+The offline source check currently verifies 93 pinned files including 34
+selected datasets. The build context comes from the named Git commit and
+includes only the three services' compilation inputs, workspace manifests
+and the reviewed source files in [the inventory](../../deploy/registered-node/sources.txt).
+The Dockerfile pins the Linux Node base by digest and installs production
+dependencies from the same frozen lock used for compilation.
+
+Start with [the configuration template](../../config/registered-node.example.json).
+For an isolated rehearsal set its issuer, JWKS, project, origins, country,
+World, role and immutable source pins to that environment's actual values.
+Mount the completed configuration as `/run/econmind/node.json` together with
+the separately admitted seed and any selected rent artifacts, read-only and
+readable by the image's `node` user. Bind `ECONMIND_ENV` and the scoped
+database URLs listed above through the host's secret store. Industry also
+requires its independent publication principal. If needed, mount the
+verified private CA and set `NODE_EXTRA_CA_CERTS` to its file path.
+For the Season 1 lobby use both explicit flags `WORLD_LOBBY_API_ENABLED`
+and `WORLD_LOBBY_COUNTRY_NAVIGATION_ENABLED` with the matching
+`WORLD_LOBBY_SUPABASE_PROJECT_REF`, `WORLD_LOBBY_SUPABASE_URL` and
+`WORLD_LOBBY_SUPABASE_PUBLISHABLE_KEY`. Apply the paired migration and
+verify member RPC access before enabling navigation.
+
+For a rehearsal on a trusted host, set `CONFIG_DIR` to the absolute path
+of the mounted files and `RUNTIME_ENV_FILE` to a separate private file
+injected by the secret store. This example uses configured port 4101.
+
+```bash
+docker run -d --name world-registered --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --stop-timeout 45 \
+  --mount "type=bind,src=$CONFIG_DIR,dst=/run/econmind,readonly" \
+  --env-file "$RUNTIME_ENV_FILE" -p 127.0.0.1:4101:4101 "$image"
+curl --fail --silent --show-error http://127.0.0.1:4101/healthz
+curl --fail --silent --show-error http://127.0.0.1:4101/readyz
+```
+
+Use the default command for the HTTP replica. Keep the probe and host
+port private behind the existing TLS gateway. Check the listening event
+for the expected World and `consumerStarted: false`, `clockStarted: false`.
+The readiness endpoint can succeed before a player's seat and database
+operation have been verified. Exercise ordinary login, country, seat,
+command and original FINAL recovery in the isolated environment. Prove
+one durable settlement across restart before granting traffic. A separate
+reviewed finite consumer is required to settle commands.
+
+Record the immutable image ID or registry digest, both revisions, admitted
+source pins and secret **binding names** in the private release record.
+Keep the prior image, configuration and paired database checkpoint. To
+replace the process, stop ingress and use `docker stop --time 45
+world-registered` to deliver SIGTERM directly to Node. Inspect its exit
+status and logs for drain or shutdown failure. Resolve uncertain commits
+by their original receipt. Restore the previous image digest and matching
+config only after verifying their compatibility with the current catalog
+and committed events, then repeat readiness and authorized readback
+before reopening the gateway.
