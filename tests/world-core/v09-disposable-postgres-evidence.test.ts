@@ -23,6 +23,7 @@ import {
   V09_STAGING_MIGRATION_IDS,
   V09_STAGING_OWNER_CONFIRMATION,
   V09_STAGING_TARGET_SCHEMA_VERSION,
+  assertV09DedicatedStagingExecution,
   assertV09StagingMigrationAllowlist,
   createV09StagingTargetFingerprint,
 } from '../../scripts/v09-staging-evidence-policy.mjs';
@@ -43,6 +44,42 @@ function environment(
   };
 }
 
+function dedicatedLeaseTarget(
+  projectRef: string,
+  host: string,
+  username = 'postgres',
+) {
+  const target = {
+    schema_version: V09_STAGING_TARGET_SCHEMA_VERSION,
+    project_ref: projectRef,
+    target_classification: 'DEDICATED_NONPRODUCTION',
+    production_target: false,
+    shared_target: false,
+    database_host: host,
+    database_port: 5432,
+    database_name: 'postgres',
+    admin_database_role: 'postgres',
+    disposable_namespace: 'world_v2',
+    roles: {
+      migration_owner: 'v09_staging_migration_owner',
+      worker: 'v09_staging_worker',
+      reader: 'v09_staging_reader',
+    },
+    owner_confirmation: V09_STAGING_OWNER_CONFIRMATION,
+    evidence_output_path: OUTPUT,
+  };
+  const fingerprint = createV09StagingTargetFingerprint(target);
+  return {
+    approval: { ...target, target_fingerprint: fingerprint },
+    environment: {
+      ECONMIND_ENV: 'staging',
+      V09_STAGING_EXECUTION_CONFIRMATION: V09_STAGING_EXECUTION_CONFIRMATION,
+      V09_STAGING_TARGET_FINGERPRINT: fingerprint,
+      V09_STAGING_ADMIN_DATABASE_URL: `postgresql://${username}:synthetic@${host}:5432/postgres?ssl=true`,
+    },
+  };
+}
+
 describe('V09 disposable PostgreSQL evidence boundary', () => {
   it('validates the current manifest but selects only the exact lease staging prefix', async () => {
     const chain = await loadV09DedicatedLeaseMigrationChain();
@@ -59,37 +96,12 @@ describe('V09 disposable PostgreSQL evidence boundary', () => {
     ['abcdefghijklmnopqrst', 'db.vimksjrhaxdpnkvgsavz.supabase.co'],
   ])(
     'rejects a production or mismatched lease target before connecting',
-    async (project_ref, database_host) => {
-      const target = {
-        schema_version: V09_STAGING_TARGET_SCHEMA_VERSION,
-        project_ref,
-        target_classification: 'DEDICATED_NONPRODUCTION',
-        production_target: false,
-        shared_target: false,
-        database_host,
-        database_port: 5432,
-        database_name: 'postgres',
-        admin_database_role: 'postgres',
-        disposable_namespace: 'world_v2',
-        roles: {
-          migration_owner: 'v09_staging_migration_owner',
-          worker: 'v09_staging_worker',
-          reader: 'v09_staging_reader',
-        },
-        owner_confirmation: V09_STAGING_OWNER_CONFIRMATION,
-        evidence_output_path: OUTPUT,
-      };
-      const fingerprint = createV09StagingTargetFingerprint(target);
+    async (projectRef, host) => {
+      const { approval, environment } = dedicatedLeaseTarget(projectRef, host);
       const result = await runV09DedicatedStagingEvidence({
         leaseOnly: true,
-        approval: { ...target, target_fingerprint: fingerprint },
-        environment: {
-          ECONMIND_ENV: 'staging',
-          V09_STAGING_EXECUTION_CONFIRMATION:
-            V09_STAGING_EXECUTION_CONFIRMATION,
-          V09_STAGING_TARGET_FINGERPRINT: fingerprint,
-          V09_STAGING_ADMIN_DATABASE_URL: `postgresql://postgres:synthetic@${database_host}:5432/postgres?ssl=true`,
-        },
+        approval,
+        environment,
         clientFactory: () => {
           throw new Error('must not dial');
         },
@@ -100,6 +112,37 @@ describe('V09 disposable PostgreSQL evidence boundary', () => {
       });
     },
   );
+
+  it('pins the official session endpoint to the approved project and retains the in-database role', () => {
+    const ref = 'abcdefghijklmnopqrst';
+    const { approval, environment } = dedicatedLeaseTarget(
+      ref,
+      'aws-1-ap-southeast-1.pooler.supabase.com',
+      'postgres.' + ref,
+    );
+    expect(
+      assertV09DedicatedStagingExecution(environment, approval, {
+        leaseOnly: true,
+      }).approval.admin_database_role,
+    ).toBe('postgres');
+    const url = environment.V09_STAGING_ADMIN_DATABASE_URL;
+    for (const rejectedUrl of [
+      url.replace(ref, 'vimksjrhaxdpnkvgsavz'),
+      url.replace(':5432', ':6543'),
+      url.replace('ssl=true', 'sslmode=no-verify'),
+    ]) {
+      expect(() =>
+        assertV09DedicatedStagingExecution(
+          { ...environment, V09_STAGING_ADMIN_DATABASE_URL: rejectedUrl },
+          approval,
+          { leaseOnly: true },
+        ),
+      ).toThrow();
+    }
+    expect(() =>
+      assertV09DedicatedStagingExecution(environment, approval),
+    ).toThrow();
+  });
 
   it('ships a staging CLI that rejects unsupported arguments before loading a target', () => {
     const entry = fileURLToPath(

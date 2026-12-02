@@ -2694,26 +2694,9 @@ export async function runV09DedicatedStagingEvidence({
 }) {
   let authorized;
   try {
-    authorized = assertV09DedicatedStagingExecution(environment, approval);
-    if (leaseOnly) {
-      const {
-        project_ref,
-        database_host,
-        database_port,
-        database_name,
-        admin_database_role,
-      } = authorized.approval;
-      if (
-        project_ref === 'vimksjrhaxdpnkvgsavz' ||
-        database_port !== 5432 ||
-        database_name !== 'postgres' ||
-        database_host !== `db.${project_ref}.supabase.co` ||
-        admin_database_role !== 'postgres'
-      )
-        failed(
-          'dedicated lease proof must bind the staging project to its provider endpoint',
-        );
-    }
+    authorized = assertV09DedicatedStagingExecution(environment, approval, {
+      leaseOnly,
+    });
   } catch {
     return publicFailure('POLICY_REJECTED');
   }
