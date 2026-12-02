@@ -67,24 +67,30 @@ async function main() {
     arguments_.length > 1 ||
     (arguments_[0] !== undefined &&
       arguments_[0] !== '--dry-run' &&
-      arguments_[0] !== '--execute')
+      arguments_[0] !== '--execute' &&
+      arguments_[0] !== '--execute-lease-only')
   ) {
-    fail('only --dry-run or the explicit one-shot --execute mode is supported');
+    fail('only --dry-run, --execute, or --execute-lease-only is supported');
   }
   const approval = await readApproval();
   const linkedProjectRef = await readLinkedProjectRef();
   assertNoLinkedSupabaseProject(linkedProjectRef);
-  if (arguments_[0] === '--execute') {
+  if (
+    arguments_[0] === '--execute' ||
+    arguments_[0] === '--execute-lease-only'
+  ) {
+    const leaseOnly = arguments_[0] === '--execute-lease-only';
     const evidence = await runV09DedicatedStagingEvidence({
       approval,
       environment: process.env,
       loadLinkedProjectRef: async () => linkedProjectRef,
+      leaseOnly,
     });
     console.log(
       JSON.stringify(
         {
           evidence,
-          mode: 'EXECUTE_ONE_SHOT',
+          mode: leaseOnly ? 'EXECUTE_LEASE_ONLY' : 'EXECUTE_ONE_SHOT',
           remoteMutation: 'DEDICATED_NAMESPACE_ONLY',
         },
         null,

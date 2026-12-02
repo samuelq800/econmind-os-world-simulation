@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
   assertV09DisposablePostgresEvidenceExecution,
   expectedV09StagingCleanupInventory,
+  loadV09DedicatedLeaseMigrationChain,
   loadV09StagingMigrationChain,
   loadV09DisposableMigrationChain,
   selectV09DisposableHistoricalPrefix,
@@ -43,6 +44,63 @@ function environment(
 }
 
 describe('V09 disposable PostgreSQL evidence boundary', () => {
+  it('validates the current manifest but selects only the exact lease staging prefix', async () => {
+    const chain = await loadV09DedicatedLeaseMigrationChain();
+    expect(chain.map((entry) => entry.migration_id)).toEqual(
+      V09_STAGING_MIGRATION_IDS.slice(0, -1),
+    );
+    expect(chain.at(-1)?.migration_id).toBe(
+      '0019_world_v2_balanced_candidate_status',
+    );
+  });
+
+  it.each([
+    ['vimksjrhaxdpnkvgsavz', 'db.vimksjrhaxdpnkvgsavz.supabase.co'],
+    ['abcdefghijklmnopqrst', 'db.vimksjrhaxdpnkvgsavz.supabase.co'],
+  ])(
+    'rejects a production or mismatched lease target before connecting',
+    async (project_ref, database_host) => {
+      const target = {
+        schema_version: V09_STAGING_TARGET_SCHEMA_VERSION,
+        project_ref,
+        target_classification: 'DEDICATED_NONPRODUCTION',
+        production_target: false,
+        shared_target: false,
+        database_host,
+        database_port: 5432,
+        database_name: 'postgres',
+        admin_database_role: 'postgres',
+        disposable_namespace: 'world_v2',
+        roles: {
+          migration_owner: 'v09_staging_migration_owner',
+          worker: 'v09_staging_worker',
+          reader: 'v09_staging_reader',
+        },
+        owner_confirmation: V09_STAGING_OWNER_CONFIRMATION,
+        evidence_output_path: OUTPUT,
+      };
+      const fingerprint = createV09StagingTargetFingerprint(target);
+      const result = await runV09DedicatedStagingEvidence({
+        leaseOnly: true,
+        approval: { ...target, target_fingerprint: fingerprint },
+        environment: {
+          ECONMIND_ENV: 'staging',
+          V09_STAGING_EXECUTION_CONFIRMATION:
+            V09_STAGING_EXECUTION_CONFIRMATION,
+          V09_STAGING_TARGET_FINGERPRINT: fingerprint,
+          V09_STAGING_ADMIN_DATABASE_URL: `postgresql://postgres:synthetic@${database_host}:5432/postgres?ssl=true`,
+        },
+        clientFactory: () => {
+          throw new Error('must not dial');
+        },
+      });
+      expect(result).toMatchObject({
+        failure: { stage: 'POLICY_REJECTED' },
+        status: 'FAIL_CLOSED',
+      });
+    },
+  );
+
   it('ships a staging CLI that rejects unsupported arguments before loading a target', () => {
     const entry = fileURLToPath(
       new URL('../../scripts/v09-staging-evidence.mjs', import.meta.url),

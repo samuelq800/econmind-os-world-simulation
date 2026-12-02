@@ -1052,6 +1052,23 @@ export async function loadV09DisposableMigrationChain() {
   return loadValidatedV09MigrationChain(true);
 }
 
+// Prove the lease gate on its existing schema without the global API-reader
+// roles or the later inventory-posting suffix. Validate the complete current
+// manifest and every artifact before taking the exact historical prefix.
+export async function loadV09DedicatedLeaseMigrationChain() {
+  const chain = await loadV09DisposableMigrationChain();
+  const boundary = chain.findIndex(
+    (entry) => entry.migration_id === '0020_world_v2_official_country_reader',
+  );
+  if (
+    boundary !== 19 ||
+    chain[boundary - 1]?.migration_id !==
+      '0019_world_v2_balanced_candidate_status'
+  )
+    failed('dedicated V09 lease migration prefix differs from 0001–0019');
+  return chain.slice(0, boundary);
+}
+
 async function preflightPristine(client, approval, migrations) {
   const namespace = await command(
     client,
@@ -2668,13 +2685,35 @@ export async function runV09DedicatedStagingEvidence({
   clientFactory = createPgStagingClient,
   environment = process.env,
   loadLinkedProjectRef = readLinkedProjectRef,
-  loadMigrationChain = loadV09StagingMigrationChain,
+  leaseOnly = false,
+  loadMigrationChain = leaseOnly
+    ? loadV09DedicatedLeaseMigrationChain
+    : loadV09StagingMigrationChain,
   runId = randomUUID(),
   writeEvidence = writeV09StagingEvidence,
 }) {
   let authorized;
   try {
     authorized = assertV09DedicatedStagingExecution(environment, approval);
+    if (leaseOnly) {
+      const {
+        project_ref,
+        database_host,
+        database_port,
+        database_name,
+        admin_database_role,
+      } = authorized.approval;
+      if (
+        project_ref === 'vimksjrhaxdpnkvgsavz' ||
+        database_port !== 5432 ||
+        database_name !== 'postgres' ||
+        database_host !== `db.${project_ref}.supabase.co` ||
+        admin_database_role !== 'postgres'
+      )
+        failed(
+          'dedicated lease proof must bind the staging project to its provider endpoint',
+        );
+    }
   } catch {
     return publicFailure('POLICY_REJECTED');
   }
@@ -2685,6 +2724,15 @@ export async function runV09DedicatedStagingEvidence({
     loadMigrationChain,
     runId,
     writeEvidence,
+    ...(leaseOnly
+      ? {
+          annotateEvidence: (evidence) => ({
+            ...evidence,
+            evidence_scope: 'DEDICATED_STAGING_V09_LEASE_ONLY',
+            inventory_suffix_0023: 'NOT_RUN',
+          }),
+        }
+      : {}),
   });
 }
 
