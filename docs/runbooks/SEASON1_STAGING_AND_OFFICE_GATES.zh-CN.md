@@ -51,6 +51,8 @@
 
 **回滚和清理。** 本次在内存中回滚整个 0023 事务，逐一比对了前后所有 World 函数（OID、签名、owner、ACL）及目标表索引、约束、触发器（OID、定义），角色名和 OID 一致。已有 staging 清理清单截至 0021。将来审阅时须覆盖上述新增、改名、更换的对象，识别实际 run marker 和预置对象，遇到超出清单的依赖时停止。禁止清理前缀供应方角色、共享对象或其他运行。专用目标发生提交后应依已批准快照/forward-fix 路径处理。已经有经济事实时不能通过删除 schema 反演。现有 [0023 release policy](../../scripts/production-posting-release-policy.mjs) 与 [发布治理说明](../exec-plans/F_0023_RELEASE_CALLER_POLICY_2026_10_08.md) 仍由相应发布方审阅。
 
+**隔离 ACL 候选。** [离线测试](../../tests/foundation/v09-staging-0023-offline.test.mjs) 在 0023 的同一事务内按固定签名收回十个新函数的 PUBLIC EXECUTE。合成 staging 写入角色获得九个库存校验及下游辅助函数的调用权限，回执与融资校验触发器函数保留所有者权限。测试核对读取角色无法直接调用，写入角色可以完成嵌套数量校验，并验证回滚恢复原 ACL。实际 staging 的角色来源、继承、库存写入与触发器行为须按确切供应清单复验并独立审查。
+
 ## 合成贸易和央行原件
 
 - **贸易**。现有玩家接口的窄域 GRAIN/GCU 转让要求当前卖方席位、有权且可用的批次、买方 Treasury 支付来源、卖方收款来源，以及完全对应批次、持有人、玩家、买方、商品、数量和有效时段的单一 `OWNER_TRANSFER_MANDATE` 和 `CROSS_BORDER_ROUTE`。结算前再次检查相关批准。已审阅的 [数据库契约](../../database/proposals/postwar-narrow-trade-source.sql) 明确把独立 domain admission 留作外部输入。真实 [当前来源](../../apps/world-worker/src/persistence/postwar-narrow-trade-current-source.ts) 校验原文、hash、有效期及撤销状态；[组件夹具](../../tests/support/postwar-narrow-trade-cutoff-fixture.ts) 直接插入测试批准行。检索到的现有夹具足以验证消费已批准原件的组件，不能代办独立签发。
