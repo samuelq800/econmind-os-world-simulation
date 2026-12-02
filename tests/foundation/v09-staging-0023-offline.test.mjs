@@ -14,6 +14,19 @@ const manifest = JSON.parse(
 const chain = historicalWorldOnlyMigrations(manifest.migrations);
 const prefix = chain.slice(0, -1);
 const suffix = chain.at(-1);
+const workerFunctions = [
+  'world_v2.production_assert_keys(jsonb, text[], text)',
+  'world_v2.production_decimal(jsonb, boolean)',
+  'world_v2.production_quantity(jsonb, text)',
+  'world_v2.production_rate(jsonb, text, text)',
+  'world_v2.production_account(jsonb, text, text, text)',
+  'world_v2.production_fact(jsonb, jsonb)',
+  'world_v2.production_use(jsonb, jsonb, jsonb, numeric, numeric)',
+  'world_v2.validate_inventory_production_payload(jsonb, world_v2.inventory_posting)',
+  'world_v2.validate_inventory_posting_payload(jsonb, world_v2.inventory_posting)',
+];
+const triggerFunction =
+  'world_v2.validate_production_final_receipt_and_funding()';
 
 async function verifiedSql(migration) {
   const bytes = await readFile(new URL(migration.path, root));
@@ -28,6 +41,7 @@ async function functions(db) {
   return (
     await db.query(`select p.oid::text as oid, p.proname,
       pg_get_function_identity_arguments(p.oid) as args,
+      format('world_v2.%I(%s)',p.proname,oidvectortypes(p.proargtypes)) as identity,
       pg_get_userbyid(p.proowner) as owner, p.proacl::text as acl, p.prosecdef,
       exists(select 1 from aclexplode(coalesce(p.proacl, acldefault('f',p.proowner))) a
         where a.grantee=0 and a.privilege_type='EXECUTE') as public_execute
@@ -66,6 +80,11 @@ test('offline 0023 scope, validator identity and transactional rollback', async 
     // 0020's historical role creation is confined to this WASM process.
     for (const migration of prefix) await db.exec(await verifiedSql(migration));
     await db.exec('revoke all on all functions in schema world_v2 from public');
+    await db.exec(`
+      create role v09_staging_worker nologin noinherit;
+      create role v09_staging_reader nologin noinherit;
+      grant usage on schema world_v2 to v09_staging_worker, v09_staging_reader;
+    `);
     const before = await functions(db);
     const beforePosting = await postingObjects(db);
     const old = before.find(
@@ -86,6 +105,8 @@ test('offline 0023 scope, validator identity and transactional rollback', async 
     assert.deepEqual(retained, {
       ...old,
       proname: 'validate_inventory_movement_payload_v1',
+      identity:
+        'world_v2.validate_inventory_movement_payload_v1(jsonb, world_v2.inventory_posting)',
     });
     const added = after.filter(
       (row) => !before.some((prior) => prior.oid === row.oid),
@@ -96,6 +117,45 @@ test('offline 0023 scope, validator identity and transactional rollback', async 
     t.diagnostic(
       `new functions with default PUBLIC EXECUTE: ${added.filter((row) => row.public_execute).length}/${added.length}`,
     );
+    // Candidate ACL for the disposable staging roles. Keep the immutable
+    // suffix and the ACL changes in the same test transaction.
+    const exactFunctions = [...workerFunctions, triggerFunction];
+    assert.deepEqual(
+      added.map((row) => row.identity).sort(),
+      exactFunctions.sort(),
+    );
+    await db.exec(`
+      revoke execute on function ${exactFunctions.join(', ')} from public;
+      grant execute on function ${workerFunctions.join(', ')} to v09_staging_worker;
+    `);
+    const restricted = (await functions(db)).filter((row) =>
+      added.some((created) => created.oid === row.oid),
+    );
+    assert.ok(restricted.every((row) => !row.public_execute));
+    for (const row of restricted) {
+      const { rows } = await db.query(
+        `select has_function_privilege('v09_staging_worker',$1::oid,'EXECUTE') as worker,
+                has_function_privilege('v09_staging_reader',$1::oid,'EXECUTE') as reader`,
+        [row.oid],
+      );
+      assert.deepEqual(rows, [
+        { worker: row.identity !== triggerFunction, reader: false },
+      ]);
+    }
+    await db.exec('savepoint reader_probe; set local role v09_staging_reader');
+    await assert.rejects(
+      db.query(`select world_v2.production_decimal('"1.25"'::jsonb)`),
+      { code: '42501' },
+    );
+    await db.exec('rollback to savepoint reader_probe');
+    await db.exec('set local role v09_staging_worker');
+    const workerCall = await db.query(`
+      select world_v2.production_quantity(
+        '{"amount":"1.25","unit":"tonne"}'::jsonb,'tonne'
+      )::text as quantity
+    `);
+    assert.deepEqual(workerCall.rows, [{ quantity: '1.25' }]);
+    await db.exec('reset role');
     await db.exec('rollback');
     assert.deepEqual(await functions(db), before);
     assert.deepEqual(await postingObjects(db), beforePosting);
