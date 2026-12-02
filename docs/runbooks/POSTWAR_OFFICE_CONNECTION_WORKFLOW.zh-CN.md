@@ -146,3 +146,20 @@ Industry 用工读取可将已采用 E03 岗位与同一完整前缀的当前人
 FX 原生 fixture 使用独立 cfc 新种子 bootstrap/admission，不覆盖现有 c427 参考库。
 库存旧指针仅为采用上下文，V2 才区分金融直接来源。
 最终发布仍须现有生产发布链、具体最小角色和 provider 配置，不使用开发服务代替正式上线。
+
+## 开赛前复验一笔无人在线的到期租金
+
+使用固定工具链安装冻结依赖。Linux 原生用例需要 PostgreSQL 16.15 二进制、共享库和数据文件。将 `ECONMIND_TEST_REFERENCE_PG_ROOT` 设为包含 `usr/lib/postgresql/16/bin` 和 `usr/share/postgresql/16` 的发行包根目录。用例会创建自己的私有 Unix socket 和空数据库。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter @econmind/core build
+pnpm --filter @econmind/world-worker build
+pnpm exec vitest run tests/world-core/durable-command-consumption.test.ts
+ECONMIND_TEST_REFERENCE_PG_ROOT=/absolute/path/to/pg16-root \
+  pnpm exec vitest run tests/world-core/postwar-beneficial-housing-rent-runtime.test.ts
+```
+
+隔离发行方先登记租约、原命令和限时授权。用例在没有登录玩家的情况下采集两次数据库墙钟时间，用 Core 换算成一次冻结的模拟时间观测。显式安排的单次定时器响起后，自行执行入队和至多一次消费。重复安排同一已办结原单只恢复原终态。工作进程只能将该原命令放入全局队列；队首若属于其他命令，须保留次序。付款应有同一世界、租约及期次的唯一 COMMITTED 回执、一个资金批次，以及两个不同账户各 5.000001 AAA 的等额借贷。核对入队后停库、结算后停库两个恢复位置。重启会保留数据库中的原命令、队列和已提交账本；进程内尚未响起的定时器需要重新安排。冷恢复后用同一原件读取 PAID，核对批次指纹及两端金额。检查输出时区分内嵌测试和原生 PostgreSQL 重启。
+
+正式 Node 仍默认只提供 HTTP。隔离演练的唤醒和测试原件只适用于一次性测试世界。正式赛季另需在同一世界登记可撤销的时钟、自动执行权限及调度宿主，并在目标环境验收无人在线时的推进和重启。

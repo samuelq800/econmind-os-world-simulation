@@ -18,12 +18,20 @@ import {
   BENEFICIAL_HOUSING_RENT_SOURCE_PURPOSE,
 } from '../../apps/world-worker/src/persistence/postwar-beneficial-housing-rent-runtime.js';
 import { startGOwnedPg16Cluster } from '../support/g-owned-pg16-cluster.js';
+import {
+  openRentDueStore,
+  openColdRentWorker,
+  type RentSetupDatabase,
+} from '../support/beneficial-rent-due-store.js';
 import { OPENING_PUBLICATION_SIGNATURE_DOMAIN } from '../../apps/world-worker/src/admission/private-opening-admission-authority.js';
 import type {
   SqlDatabase,
   SqlExecutor,
 } from '../../apps/world-worker/src/persistence/sql-database.js';
 import { createAuthoritativeWorkerExecution } from '../../apps/world-worker/src/authoritative-execution.js';
+import { createIsolatedBeneficialRentConsumptionPreparation } from '../../apps/world-worker/src/preparation/durable-command-consumption.js';
+import { scheduleIsolatedRentDueOnce } from '../../apps/world-worker/src/preparation/isolated-rent-due-runner.js';
+import { publishPostwarBeneficialRentDue } from '../../apps/world-worker/src/persistence/postwar-beneficial-rent-due-publisher.js';
 import { prepareAtomicTransitionCandidate } from '../../apps/world-worker/src/persistence/atomic-transition-repository.js';
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const at = '2026-10-30T00:00:00.000Z',
@@ -216,22 +224,16 @@ const clock = { nowReal: () => at, simTime: async () => '11' };
 /** Complete published metadata DDL, including both nested PUBLIC RLS policies.
  * The small Core seed and Ed25519 permit are TEST_ONLY; no Owner authority,
  * existing World, external credentials or production enrollment is used. */
-async function fullRlsRegistrationFixture() {
+async function fullRlsRegistrationFixture(owned?: RentSetupDatabase) {
   const f = fixture();
   const native =
-    process.env.ECONMIND_RENT_SOURCE_RLS_NATIVE === '1'
+    !owned && process.env.ECONMIND_RENT_SOURCE_RLS_NATIVE === '1'
       ? await startGOwnedPg16Cluster()
       : null;
   const client = native ? await native.admin.connect() : null;
-  const db: {
-    exec(statement: string): Promise<unknown>;
-    query<Row extends object = Record<string, unknown>>(
-      statement: string,
-      parameters?: unknown[],
-    ): Promise<{ rows: Row[] }>;
-    close(): Promise<void>;
-  } =
-    client && native
+  const db: RentSetupDatabase =
+    owned ??
+    (client && native
       ? {
           async exec(statement) {
             await client.query(statement);
@@ -270,7 +272,7 @@ async function fullRlsRegistrationFixture() {
             }
           },
         }
-      : new PGlite();
+      : new PGlite());
   const principal = (
     await db.query<{ principal: string }>('select session_user as principal')
   ).rows[0]!.principal;
@@ -1419,3 +1421,538 @@ describe('paged rent custody metadata (TEST_ONLY SQL, separate from full shared 
     }
   });
 });
+
+async function startDueServices(
+  database: SqlDatabase,
+  databaseRole: string,
+  input: ReturnType<typeof fixture>['input'],
+  commandId: string,
+  observedClock: { nowReal(): string; simTime(): Promise<string> },
+) {
+  const runtime = createPostwarBeneficialHousingRentRuntime({
+    database,
+    worldId: world,
+    workerId: worker,
+    workerRole: databaseRole,
+    environment: 'ci',
+    clock: observedClock,
+    clockBindingRef: clockRef,
+  });
+  await runtime.prepare(input);
+  const consumer = createIsolatedBeneficialRentConsumptionPreparation({
+    runtime,
+    worldId: world,
+    commandId,
+    environment: { ECONMIND_ENV: 'ci' },
+  });
+  const execution = createAuthoritativeWorkerExecution({
+    database,
+    workerId: worker,
+    sha256Hex: sha,
+    candidateFactory: runtime.candidateFactory,
+    beneficialHousingRentSourceCommitProtectionPort:
+      runtime.sourceCommitProtectionPort,
+  });
+  return {
+    database,
+    runtime,
+    consumer,
+    execution,
+    close: async () => {
+      await consumer.stop();
+      await runtime.close();
+    },
+  };
+}
+// Freeze an actual database wall-time observation. A caller cannot substitute a simulated tick.
+function rentClockObservation(started: string, ended: string) {
+  const elapsed = BigInt(ended) - BigInt(started);
+  const tick = C.advanceSimulationClock(
+    C.createSimulationClockState(),
+    C.advanceClockInput(elapsed.toString()),
+  ).simTime.toCanonicalValue();
+  return Object.freeze({
+    nowReal: () => new Date().toISOString(),
+    simTime: async () => tick,
+  });
+}
+async function writeDueEvidence(name: string, value: unknown) {
+  const dir = process.env.ECONMIND_RENT_DUE_EVIDENCE;
+  if (dir)
+    await writeFile(`${dir}/rent-${name}.json`, JSON.stringify(value) + '\n', {
+      flag: 'wx',
+      mode: 0o600,
+    });
+}
+function dueOriginal(
+  command: ReturnType<typeof fixture>['command'],
+  dueTick: string,
+  submittedAtReal: string,
+) {
+  return C.parseCanonicalCommand(
+    {
+      schemaVersion: C.COMMAND_SCHEMA_VERSION,
+      worldId: world,
+      commandId: command.commandId,
+      commandType: command.commandType,
+      idempotencyKey: command.idempotencyKey,
+      actorId: command.actorId,
+      authSubject: command.authSubject,
+      countryId: command.countryId,
+      officeId: null,
+      expectedWorldVersion: '0',
+      simTime: dueTick,
+      correlationId: command.correlationId,
+      submittedAtReal,
+      payload: JSON.parse(command.canonicalPayload),
+    },
+    sha,
+  );
+}
+it.each([
+  {
+    scenario:
+      'settles once through FIFO and recovers its PAID lease and FINAL after restart',
+    mode: 'normal',
+  },
+  {
+    scenario: 'halts before events when its publication expires after claim',
+    mode: 'expiry',
+  },
+  {
+    scenario: 'resumes a previously enqueued original after a database restart',
+    mode: 'pending',
+  },
+])(
+  'queues an issued due rent and $scenario',
+  async ({ mode }) => {
+    const store = await openRentDueStore();
+    const f = await fullRlsRegistrationFixture(store.db);
+    const scope = {
+      countryId: 'COUNTRY_01',
+      leaseId: 'LEASE_TEST_ONLY',
+      periodIndex: '0',
+    };
+    let expiresAt: string | undefined;
+    let heldCutoff = false;
+    let cutoffFailure = '';
+    const openServices = (
+      observedClock: ReturnType<typeof rentClockObservation>,
+    ) => {
+      const workerDb = store.connectWorker();
+      // Delay the actual SQL commit cutoff until the registered window has ended.
+      // All original queries and results still use the ordinary PG transaction.
+      const delayedDb: SqlDatabase = {
+        query: workerDb.query.bind(workerDb),
+        transaction: (operation) =>
+          workerDb.transaction(async (tx) => {
+            try {
+              return await operation({
+                query: async <Row extends object>(
+                  sql: string,
+                  values: readonly unknown[] = [],
+                ) => {
+                  if (
+                    expiresAt &&
+                    /q\.claim_fencing_token\s*=\s*l\.fencing_token/.test(sql) &&
+                    sql.includes('clock_timestamp()')
+                  ) {
+                    heldCutoff = true;
+                    await tx.query('select pg_sleep_until($1::timestamptz)', [
+                      expiresAt,
+                    ]);
+                  }
+                  return tx.query<Row>(sql, values);
+                },
+              });
+            } catch (e) {
+              if (heldCutoff && e instanceof Error) cutoffFailure = e.message;
+              throw e;
+            }
+          }),
+      };
+      return startDueServices(
+        mode === 'expiry' ? delayedDb : workerDb,
+        store.worker,
+        f.input,
+        f.command.commandId,
+        observedClock,
+      );
+    };
+    let services: Awaited<ReturnType<typeof openServices>> | undefined;
+    const readFootprint = async () =>
+      (
+        await f.db.query(`select
+    (select count(*)::int from world_v2.command_submission) as originals,
+    (select count(*)::int from world_v2.command_queue) as queued,
+    (select count(*)::int from world_v2.authoritative_event) as events,
+    (select count(*)::int from world_v2.financial_posting_batch) as batches,
+    (select count(*)::int from world_v2.command_receipt) as finals`)
+      ).rows[0];
+    try {
+      await f.db.exec(
+        await readFile(
+          new URL(
+            '../../database/proposals/financial-posting-decimal-validation.sql',
+            import.meta.url,
+          ),
+          'utf8',
+        ),
+      );
+      await f.register();
+      await f.db
+        .exec(`create role ${store.worker} login nosuperuser nobypassrls nocreatedb nocreaterole noreplication;
+      grant usage on schema world_v2 to ${store.worker};grant world_v2_beneficial_rent_source_reader to ${store.worker};
+      grant select on world_v2.world_head,world_v2.world_writer_lease,world_v2.command_submission,world_v2.command_queue,world_v2.command_receipt,world_v2.authoritative_event,world_v2.inventory_posting,world_v2.financial_posting_batch,world_v2.current_materialization,world_v2.authoritative_commit_authorization,world_v2.notification_outbox to ${store.worker};
+      grant update(world_version,event_sequence) on world_v2.world_head to ${store.worker};grant update(fencing_token) on world_v2.world_writer_lease to ${store.worker};grant update(command_id) on world_v2.command_submission to ${store.worker};
+      grant insert on world_v2.authoritative_event,world_v2.financial_posting_batch,world_v2.command_receipt,world_v2.authoritative_commit_authorization,world_v2.notification_outbox to ${store.worker};grant update on world_v2.command_queue to ${store.worker};
+      grant insert(world_id,command_id,authority_kind,available_at_sim_time) on world_v2.command_queue to ${store.worker};`);
+      await f.db.query(
+        'select * from world_v2.acquire_world_writer_lease($1,$2,clock_timestamp(),120000)',
+        [world, worker],
+      );
+      const instant = async () =>
+        (
+          await f.db.query<{ ms: string }>(
+            'select floor(extract(epoch from clock_timestamp())*1000)::bigint::text as ms',
+          )
+        ).rows[0]!.ms;
+      const started = await instant();
+      await f.db.query('select pg_sleep(0.025)');
+      const ended = await instant();
+      const elapsed = BigInt(ended) - BigInt(started);
+      expect(elapsed).toBeGreaterThanOrEqual(25n);
+      const initialClock = rentClockObservation(started, started);
+      const observedClock = rentClockObservation(started, ended);
+      const dueTick = await observedClock.simTime();
+      const original = dueOriginal(f.command, dueTick, observedClock.nowReal());
+      // The synthetic release pre-registers the original. Enqueue/claim/commit are under test.
+      await f.db.query(
+        `insert into world_v2.command_submission(world_id,command_id,idempotency_key,command_type,schema_version,canonical_payload,payload_sha256,command_fingerprint,auth_subject,actor_id,country_id,office_id,expected_world_version,sim_time,correlation_id,submitted_at_real)
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        [
+          world,
+          original.commandId,
+          original.idempotencyKey,
+          original.commandType,
+          original.schemaVersion,
+          original.canonicalPayload,
+          original.payloadHash,
+          original.fingerprint,
+          original.authSubject,
+          original.actorId,
+          original.countryId,
+          original.officeId,
+          original.expectedWorldVersion,
+          dueTick,
+          original.correlationId,
+          original.submittedAtReal,
+        ],
+      );
+      const emptyIssued = {
+        originals: 1,
+        queued: 0,
+        events: 0,
+        batches: 0,
+        finals: 0,
+      };
+      expect(await readFootprint()).toEqual(emptyIssued);
+      services = await openServices(observedClock);
+      const publish = (
+        runtime: ReturnType<typeof createPostwarBeneficialHousingRentRuntime>,
+      ) =>
+        publishPostwarBeneficialRentDue({
+          worldId: world,
+          environment: 'ci',
+          runtime,
+          ...scope,
+          commandId: original.commandId,
+        });
+      const competitor = createIsolatedBeneficialRentConsumptionPreparation({
+        runtime: services.runtime,
+        commandId: original.commandId,
+        worldId: world,
+        environment: { ECONMIND_ENV: 'ci' },
+      });
+      services.consumer.startPreparation();
+      expect(() => competitor.startPreparation()).toThrow(
+        /Isolated rent consumer already active/i,
+      );
+      await services.consumer.stop();
+      // Caller has the original bytes, but no automatic grant.
+      await expect(publish(services.runtime)).rejects.toThrow();
+      expect(await readFootprint()).toEqual(emptyIssued);
+      expiresAt = (
+        await f.db.query<{ until: string }>(
+          'select (clock_timestamp()+$1::interval)::text as until',
+          [mode === 'expiry' ? '4 seconds' : '2 minutes'],
+        )
+      ).rows[0]!.until;
+      await f.asRole(f.publisher, () =>
+        f.db.query(
+          "select world_v2.register_test_only_beneficial_rent_publication($1,$2,$3,$4,$5,$6,clock_timestamp()-interval '1 minute',$7::timestamptz)",
+          [
+            world,
+            scope.countryId,
+            original.commandId,
+            worker,
+            clockRef,
+            dueTick,
+            expiresAt,
+          ],
+        ),
+      );
+      await services.close();
+      services = await openServices(initialClock);
+      await expect(publish(services.runtime)).rejects.toThrow();
+      expect(await readFootprint()).toEqual(emptyIssued);
+      await services.close();
+      services = await openServices(observedClock);
+      const selector = {
+        environment: 'ci' as const,
+        worldId: world,
+        ...scope,
+        commandId: original.commandId,
+      };
+      const wake = (
+        runtime: Awaited<ReturnType<typeof openServices>>['runtime'],
+      ) =>
+        scheduleIsolatedRentDueOnce({
+          runtime,
+          selector,
+          environment: { ECONMIND_ENV: 'ci' },
+          delayMs: 10,
+        });
+      if (mode === 'pending') {
+        expect(await publish(services.runtime)).toEqual({
+          status: 'ENQUEUED',
+          commandId: original.commandId,
+        });
+        expect(await readFootprint()).toEqual({ ...emptyIssued, queued: 1 });
+        await services.close();
+        services = undefined;
+        await store.restart();
+        expect(await readFootprint()).toEqual({ ...emptyIssued, queued: 1 });
+        services = await openServices(observedClock);
+      }
+      const timerStart = performance.now();
+      const fired = await wake(services.runtime).done;
+      expect(performance.now() - timerStart).toBeGreaterThanOrEqual(9);
+      expect(fired).toMatchObject({
+        status: 'ATTEMPTED',
+        publication: {
+          status: mode === 'pending' ? 'PENDING' : 'ENQUEUED',
+          commandId: original.commandId,
+        },
+      });
+      if (fired.status !== 'ATTEMPTED')
+        throw Error('Expected a real timer attempt');
+      const first = fired.step;
+      if (mode === 'expiry') {
+        expect(heldCutoff).toBe(true);
+        expect(cutoffFailure).toContain('REGISTERED_ADMITTED_SOURCE_MISSING');
+        expect(first).toMatchObject({
+          status: 'BLOCKED',
+          commandId: original.commandId,
+        });
+        expect(await readFootprint()).toEqual({ ...emptyIssued, queued: 1 });
+        const held = await f.db.query(
+          'select queue_state,attempt_count::int from world_v2.command_queue where world_id=$1 and command_id=$2',
+          [world, original.commandId],
+        );
+        expect(held.rows[0]).toMatchObject({
+          queue_state: 'CLAIMED',
+          attempt_count: 1,
+        });
+        await writeDueEvidence(mode, {
+          commandFingerprint: original.fingerprint,
+          cutoffFailure,
+          step: first,
+          queue: held.rows[0],
+          counts: await readFootprint(),
+          expiresAt,
+          observed: await instant(),
+        });
+        return;
+      }
+      expect(first).toMatchObject({
+        status: 'PROCESSED',
+        source: 'NEW_FINAL',
+        commandId: original.commandId,
+        receipt: { outcome: 'COMMITTED' },
+      });
+      if (first.status !== 'PROCESSED')
+        throw Error('Expected an actual committed rent receipt');
+      const paid = await services.runtime.readCurrentReceipt(scope);
+      expect(paid).toMatchObject({
+        status: 'PAID',
+        head: { worldVersion: '1' },
+        receipt: {
+          leaseId: scope.leaseId,
+          periodIndex: '0',
+          amount: '5.000001',
+          commandFingerprint: original.fingerprint,
+        },
+      });
+      const batch = (
+        await f.db.query<{ canonical_payload: string }>(
+          'select canonical_payload from world_v2.financial_posting_batch where causation_command_id=$1',
+          [original.commandId],
+        )
+      ).rows[0]!;
+      const legs: {
+        account: { accountId: string };
+        direction: string;
+        amount: { currency: string; amount: string };
+      }[] = JSON.parse(batch.canonical_payload).legs;
+      expect(legs).toHaveLength(2);
+      expect(legs.map((leg) => leg.direction).sort()).toEqual([
+        'CREDIT',
+        'DEBIT',
+      ]);
+      expect(new Set(legs.map((leg) => leg.account.accountId)).size).toBe(2);
+      for (const leg of legs)
+        expect(leg.amount).toMatchObject({
+          amount: '5.000001',
+          currency: 'AAA',
+        });
+      const settled = {
+        originals: 1,
+        queued: 1,
+        events: 1,
+        batches: 1,
+        finals: 1,
+      };
+      expect(await readFootprint()).toEqual(settled);
+      const boot = async () =>
+        String(
+          (await f.db.query('select pg_postmaster_start_time()::text as boot'))
+            .rows[0]!.boot,
+        );
+      let coldNodePid: number | undefined;
+      const firstBoot = store.native ? await boot() : null;
+      await services.close();
+      services = undefined;
+      await store.restart();
+      if (store.native) {
+        expect(await boot()).not.toBe(firstBoot);
+        const marker = await store.coldRecovery({
+          parentPid: process.pid,
+          started,
+          ended,
+          submittedAtReal: original.submittedAtReal,
+          fingerprint: original.fingerprint,
+          paid: C.canonicalSerialize(paid),
+          final: C.canonicalSerialize(first.receipt),
+          scope,
+        });
+        expect(marker).toMatchObject({
+          parentPid: process.pid,
+          status: 'FINAL_VERIFIED',
+        });
+        expect(marker.nodePid).not.toBe(process.pid);
+        coldNodePid = marker.nodePid;
+      }
+      services = await openServices(observedClock);
+      expect(
+        await services.execution.repository.readFinalReceipt(original),
+      ).toEqual(first.receipt);
+      expect(await services.runtime.readCurrentReceipt(scope)).toEqual(paid);
+      expect(await wake(services.runtime).done).toMatchObject({
+        status: 'ALREADY_FINALIZED',
+        publication: { status: 'FINALIZED', commandId: original.commandId },
+      });
+      services.consumer.startPreparation();
+      expect(await services.consumer.consumeOnce()).toEqual({ status: 'IDLE' });
+      expect(await readFootprint()).toEqual(settled);
+      if (store.native)
+        await writeDueEvidence(mode, {
+          nodePid: process.pid,
+          coldNodePid,
+          pgStartBefore: firstBoot,
+          pgStartAfter: await boot(),
+          elapsedMs: elapsed.toString(),
+          dueTick,
+          world,
+          commandId: original.commandId,
+          commandFingerprint: original.fingerprint,
+          finalSha256: sha(C.canonicalSerialize(first.receipt)),
+          batchSha256: sha(batch.canonical_payload),
+          before: emptyIssued,
+          after: settled,
+          firstWake: fired.publication.status,
+          repeated: 'ALREADY_FINALIZED',
+          coldQueue: 'IDLE',
+          amount: '5.000001',
+          currency: 'AAA',
+        });
+    } finally {
+      try {
+        await services?.close();
+      } finally {
+        await f.close();
+      }
+    }
+  },
+  90000,
+);
+
+const coldPacket = process.env.ECONMIND_TEST_RENT_COLD_PACKET;
+if (coldPacket) {
+  it('reads the original due rent in a new Node process', async () => {
+    const cold = await openColdRentWorker(coldPacket);
+    const f = fixture();
+    try {
+      const {
+        parentPid,
+        started,
+        ended,
+        submittedAtReal,
+        fingerprint,
+        paid,
+        final,
+        scope,
+      } = cold.packet;
+      expect(process.pid).not.toBe(parentPid);
+      expect(
+        await cold.database.query('select current_user as worker'),
+      ).toMatchObject({ rows: [{ worker: cold.worker }] });
+      const observedClock = rentClockObservation(started, ended);
+      const original = dueOriginal(
+        f.command,
+        await observedClock.simTime(),
+        submittedAtReal,
+      );
+      expect(original.fingerprint).toBe(fingerprint);
+      const services = await startDueServices(
+        cold.database,
+        cold.worker,
+        f.input,
+        original.commandId,
+        observedClock,
+      );
+      try {
+        expect(
+          C.canonicalSerialize(
+            await services.execution.repository.readFinalReceipt(original),
+          ),
+        ).toEqual(final);
+        expect(
+          C.canonicalSerialize(
+            await services.runtime.readCurrentReceipt(scope),
+          ),
+        ).toEqual(paid);
+        services.consumer.startPreparation();
+        expect(await services.consumer.consumeOnce()).toEqual({
+          status: 'IDLE',
+        });
+        await cold.markRecovered();
+      } finally {
+        await services.close();
+      }
+    } finally {
+      retireBeneficialHousingRentSource(f.token);
+      await cold.close();
+    }
+  });
+}
