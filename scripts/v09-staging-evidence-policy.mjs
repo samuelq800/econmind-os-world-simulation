@@ -509,6 +509,9 @@ export function assertV09DedicatedStagingExecution(
       'V09_STAGING_TARGET_FINGERPRINT does not match the owner-approved target',
     );
   }
+  if (environment.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+    invalid('dedicated staging requires Node TLS certificate verification');
+  }
   for (const name of FORBIDDEN_RUNTIME_VARIABLES) {
     if (environment[name] !== undefined && environment[name] !== '') {
       invalid(

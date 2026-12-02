@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   cleanupMarkedBoundary,
+  expectedV09StagingCleanupInventory,
   hasNoExternalDependents,
 } from '../../scripts/v09-staging-evidence-runner.mjs';
 
@@ -122,4 +123,74 @@ describe('V09 disposable cleanup diagnostics', () => {
       status: 'CLEANUP_INCOMPLETE',
     });
   });
+
+  it.each([2, 3])(
+    'only accepts the explicit SET and automatic administrator grants (catalog count %i)',
+    async (totalGrants) => {
+      const output = { ...evidence(), migrations: [] };
+      const roles = Object.values(approval.roles);
+      const inventory = expectedV09StagingCleanupInventory(approval, []);
+      const readings: Record<string, unknown[]> = {
+        CLEANUP_VERIFY_CONNECTED_ADMIN: [{ current_user: 'postgres' }],
+        CLEANUP_VERIFY_MARKER: [
+          {
+            ...output.marker,
+            migration_owner: approval.roles.migration_owner,
+            reader_role: approval.roles.reader,
+            worker_role: approval.roles.worker,
+            acknowledgement_state: 'COMMITTED',
+          },
+        ],
+        CLEANUP_VERIFY_SCHEMA_OWNERSHIP: [
+          {
+            schema_owner: approval.roles.migration_owner,
+            all_objects_owned: true,
+          },
+        ],
+        CLEANUP_VERIFY_EXACT_ALLOWLIST: inventory.map((entry: string) => {
+          const [kind, name, detail, owner] = entry.split('|');
+          return { kind, name, detail, owner };
+        }),
+        CLEANUP_VERIFY_EXACT_ROLE_ATTRIBUTES: roles.map((rolname) => ({
+          rolname,
+          rolcanlogin: false,
+          rolsuper: false,
+          rolcreaterole: false,
+          rolcreatedb: false,
+          rolinherit: false,
+          rolreplication: false,
+          rolbypassrls: false,
+        })),
+        CLEANUP_VERIFY_EXACT_ROLE_MEMBERSHIPS: roles.map((role_name) => ({
+          role_name,
+          member_name: 'postgres',
+          member_is_superuser: false,
+          total_grants: totalGrants,
+          explicit_set_grants: 1,
+          automatic_admin_grants: 1,
+        })),
+        CLEANUP_VERIFY_NO_EXTERNAL_DEPENDENTS: [{ dependent_count: 1 }],
+      };
+      await expect(
+        cleanupMarkedBoundary(
+          {
+            execute: async ({ step }: { step: string }) => ({
+              rows: readings[step] ?? [],
+            }),
+          },
+          approval,
+          output,
+          { captureDiagnostic: true },
+        ),
+      ).rejects.toMatchObject({ stage: 'CLEANUP_INCOMPLETE' });
+      expect(output.cleanup).toMatchObject({
+        diagnostic: {
+          checkpoint_id:
+            totalGrants === 2
+              ? 'CLEANUP_ASSERT_NO_EXTERNAL_DEPENDENTS'
+              : 'CLEANUP_ASSERT_EXACT_ROLE_MEMBERSHIPS',
+        },
+      });
+    },
+  );
 });

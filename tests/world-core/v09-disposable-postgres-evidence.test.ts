@@ -142,6 +142,13 @@ describe('V09 disposable PostgreSQL evidence boundary', () => {
     expect(() =>
       assertV09DedicatedStagingExecution(environment, approval),
     ).toThrow();
+    expect(() =>
+      assertV09DedicatedStagingExecution(
+        { ...environment, NODE_TLS_REJECT_UNAUTHORIZED: '0' },
+        approval,
+        { leaseOnly: true },
+      ),
+    ).toThrow('requires Node TLS certificate verification');
   });
 
   it('ships a staging CLI that rejects unsupported arguments before loading a target', () => {
