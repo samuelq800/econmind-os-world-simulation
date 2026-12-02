@@ -1,4 +1,4 @@
-/** Optional PG16.15 host for disposable test clusters. No external DSN. */
+/** Optional version-pinned PG16 host for disposable test clusters. No external DSN. */
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { appendFile, lstat, mkdir, readFile, realpath } from 'node:fs/promises';
@@ -6,6 +6,13 @@ import path from 'node:path';
 import { Pool } from 'pg';
 
 const run = promisify(execFile);
+function expectedReferenceVersion(): '16.15' | '16.16' {
+  const version = process.env.ECONMIND_TEST_REFERENCE_PG_VERSION ?? '16.15';
+  if (version !== '16.15' && version !== '16.16')
+    throw Error('REFERENCE_PG_VERSION_UNSUPPORTED');
+  return version;
+}
+
 interface LocalReference {
   dataDirectory: string;
   socket: string;
@@ -86,7 +93,7 @@ export async function verifyLocalReference(ref: LocalReference) {
       !saved ||
       r.id !== saved ||
       r.nonce !== ref.nonce ||
-      r.version !== '160015' ||
+      r.version !== expectedReferenceVersion().replace('.', '00') ||
       r.dir !== ref.dataDirectory ||
       r.listeners !== '' ||
       r.socket !== ref.socket ||
@@ -99,11 +106,12 @@ export async function verifyLocalReference(ref: LocalReference) {
 }
 export async function initializeLocalReference(ref: LocalReference) {
   const { bin, share, lib, parent } = locations(ref);
+  const expectedVersion = expectedReferenceVersion();
+  const version = await run(path.join(bin, 'postgres'), ['--version'], { env });
+  if (version.stdout.match(/\b(16\.\d+)(?:\s|$)/u)?.[1] !== expectedVersion)
+    throw Error('REFERENCE_PG_VERSION_MISMATCH');
   await privateDirectory(ref.socket);
   await mkdir(parent, { mode: 0o700 });
-  const version = await run(path.join(bin, 'postgres'), ['--version'], { env });
-  if (!/\b16\.15(?:\s|$)/u.test(version.stdout))
-    throw Error('REFERENCE_PG16_15_REQUIRED');
   await run(
     path.join(bin, 'initdb'),
     [

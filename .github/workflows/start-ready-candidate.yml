@@ -5,6 +5,17 @@ on:
   pull_request:
     paths:
       - .github/workflows/start-ready-candidate.yml
+      - apps/world-api/src/registered-main.ts
+      - apps/world-api/src/runtime/registered-node-arguments.ts
+      - apps/world-worker/src/authoritative-execution.ts
+      - apps/world-worker/src/persistence/isolated-rent-recovery.ts
+      - apps/world-worker/src/persistence/postgres-postwar-beneficial-housing-rent-originals.ts
+      - apps/world-worker/src/persistence/postwar-beneficial-housing-rent-runtime.ts
+      - apps/world-worker/src/preparation/durable-command-consumption.ts
+      - apps/world-worker/src/preparation/isolated-rent-*.ts
+      - database/isolated/beneficial-rent-recovery.sql
+      - tests/support/beneficial-rent-due-store.ts
+      - tests/world-core/postwar-beneficial-housing-rent-runtime.test.ts
       - tests/support/start-ready-candidate-ci.mjs
       - tests/support/start-ready-candidate-ci.test.mjs
       - tests/support/start-ready-postgres.mjs
@@ -87,7 +98,7 @@ jobs:
         id: strict_types
         if: always() && steps.inputs.outcome == 'success' && steps.install.outcome == 'success' && steps.build.outcome == 'success'
         run: node tests/support/start-ready-candidate-ci.mjs types
-      - name: Start runner-owned loopback-only PostgreSQL 16.15
+      - name: Start runner-owned loopback-only PostgreSQL 16.16
         id: pg_start
         if: always() && steps.inputs.outcome == 'success' && steps.install.outcome == 'success' && steps.build.outcome == 'success'
         shell: bash
@@ -108,6 +119,18 @@ jobs:
         run: |
           set -o pipefail
           node tests/support/start-ready-postgres.mjs stop 2>&1 | tee "$CI_EVIDENCE_DIRECTORY/postgres-stop.log"
+      - name: Recover authorized rent across registered Node and PostgreSQL restarts
+        env:
+          ECONMIND_TEST_REFERENCE_PG_ROOT: /
+        shell: bash
+        run: |
+          pnpm --filter @econmind/world-api build
+          export ECONMIND_TEST_REFERENCE_PG_VERSION="$(node --input-type=module -e 'import { VERSION } from "./tests/support/start-ready-postgres.mjs"; console.log(VERSION)')"
+          export ECONMIND_RENT_DUE_EVIDENCE="$CI_EVIDENCE_DIRECTORY/rent"
+          mkdir "$ECONMIND_RENT_DUE_EVIDENCE"
+          pnpm exec vitest run tests/world-core/postwar-beneficial-housing-rent-runtime.test.ts
+          test -s "$ECONMIND_RENT_DUE_EVIDENCE/rent-restart-discovery.json"
+          test -s "$ECONMIND_RENT_DUE_EVIDENCE/rent-restart-expired.json"
       - name: Finalize actual-source receipt and raw-log digests
         if: always()
         env:

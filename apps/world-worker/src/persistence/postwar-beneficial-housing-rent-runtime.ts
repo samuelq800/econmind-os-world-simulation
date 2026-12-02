@@ -63,7 +63,8 @@ import {
   type BeneficialHousingRentSourceData,
 } from './postwar-beneficial-housing-rent-source.js';
 import {
-  BENEFICIAL_RENT_SOURCE_READER,
+  rentReaderRoleScope,
+  assertDirectRentWorker,
   lockBeneficialRentHeaderFrom,
   lockBeneficialRentOriginalFrom,
   lockBeneficialRentPagedOriginalFrom,
@@ -76,6 +77,11 @@ import {
   replayPostwarBeneficialHousingRentMixedFrom,
   replayPostwarBeneficialHousingRentPagedFrom,
 } from './postwar-beneficial-housing-rent-mixed-source.js';
+import {
+  ISOLATED_RENT_RECOVERY_CLOCK,
+  IsolatedRentRecoveryCandidateIneligible,
+  isolatedRentRecoveryReader,
+} from './isolated-rent-recovery.js';
 export const BENEFICIAL_HOUSING_RENT_SOURCE_PURPOSE =
   'POSTWAR_BENEFICIAL_HOUSING_RENT_SOURCE_RECHECK_V1' as const;
 export interface BeneficialHousingRentSourceCommitRequest {
@@ -221,6 +227,11 @@ export interface PostwarBeneficialHousingRentRuntime {
     readonly command: CanonicalCommand;
     readonly observedAtReal: string;
   }): Promise<void>;
+  assertRecoveryPublicationFrom?(
+    tx: SqlExecutor,
+    command: CanonicalCommand,
+  ): Promise<void>;
+  discoverRegisteredDue(): Promise<readonly RegisteredRentDueSelector[]>;
   publishRegisteredDue(
     selector: RegisteredRentDueSelector,
   ): Promise<Readonly<RegisteredRentQueueResult>>;
@@ -270,86 +281,6 @@ function intent(command: CanonicalCommand) {
     receiptFingerprint: text(r.genesisReceiptFingerprint),
   };
 }
-const WORKER_ROLE_QUERY = `select current_user as role_name,r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,r.rolreplication,pg_has_role(current_user,'world_v2_beneficial_rent_source_reader','MEMBER')as source_member,pg_has_role(current_user,'world_v2_beneficial_rent_source_owner','MEMBER')as owner_member,pg_has_role(current_user,'world_v2_beneficial_rent_source_publisher','MEMBER')as publisher_member from pg_roles r where r.rolname=current_user`;
-function roleScope(workerRole: string) {
-  if (
-    !/^[a-z][a-z0-9_]{0,62}$/u.test(workerRole) ||
-    workerRole.startsWith('pg_') ||
-    [
-      'postgres',
-      'anon',
-      'authenticated',
-      'service_role',
-      BENEFICIAL_RENT_SOURCE_READER,
-      'world_v2_beneficial_rent_source_owner',
-      'world_v2_beneficial_rent_source_publisher',
-    ].includes(workerRole)
-  )
-    invalid('SEPARATED_WORKER_ROLE_REQUIRED');
-  async function check(tx: SqlExecutor) {
-    const r = await tx.query<Record<string, unknown>>(WORKER_ROLE_QUERY),
-      v = r.rows[0];
-    if (
-      r.rows.length !== 1 ||
-      !v ||
-      v.role_name !== workerRole ||
-      v.rolsuper !== false ||
-      v.rolbypassrls !== false ||
-      v.rolcreaterole !== false ||
-      v.rolcreatedb !== false ||
-      v.rolreplication !== false ||
-      v.source_member !== true ||
-      v.owner_member !== false ||
-      v.publisher_member !== false
-    )
-      invalid('ACTUAL_SEPARATED_WORKER_ROLE_REQUIRED');
-  }
-  return async <T>(tx: SqlExecutor, read: () => Promise<T>): Promise<T> => {
-    await check(tx);
-    await tx.query('set local role ' + BENEFICIAL_RENT_SOURCE_READER);
-    let result: { ok: true; value: T } | { ok: false; error: unknown };
-    try {
-      result = { ok: true, value: await read() };
-    } catch (error) {
-      result = { ok: false, error };
-    }
-    try {
-      await tx.query('set local role ' + workerRole);
-      await check(tx);
-    } catch (error) {
-      if (!result.ok)
-        throw new AggregateError(
-          [result.error, error],
-          'rent role restoration failed; transaction must rollback',
-          { cause: error },
-        );
-      throw error;
-    }
-    if (!result.ok) throw result.error;
-    return result.value;
-  };
-}
-async function assertDirectRentWorker(
-  tx: SqlExecutor,
-  workerRole: string,
-): Promise<void> {
-  const connection = await tx.query<{
-    direct_login: boolean;
-    isolation: string;
-  }>(
-    `select current_user = session_user and current_user::text = $1 and r.rolcanlogin as direct_login,
-                    current_setting('transaction_isolation') as isolation
-               from pg_roles r where r.rolname = current_user`,
-    [workerRole],
-  );
-  if (connection.rows[0]?.direct_login !== true)
-    invalid('DIRECT_RENT_WORKER_LOGIN_REQUIRED');
-  // The locked source is followed by a revocation lookup. A transaction
-  // snapshot taken before that lock was granted must not hide revocation.
-  if (connection.rows[0].isolation !== 'read committed')
-    invalid('CURRENT_RENT_SOURCE_SNAPSHOT_REQUIRED');
-}
-
 /** Internal to the genuine runtime's transaction. No command or receipt is issued here. */
 async function enqueueRegisteredRentDueFrom(
   tx: SqlExecutor,
@@ -359,6 +290,7 @@ async function enqueueRegisteredRentDueFrom(
     command: CanonicalCommand,
     finalized: boolean,
   ) => Promise<void>,
+  recoveryWriter: string | null,
 ): Promise<Readonly<RegisteredRentQueueResult>> {
   const { worldId, commandId } = selector;
   const key = [worldId, commandId];
@@ -407,11 +339,19 @@ async function enqueueRegisteredRentDueFrom(
     return Object.freeze({ commandId, status });
   }
 
-  const inserted = await tx.query(
-    `insert into world_v2.command_queue (world_id, command_id, authority_kind, available_at_sim_time)
-     values ($1, $2, 'VERSIONED_AUTOMATIC', $3::bigint)`,
-    [...key, command.simTime.toCanonicalValue()],
-  );
+  const insert = `insert into world_v2.command_queue (world_id, command_id, authority_kind, available_at_sim_time)
+     select $1,$2,'VERSIONED_AUTOMATIC',$3::bigint`;
+  const params = [...key, command.simTime.toCanonicalValue()];
+  const inserted =
+    recoveryWriter === null
+      ? await tx.query(insert, params)
+      : await tx.query(
+          insert +
+            ` where exists(
+       select 1 from world_v2.world_writer_lease l where l.world_id=$1 and l.holder_id=$4
+         and l.renewed_at_real<=clock_timestamp() and l.lease_expires_at_real>clock_timestamp())`,
+          [...params, recoveryWriter],
+        );
   if (inserted.rowCount !== 1) invalid('EXACT_AUTOMATIC_RENT_QUEUE_REQUIRED');
   return Object.freeze({ commandId, status: 'ENQUEUED' });
 }
@@ -551,7 +491,15 @@ function constructRentRuntime(
   paged = false,
 ): Readonly<PostwarBeneficialHousingRentRuntime> {
   const world = worldId(config.worldId),
-    withReader = roleScope(config.workerRole);
+    withReader = rentReaderRoleScope(config.workerRole);
+  const recovery = isolatedRentRecoveryReader(
+    config.clock,
+    config,
+    dueEnvironment,
+  );
+  if (config.clockBindingRef === ISOLATED_RENT_RECOVERY_CLOCK && !recovery)
+    invalid('AUTHENTIC_ISOLATED_RECOVERY_CLOCK_REQUIRED');
+  let afterIneligible: { tick: string; id: string } | null = null;
   let prepared: PreparedBeneficialHousingRentSource | undefined,
     preparing = false,
     closed = false,
@@ -668,12 +616,20 @@ function constructRentRuntime(
     const registered = await registeredFrom(tx, b);
     // The genuine DB clock is read from this held transaction. Calling its
     // public simTime() here would acquire a second connection/lose the lock.
-    const clockSim = registered
-      ? registered.simTime
-      : await config.clock.simTime(world);
-    SimTime.fromTicks(clockSim);
-    if (clockSim !== p.command.simTime.toCanonicalValue())
-      invalid('EXACT_BOUND_HOST_CLOCK_REQUIRED');
+    const issuedTick = p.command.simTime.toCanonicalValue();
+    // Recovery observes time on this transaction. A late wake settles the
+    // unchanged original at its issued tick. Core additionally validates the
+    // admitted lease's start, period, end, and next unpaid period below.
+    if (recovery) {
+      if (BigInt(await recovery.observe(tx)) < p.command.simTime.ticks)
+        invalid('REGISTERED_RENT_NOT_DUE');
+    } else {
+      const current = registered
+        ? registered.simTime
+        : await config.clock.simTime(world);
+      SimTime.fromTicks(current);
+      if (current !== issuedTick) invalid('EXACT_BOUND_HOST_CLOCK_REQUIRED');
+    }
     const read = await withReader(tx, async () => {
       const original = await (
         paged
@@ -695,7 +651,7 @@ function constructRentRuntime(
         bundle_sha256: original.bundleSha256,
       });
       if (
-        original.clockSimTime !== clockSim ||
+        original.clockSimTime !== issuedTick ||
         original.clockBindingRef !== config.clockBindingRef ||
         original.workerId !== config.workerId ||
         original.receiptFingerprint !== p.receiptFingerprint
@@ -805,7 +761,7 @@ function constructRentRuntime(
       publicationRef: read.original.publicationRef,
       clockBindingRef: read.original.clockBindingRef,
       workerId: config.workerId,
-      clockSimTime: clockSim,
+      clockSimTime: issuedTick,
       completePrefixFingerprint: current.prefixFingerprint,
       financialBeforeHash: hash(current.financial),
       stateBeforeHash: hash(state),
@@ -818,6 +774,54 @@ function constructRentRuntime(
       state: applied.state,
       financial: applied.financial,
     };
+  }
+  async function lockRecoveryPublicationNow(
+    tx: SqlExecutor,
+    command: CanonicalCommand,
+  ) {
+    const issued = intent(command);
+    const observation = await tx.query<{ instant: string }>(
+      'select clock_timestamp()::text as instant',
+    );
+    const original = await withReader(tx, () =>
+      lockBeneficialRentOriginalFrom(tx, {
+        worldId: world,
+        countryId: command.countryId,
+        commandId: command.commandId,
+        commandFingerprint: command.fingerprint,
+        observedAtReal: text(observation.rows[0]?.instant),
+      }),
+    );
+    const b = base();
+    if (
+      original.worldId !== b.worldId ||
+      original.seedId !== b.seedId ||
+      original.canonicalSeedSha256 !== b.canonicalSeedSha256 ||
+      original.seedFingerprint !== b.seedFingerprint ||
+      original.parentSeedFingerprint !== b.parentSeedFingerprint ||
+      original.bundleSha256 !== b.bundleSha256 ||
+      original.clockBindingRef !== ISOLATED_RENT_RECOVERY_CLOCK ||
+      original.workerId !== config.workerId ||
+      original.clockSimTime !== command.simTime.toCanonicalValue() ||
+      original.receiptFingerprint !== issued.receiptFingerprint
+    )
+      invalid('EXACT_PUBLISHED_CLOCK_AND_RIGHTS_REQUIRED');
+    return original.publicationRef;
+  }
+  async function assertRecoveryPublicationFrom(
+    tx: SqlExecutor,
+    command: CanonicalCommand,
+  ) {
+    if (!recovery || command.worldId !== world)
+      invalid('ISOLATED_TEST_ONLY_RENT_RECOVERY_REQUIRED');
+    if (BigInt(await recovery.observe(tx)) < command.simTime.ticks)
+      invalid('REGISTERED_RENT_NOT_DUE');
+    // First acquisition can wait on another transaction. Resample DB time
+    // after the admission/source/publication locks are held. The original can
+    // already be FINAL when this method authorizes read-only reconciliation.
+    const locked = await lockRecoveryPublicationNow(tx, command);
+    if ((await lockRecoveryPublicationNow(tx, command)) !== locked)
+      invalid('EXACT_PUBLISHED_CLOCK_AND_RIGHTS_REQUIRED');
   }
   function commitPort(
     checkDatabaseCutoff: boolean,
@@ -917,11 +921,6 @@ function constructRentRuntime(
         config.database.transaction(async (tx) => {
           if (request.commitAuthorization !== null)
             invalid('AUTOMATIC_RENT_CANNOT_BORROW_USER_PROOF');
-          const fresh = await derive(
-            tx,
-            request.command,
-            request.observedAtReal,
-          );
           const l = await tx.query<Record<string, unknown>>(
             'select world_id,holder_id,fencing_token::text,acquired_at_real,renewed_at_real,lease_expires_at_real from world_v2.world_writer_lease where world_id=$1 and holder_id=$2 and lease_expires_at_real>$3::timestamptz for share',
             [world, config.workerId, request.observedAtReal],
@@ -939,6 +938,13 @@ function constructRentRuntime(
             renewedAtReal: time(row.renewed_at_real),
             expiresAtReal: time(row.lease_expires_at_real),
           });
+          // Atomic commit takes the writer fence before the source/world head.
+          // Candidate preparation must use the same order across worker processes.
+          const fresh = await derive(
+            tx,
+            request.command,
+            request.observedAtReal,
+          );
           const q = await tx.query<Record<string, unknown>>(
             'select authority_kind,queue_state,claimed_by,claim_fencing_token::text,available_at_sim_time::text from world_v2.command_queue where world_id=$1 and command_id=$2 for share',
             [world, request.command.commandId],
@@ -1046,6 +1052,106 @@ function constructRentRuntime(
         }),
       );
     },
+    ...(recovery ? { assertRecoveryPublicationFrom } : {}),
+    discoverRegisteredDue() {
+      return run(async () => {
+        if (
+          !recovery ||
+          !dueEnvironment ||
+          !runtimeSources.get(runtime)?.isolated
+        )
+          invalid('ISOLATED_TEST_ONLY_RENT_RECOVERY_REQUIRED');
+        base(); // A live prepared source is mandatory even for discovery.
+        const row = await config.database.transaction(async (tx) => {
+          const tick = await recovery.observe(tx);
+          const result = await withReader(tx, () =>
+            tx.query<{
+              command_id: string;
+              country_id: string;
+              lease_id: string;
+              period_index: string;
+              issued_tick: string;
+            }>(
+              'select * from world_v2.next_test_only_rent_publication($1, $2, $3, $4)',
+              [
+                world,
+                config.workerId,
+                afterIneligible?.tick ?? null,
+                afterIneligible?.id ?? null,
+              ],
+            ),
+          );
+          const item = result.rows[0];
+          return item && BigInt(item.issued_tick) <= BigInt(tick) ? item : null;
+        });
+        if (!row) {
+          afterIneligible = null;
+          return [];
+        }
+        // Enumeration holds the admission/head lock. Finish that transaction
+        // before locking an original; settlement locks the original first.
+        const refusal = await config.database.transaction(async (tx) => {
+          await assertDirectRentWorker(tx, config.workerRole);
+          const lineage = new DurableV08LedgerLineageReader({
+            database: config.database,
+            sha256Hex: sha,
+          });
+          const command = await lineage.readCommandFrom(
+            tx,
+            world,
+            row.command_id,
+          );
+          const queued = await tx.query(
+            'select 1 from world_v2.command_queue where world_id=$1 and command_id=$2',
+            [world, row.command_id],
+          );
+          // The held original lock serializes all enqueue/settle attempts.
+          // A durable FIFO row is always handled by the normal consumer.
+          if (queued.rows.length !== 0) return null;
+          const cutoff = await tx.query<{ observed: string }>(
+            'select to_char(clock_timestamp() at time zone \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"\') as observed',
+          );
+          try {
+            await derive(tx, command, text(cutoff.rows[0]?.observed));
+          } catch (e) {
+            // Only known business refusals, before queue mutation. Durable
+            // FIFO claims, authority failures, and SQL errors never take this path.
+            if (
+              !(e instanceof Error) ||
+              ![
+                'BENEFICIAL_HOUSING_INVALID: period already paid or skipped',
+                'BENEFICIAL_HOUSING_INVALID: rent period not yet due/outside lease',
+                'BENEFICIAL_HOUSING_INVALID: insufficient tenant beneficial funds',
+                'BENEFICIAL_HOUSING_INVALID: wrong narrow rent command scope/head/idempotency',
+                'BENEFICIAL_RENT_SOURCE:EXACT_HELD_CURRENT_HEAD_REQUIRED',
+                'BENEFICIAL_RENT_SOURCE:COMMAND_PRECEDES_ACTUAL_PREFIX',
+              ].includes(e.message)
+            )
+              throw e;
+            return new IsolatedRentRecoveryCandidateIneligible(
+              row.command_id,
+              e.message,
+            );
+          }
+          return null;
+        });
+        if (refusal) {
+          afterIneligible = { tick: row.issued_tick, id: row.command_id };
+          throw refusal;
+        }
+        afterIneligible = null;
+        return [
+          Object.freeze({
+            worldId: world,
+            environment: dueEnvironment,
+            commandId: row.command_id,
+            countryId: row.country_id,
+            leaseId: row.lease_id,
+            periodIndex: row.period_index,
+          }),
+        ];
+      });
+    },
     publishRegisteredDue(input: RegisteredRentDueSelector) {
       const selector = Object.freeze({ ...input });
       return run(async () => {
@@ -1075,15 +1181,38 @@ function constructRentRuntime(
               if (!finalized) {
                 // Source validity is a real-time window. The isolated host's
                 // simulated tick and injectable real-time callback cannot extend it.
+                if (recovery) {
+                  // The claim and atomic paths lock submission, writer, then
+                  // head/source. Keep that order through the queue insertion.
+                  const writer = await tx.query(
+                    `select 1 from world_v2.world_writer_lease where world_id=$1 and holder_id=$2
+                       and renewed_at_real<=clock_timestamp() and lease_expires_at_real>clock_timestamp()
+                      for share`,
+                    [world, config.workerId],
+                  );
+                  if (writer.rows.length !== 1)
+                    invalid('ACTUAL_DUE_RENT_WRITER_FENCE_REQUIRED');
+                }
                 const observed = await tx.query<{ cutoff: string }>(
                   `select to_char(clock_timestamp() at time zone 'UTC',
                      'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as cutoff`,
                 );
-                await derive(tx, command, text(observed.rows[0]?.cutoff));
+                const current = await derive(
+                  tx,
+                  command,
+                  text(observed.rows[0]?.cutoff),
+                );
+                if (
+                  recovery &&
+                  (await lockRecoveryPublicationNow(tx, command)) !==
+                    current.binding.publicationRef
+                )
+                  invalid('EXACT_PUBLISHED_CLOCK_AND_RIGHTS_REQUIRED');
                 return;
               }
               // A finalized period is no longer payable. Recover its bound receipt
               // only while its admitted country/lease source remains readable.
+              if (recovery) await assertRecoveryPublicationFrom(tx, command);
               const b = base();
               const state = await registeredFrom(tx, b);
               await withReader(tx, async () => {
@@ -1106,6 +1235,7 @@ function constructRentRuntime(
                   invalid('EXACT_COUNTRY_RIGHTS_ORIGINAL_REQUIRED');
               });
             },
+            recovery ? config.workerId : null,
           );
         });
       });

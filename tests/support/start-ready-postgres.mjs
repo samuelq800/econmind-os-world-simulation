@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const BIN = '/usr/lib/postgresql/16/bin';
-export const VERSION = '16.15';
+export const VERSION = '16.16';
 export const DATABASE = 'econmind_v09_d_supervisor_ci';
 export const PREFIX = 'start-ready-d-pg16-';
 const markerName = 'postgres-owned-cluster.json';
