@@ -1052,6 +1052,23 @@ export async function loadV09DisposableMigrationChain() {
   return loadValidatedV09MigrationChain(true);
 }
 
+// Prove the lease gate on its existing schema without the global API-reader
+// roles or the later inventory-posting suffix. Validate the complete current
+// manifest and every artifact before taking the exact historical prefix.
+export async function loadV09DedicatedLeaseMigrationChain() {
+  const chain = await loadV09DisposableMigrationChain();
+  const boundary = chain.findIndex(
+    (entry) => entry.migration_id === '0020_world_v2_official_country_reader',
+  );
+  if (
+    boundary !== 19 ||
+    chain[boundary - 1]?.migration_id !==
+      '0019_world_v2_balanced_candidate_status'
+  )
+    failed('dedicated V09 lease migration prefix differs from 0001–0019');
+  return chain.slice(0, boundary);
+}
+
 async function preflightPristine(client, approval, migrations) {
   const namespace = await command(
     client,
@@ -1094,7 +1111,7 @@ async function provisionMarker(client, approval, databaseName, runId) {
     await command(
       client,
       `GRANT_${role.toUpperCase()}_TO_ADMIN`,
-      `grant ${identifier(role)} to current_user`,
+      `grant ${identifier(role)} to current_user with inherit true, set true`,
     );
   }
   await command(
@@ -1956,15 +1973,31 @@ async function verifyExactCleanupRoleBoundary(client, approval, diagnostic) {
       'CLEANUP_ASSERT_EXACT_ROLE_ATTRIBUTES',
     );
   }
+  // PostgreSQL 16+ adds an admin-only grant from the bootstrap superuser
+  // (catalog OID 10) when a non-superuser creates a role. The explicit SET
+  // grant is a separate catalog row from the run's admin in that case.
   const memberships = await command(
     client,
     'CLEANUP_VERIFY_EXACT_ROLE_MEMBERSHIPS',
-    `select granted.rolname as role_name, member.rolname as member_name
+    `select granted.rolname as role_name,
+            member.rolname as member_name,
+            member.rolsuper as member_is_superuser,
+            count(*)::integer as total_grants,
+            count(*) filter (
+              where membership.grantor = case when member.rolsuper then 10::oid else member.oid end
+                and not membership.admin_option
+                and membership.inherit_option and membership.set_option
+            )::integer as explicit_set_grants,
+            count(*) filter (
+              where membership.grantor = 10::oid and membership.admin_option
+                and not membership.inherit_option and not membership.set_option
+            )::integer as automatic_admin_grants
        from pg_auth_members membership
        join pg_roles granted on granted.oid = membership.roleid
        join pg_roles member on member.oid = membership.member
       where granted.rolname = any($1::text[])
          or member.rolname = any($1::text[])
+      group by granted.rolname, member.rolname, member.rolsuper
       order by granted.rolname, member.rolname`,
     [roles],
   );
@@ -1972,11 +2005,17 @@ async function verifyExactCleanupRoleBoundary(client, approval, diagnostic) {
     rows(memberships).length !== roles.length ||
     new Set(rows(memberships).map((record) => record?.role_name)).size !==
       roles.length ||
-    rows(memberships).some(
-      (record) =>
+    rows(memberships).some((record) => {
+      const automaticGrants = record?.member_is_superuser === false ? 1 : 0;
+      return (
         !roles.includes(record?.role_name) ||
-        record?.member_name !== approval.admin_database_role,
-    )
+        record?.member_name !== approval.admin_database_role ||
+        typeof record.member_is_superuser !== 'boolean' ||
+        record.explicit_set_grants !== 1 ||
+        record.automatic_admin_grants !== automaticGrants ||
+        record.total_grants !== 1 + automaticGrants
+      );
+    })
   ) {
     cleanupFailClosedAssertion(
       diagnostic,
@@ -2668,13 +2707,18 @@ export async function runV09DedicatedStagingEvidence({
   clientFactory = createPgStagingClient,
   environment = process.env,
   loadLinkedProjectRef = readLinkedProjectRef,
-  loadMigrationChain = loadV09StagingMigrationChain,
+  leaseOnly = false,
+  loadMigrationChain = leaseOnly
+    ? loadV09DedicatedLeaseMigrationChain
+    : loadV09StagingMigrationChain,
   runId = randomUUID(),
   writeEvidence = writeV09StagingEvidence,
 }) {
   let authorized;
   try {
-    authorized = assertV09DedicatedStagingExecution(environment, approval);
+    authorized = assertV09DedicatedStagingExecution(environment, approval, {
+      leaseOnly,
+    });
   } catch {
     return publicFailure('POLICY_REJECTED');
   }
@@ -2685,6 +2729,15 @@ export async function runV09DedicatedStagingEvidence({
     loadMigrationChain,
     runId,
     writeEvidence,
+    ...(leaseOnly
+      ? {
+          annotateEvidence: (evidence) => ({
+            ...evidence,
+            evidence_scope: 'DEDICATED_STAGING_V09_LEASE_ONLY',
+            inventory_suffix_0023: 'NOT_RUN',
+          }),
+        }
+      : {}),
   });
 }
 

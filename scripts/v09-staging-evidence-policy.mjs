@@ -430,7 +430,7 @@ export function inspectV09StagingPgRuntime(connectionString) {
   });
 }
 
-function parseAdminConnection(environment, approval) {
+function parseAdminConnection(environment, approval, wireUsername) {
   const connectionString = environment.V09_STAGING_ADMIN_DATABASE_URL;
   if (!connectionString) {
     invalid('V09_STAGING_ADMIN_DATABASE_URL is required for execution');
@@ -448,7 +448,7 @@ function parseAdminConnection(environment, approval) {
   if (connection.port !== String(approval.database_port)) {
     invalid('admin PostgreSQL URL port does not match the owner-approved port');
   }
-  if (connection.username !== approval.admin_database_role) {
+  if (connection.username !== wireUsername) {
     invalid('admin PostgreSQL URL role does not match the owner-approved role');
   }
   if (connection.pathname !== `/${approval.database_name}`) {
@@ -468,7 +468,7 @@ function parseAdminConnection(environment, approval) {
   if (runtime.port !== approval.database_port) {
     invalid('pg runtime port does not match the owner-approved port');
   }
-  if (runtime.user !== approval.admin_database_role) {
+  if (runtime.user !== wireUsername) {
     invalid('pg runtime user does not match the owner-approved role');
   }
   if (runtime.database !== approval.database_name) {
@@ -487,7 +487,11 @@ function parseAdminConnection(environment, approval) {
  * credential values. It intentionally rejects runtime configuration and all
  * client/publishable Supabase credentials.
  */
-export function assertV09DedicatedStagingExecution(environment, approval) {
+export function assertV09DedicatedStagingExecution(
+  environment,
+  approval,
+  { leaseOnly = false } = {},
+) {
   const target = parseV09StagingApproval(approval);
   if (environment.ECONMIND_ENV !== 'staging') {
     invalid('ECONMIND_ENV must be staging for dedicated staging evidence');
@@ -504,6 +508,9 @@ export function assertV09DedicatedStagingExecution(environment, approval) {
     invalid(
       'V09_STAGING_TARGET_FINGERPRINT does not match the owner-approved target',
     );
+  }
+  if (environment.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+    invalid('dedicated staging requires Node TLS certificate verification');
   }
   for (const name of FORBIDDEN_RUNTIME_VARIABLES) {
     if (environment[name] !== undefined && environment[name] !== '') {
@@ -529,9 +536,31 @@ export function assertV09DedicatedStagingExecution(environment, approval) {
       );
     }
   }
+  let wireUsername = target.admin_database_role;
+  if (leaseOnly) {
+    const { project_ref, database_host, database_port, database_name } = target;
+    const direct = database_host === `db.${project_ref}.supabase.co`;
+    // Shared Supavisor session endpoints add the exact project ref to the
+    // connection username. SQL still observes the approved postgres role.
+    const sessionPooler =
+      /^aws-[0-9]+-[a-z]{2}-[a-z]+-[0-9]+\.pooler\.supabase\.com$/u.test(
+        database_host,
+      );
+    if (
+      project_ref === 'vimksjrhaxdpnkvgsavz' ||
+      database_port !== 5432 ||
+      database_name !== 'postgres' ||
+      target.admin_database_role !== 'postgres' ||
+      (!direct && !sessionPooler)
+    )
+      invalid(
+        'dedicated lease proof requires an exact non-production Supabase session endpoint',
+      );
+    if (sessionPooler) wireUsername = `postgres.${project_ref}`;
+  }
   return Object.freeze({
     approval: target,
-    connectionString: parseAdminConnection(environment, target),
+    connectionString: parseAdminConnection(environment, target, wireUsername),
   });
 }
 
