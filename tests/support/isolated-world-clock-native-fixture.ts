@@ -37,12 +37,15 @@ export async function openClockFixture() {
     database: string;
     port: number;
     bootstrap: string;
+    postgresVersion?: string;
   };
+  const postgresVersion = m.postgresVersion ?? '16.15';
   if (
     m.schema !== 'ISOLATED_CLOCK_NATIVE_1' ||
     m.uid !== uid ||
     m.database !== 'econmind_isolated_clock_test' ||
     m.bootstrap !== 'a_clock_test_bootstrap' ||
+    !['16.15', '16.16'].includes(postgresVersion) ||
     m.port !== 5432 ||
     m.data !== path.join(path.dirname(markerPath), 'data') ||
     m.socket !== path.join(path.dirname(markerPath), 'socket')
@@ -87,7 +90,7 @@ export async function openClockFixture() {
       db: m.database,
       role: m.bootstrap,
       data: m.data,
-      version: '160015',
+      version: postgresVersion.replace('.', '00'),
       host: null,
     })
   ) {
