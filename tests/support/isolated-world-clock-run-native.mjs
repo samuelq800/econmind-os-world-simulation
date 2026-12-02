@@ -13,19 +13,26 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 const wt = realpathSync(path.resolve(import.meta.dirname, '../..'));
-const temp =
-  '/private/var/folders/lc/qw6zqhv13kgbygqw1g4c4l5r0000gn/T/codex-security-artifacts-7aacef883068f0bc8b331535ac4b5f49998298b03c1e4226fee7f61f9a9ce36c';
-const node =
-  '/Users/samuel/.npm/_npx/92e92e656f04b72c/node_modules/node/bin/node';
-const bin = '/opt/homebrew/opt/postgresql@16/bin';
+const temp = realpathSync(tmpdir());
+const node = process.execPath;
+const bin =
+  process.env.ECONMIND_TEST_CLOCK_PG_BIN ??
+  (process.platform === 'darwin'
+    ? '/opt/homebrew/opt/postgresql@16/bin'
+    : '/usr/lib/postgresql/16/bin');
+const postgresVersion = process.platform === 'darwin' ? '16.15' : '16.16';
 const base = 'e652485b4c76aba4a04b211889076341e551f9a5';
 const development = process.argv.slice(2).join(' ') === '--development';
 if (process.argv.length > 2 && !development)
   throw Error('UNKNOWN_RUNNER_ARGUMENT');
 if (process.version !== 'v24.20.0') throw Error('PINNED_NODE_REQUIRED');
+if (!['linux', 'darwin'].includes(process.platform) || !path.isAbsolute(bin))
+  throw Error('OWNED_UNIX_POSTGRES_BIN_REQUIRED');
 const uid = process.getuid();
+if (uid === 0) throw Error('UNPRIVILEGED_TEST_OWNER_REQUIRED');
 const env = {
   PATH: path.dirname(node) + ':/usr/bin:/bin',
   LANG: 'C',
@@ -78,7 +85,10 @@ for (const tool of ['initdb', 'pg_ctl', 'createdb', 'postgres']) {
     env,
     encoding: 'utf8',
   }).trim();
-  if (!version.includes('(PostgreSQL) 16.15')) throw Error('PG16_15_REQUIRED');
+  if (
+    version.match(/\(PostgreSQL\) (\d+\.\d+)(?:\s|$)/u)?.[1] !== postgresVersion
+  )
+    throw Error('PINNED_CLOCK_POSTGRES_REQUIRED:' + postgresVersion);
   versions[tool] = {
     version,
     sha256: digest(readFileSync(executable)),
@@ -91,7 +101,9 @@ const data = path.join(root, 'data'),
   socket = path.join(root, 'socket');
 mkdirSync(data, { mode: 0o700 });
 mkdirSync(socket, { mode: 0o700 });
-const aliasRoot = realpathSync(mkdtempSync('/private/tmp/clock-'));
+const aliasRoot = realpathSync(
+  mkdtempSync(path.join(realpathSync('/tmp'), 'clock-')),
+);
 chmodSync(aliasRoot, 0o700);
 const socketAlias = path.join(aliasRoot, 's');
 symlinkSync(socket, socketAlias);
@@ -105,6 +117,7 @@ const marker = {
   database: 'econmind_isolated_clock_test',
   port: 5432,
   bootstrap: 'a_clock_test_bootstrap',
+  postgresVersion,
   versions,
 };
 writeFileSync(markerPath, JSON.stringify(marker, null, 2) + '\n', {

@@ -190,3 +190,7 @@ ECONMIND_TEST_REFERENCE_PG_ROOT=/absolute/path/to/pg16-root \
 `tests/support/isolated-world-clock-fixture.ts` 的两个 `TEST_OBLIGATION` 在模拟 tick 100 到期，顺序为 `FIXED_EVENT_A`、`FIXED_EVENT_B`。它们只携带调度标识、时间、顺序及幂等键。Core 保留其 PENDING 状态供所属业务处理。若要结算租金，发行方须先提供可核对的已登记租约、期次、原命令和有效授权。历史临时库已回收，两个固定事件是本轮独立回归使用的合成样本。
 
 将上方 Linux 命令的测试筛选表达式替换为 `-t 'retains both generic'` 即可单独运行此项。用例恢复 Core 调度状态，并分别在隔离数据库重启前后调用租金发现和发布入口。预期每次发现零笔授权原单，逐事件查找均返回 `REGISTERED_RENT_ORIGINAL_REQUIRED`，原命令、经济队列、权威事件、资金批次及 FINAL 均为零。
+
+### 原生时钟持久化复跑
+
+从干净提交使用 Node 24.20.0 和冻结依赖，先运行 `pnpm --filter @econmind/core build`，再以非 root 用户运行 `node tests/support/isolated-world-clock-run-native.mjs`。Linux 固定 PostgreSQL 16.16，macOS 保留 16.15。非标准安装可用 `ECONMIND_TEST_CLOCK_PG_BIN` 指向绝对二进制目录。脚本验证版本、使用自己创建的私有 Unix socket，执行 13 项原生时钟用例并关闭临时进程。输出含固定提交、二进制哈希和用例结果。该套件只使用 TEST_ONLY 时钟来源。
