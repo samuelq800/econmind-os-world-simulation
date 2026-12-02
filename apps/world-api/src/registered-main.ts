@@ -29,10 +29,19 @@ const stop = () => {
 };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
-try {
+async function main() {
   const { configurationPath, action } = parseRegisteredNodeArguments(
     process.argv.slice(2),
   );
+  if (action.kind === 'ISOLATED_RENT_RECOVERY') {
+    const { runConfiguredIsolatedRentRecovery } =
+      await import('@econmind/world-worker/isolated-rent-recovery');
+    await runConfiguredIsolatedRentRecovery(
+      configurationPath,
+      consumerStop.signal,
+    );
+    return;
+  }
   const consumeRequested = action.kind === 'CONSUME';
   service = await startConfiguredRegisteredNodeService({
     repositoryRoot: fileURLToPath(new URL('../../../', import.meta.url)),
@@ -99,6 +108,9 @@ try {
       );
     }
   }
+}
+try {
+  await main();
 } catch (error) {
   // Provider errors may carry DSNs, SQL parameters or credential metadata.
   // Emit only a bounded product error code; never dump an arbitrary exception.

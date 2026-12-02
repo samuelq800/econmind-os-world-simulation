@@ -170,3 +170,83 @@ export async function lockBeneficialRentPagedOriginalFrom(
   void journal;
   return Object.freeze(original);
 }
+
+const WORKER_ROLE_QUERY = `select current_user as role_name,r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,r.rolreplication,pg_has_role(current_user,'world_v2_beneficial_rent_source_reader','MEMBER')as source_member,pg_has_role(current_user,'world_v2_beneficial_rent_source_owner','MEMBER')as owner_member,pg_has_role(current_user,'world_v2_beneficial_rent_source_publisher','MEMBER')as publisher_member from pg_roles r where r.rolname=current_user`;
+export function rentReaderRoleScope(workerRole: string) {
+  if (
+    !/^[a-z][a-z0-9_]{0,62}$/u.test(workerRole) ||
+    workerRole.startsWith('pg_') ||
+    [
+      'postgres',
+      'anon',
+      'authenticated',
+      'service_role',
+      BENEFICIAL_RENT_SOURCE_READER,
+      'world_v2_beneficial_rent_source_owner',
+      'world_v2_beneficial_rent_source_publisher',
+    ].includes(workerRole)
+  )
+    invalidBeneficialRentSource('SEPARATED_WORKER_ROLE_REQUIRED');
+  async function check(tx: SqlExecutor) {
+    const r = await tx.query<Record<string, unknown>>(WORKER_ROLE_QUERY),
+      v = r.rows[0];
+    if (
+      r.rows.length !== 1 ||
+      !v ||
+      v.role_name !== workerRole ||
+      v.rolsuper !== false ||
+      v.rolbypassrls !== false ||
+      v.rolcreaterole !== false ||
+      v.rolcreatedb !== false ||
+      v.rolreplication !== false ||
+      v.source_member !== true ||
+      v.owner_member !== false ||
+      v.publisher_member !== false
+    )
+      invalidBeneficialRentSource('ACTUAL_SEPARATED_WORKER_ROLE_REQUIRED');
+  }
+  return async <T>(tx: SqlExecutor, read: () => Promise<T>): Promise<T> => {
+    await check(tx);
+    await tx.query('set local role ' + BENEFICIAL_RENT_SOURCE_READER);
+    let result: { ok: true; value: T } | { ok: false; error: unknown };
+    try {
+      result = { ok: true, value: await read() };
+    } catch (error) {
+      result = { ok: false, error };
+    }
+    try {
+      await tx.query('set local role ' + workerRole);
+      await check(tx);
+    } catch (error) {
+      if (!result.ok)
+        throw new AggregateError(
+          [result.error, error],
+          'rent role restoration failed; transaction must rollback',
+          { cause: error },
+        );
+      throw error;
+    }
+    if (!result.ok) throw result.error;
+    return result.value;
+  };
+}
+export async function assertDirectRentWorker(
+  tx: SqlExecutor,
+  workerRole: string,
+): Promise<void> {
+  const connection = await tx.query<{
+    direct_login: boolean;
+    isolation: string;
+  }>(
+    `select current_user = session_user and current_user::text = $1 and r.rolcanlogin as direct_login,
+                    current_setting('transaction_isolation') as isolation
+               from pg_roles r where r.rolname = current_user`,
+    [workerRole],
+  );
+  if (connection.rows[0]?.direct_login !== true)
+    invalidBeneficialRentSource('DIRECT_RENT_WORKER_LOGIN_REQUIRED');
+  // The locked source is followed by a revocation lookup. A transaction
+  // snapshot taken before that lock was granted must not hide revocation.
+  if (connection.rows[0].isolation !== 'read committed')
+    invalidBeneficialRentSource('CURRENT_RENT_SOURCE_SNAPSHOT_REQUIRED');
+}

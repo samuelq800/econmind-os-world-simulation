@@ -379,6 +379,11 @@ export function createAuthoritativeWorkerExecution(input: {
                 observedAtReal: commandInput.recordedAtReal,
               },
             );
+            // The competing writer or the commit-ack recovery path already
+            // proved the durable receipt under this original's identity. Carry
+            // that provenance through the same FINAL recovery path as Finance.
+            if (committed.source !== 'NEW_COMMIT')
+              throw new AtomicFinalAlreadyRecorded(committed.receipt);
             return Object.freeze({
               receipt: committed.receipt,
               transition: committed.transition,

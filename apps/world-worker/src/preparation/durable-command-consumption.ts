@@ -210,7 +210,9 @@ const FINANCE_SOCIAL_COMMAND_FAMILIES: ReadonlySet<string> = new Set([
   SOCIAL_EMPLOYMENT_SERVICE_PLAN_COMMAND,
   SOCIAL_JOB_MATCH_DUE_COMMAND,
 ]);
-function assertLocalPreparationEnvironment(environment: NodeJS.ProcessEnv) {
+export function assertLocalPreparationEnvironment(
+  environment: NodeJS.ProcessEnv,
+) {
   if (!['local', 'ci'].includes(environment.ECONMIND_ENV ?? ''))
     invalid('Durable command preparation is local/CI only');
   for (const [name, value] of Object.entries(environment)) {
@@ -555,11 +557,23 @@ function createDurableCommandConsumer(
       }
       if (row.queue_state !== 'PENDING')
         invalid(`${label} queue is not executable`);
+      const recoverySource =
+        isolatedRentCommandId === command.commandId
+          ? officeReaders.beneficialHousingRent?.assertRecoveryPublicationFrom
+          : undefined;
+      if (recoverySource) await recoverySource(transaction, command);
       const updated = await transaction.query(
         `update world_v2.command_queue
             set queue_state='CLAIMED', claimed_by=$3, claimed_at_real=$4::timestamptz,
                 claim_fencing_token=$5::bigint, attempt_count=attempt_count+1
-          where world_id=$1 and command_id=$2 and queue_state='PENDING'`,
+          where world_id=$1 and command_id=$2 and queue_state='PENDING'
+          ${
+            recoverySource
+              ? `and exists (select 1 from world_v2.world_writer_lease l
+              where l.world_id=$1 and l.holder_id=$3 and l.fencing_token=$5::bigint
+              and l.renewed_at_real<=clock_timestamp() and l.lease_expires_at_real>clock_timestamp())`
+              : ''
+          }`,
         [world, command.commandId, holder, at, lease.fencingToken],
       );
       if (updated.rowCount !== 1)

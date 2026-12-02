@@ -106,6 +106,8 @@ describe('explicit registered water grant entry', () => {
     [args[0]!, args[1]!, 'COUNTRY_71', args[3]!, args[4]!],
     [args[0]!, args[1]!, args[2]!, '', args[4]!],
     [args[0]!, '--consume', '1001'],
+    [args[0]!, '--isolated-rent-recovery', '--consume', '1'],
+    [args[0]!, '--isolated-rent-recovery', 'CMD_CALLER_SELECTED'],
     ['relative.json', ...args.slice(1)],
     [args[0]!, '--recover-publication', ''],
     [args[0]!, '--recover-publication', 'not a command'],
@@ -117,6 +119,30 @@ describe('explicit registered water grant entry', () => {
       expect(ports.start).not.toHaveBeenCalled();
       expect(ports.consume).not.toHaveBeenCalled();
       expect(process.exitCode).toBe(1);
+    },
+  );
+  it.each(['production', 'ci'])(
+    'keeps isolated rent recovery opt-in and rejects unsafe mode before starting HTTP in %s',
+    async (environment) => {
+      vi.stubEnv('ECONMIND_ENV', environment);
+      vi.stubEnv(
+        'ECONMIND_ISOLATED_RENT_RECOVERY',
+        environment === 'ci' ? '0' : '1',
+      );
+      try {
+        await main([args[0]!, '--isolated-rent-recovery']);
+        expect(process.exitCode).toBe(1);
+        expect(console.error).toHaveBeenCalledWith(
+          JSON.stringify({
+            event: 'REGISTERED_NODE_STARTUP_FAILED',
+            code: 'EXPLICIT_ISOLATED_RENT_RECOVERY_REQUIRED',
+          }),
+        );
+        expect(ports.start).not.toHaveBeenCalled();
+        expect(ports.consume).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllEnvs();
+      }
     },
   );
   it('publishes exactly once, reports QUEUED without claiming a right, and drains without consuming', async () => {

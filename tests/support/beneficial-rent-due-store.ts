@@ -1,6 +1,7 @@
 // Private, disposable database used only by the isolated due-rent acceptance.
 // When local PG16 is provided, establish a separate actual session for the worker.
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -177,7 +178,29 @@ export async function openRentDueStore() {
       );
     }
   }
-  return { native, db, worker, connectWorker, restart, coldRecovery };
+  async function nativeDatabaseErrors() {
+    if (!native) throw Error('Native database log required');
+    return (await readFile(join(parent, 'server.log'), 'utf8'))
+      .split('\n')
+      .filter((line) => /(?:ERROR|FATAL|PANIC):/.test(line))
+      .slice(-20);
+  }
+  async function prepareRecoveryHost(manifest: string) {
+    if (!native) throw Error('Owned PostgreSQL 16 required for a Node host');
+    const file = join(root, 'host.json');
+    await writeFile(file, manifest, { flag: 'wx', mode: 0o600 });
+    return () => launchRecoveryHost(file);
+  }
+  return {
+    native,
+    db,
+    worker,
+    connectWorker,
+    restart,
+    coldRecovery,
+    prepareRecoveryHost,
+    nativeDatabaseErrors,
+  };
 }
 
 export async function openColdRentWorker(handoff: string) {
@@ -217,5 +240,95 @@ export async function openColdRentWorker(handoff: string) {
         { flag: 'wx', mode: 0o600 },
       ),
     close: () => pool.end(),
+  };
+}
+
+// Launch the compiled worker entry, with neither the release's privileges nor any
+// test runner, database URL, command selector, deadline or clock observation.
+function launchRecoveryHost(manifest: string) {
+  const child = spawn(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL(
+          '../../apps/world-api/dist/registered-main.js',
+          import.meta.url,
+        ),
+      ),
+      manifest,
+      '--isolated-rent-recovery',
+    ],
+    {
+      env: { ECONMIND_ENV: 'ci', ECONMIND_ISOLATED_RENT_RECOVERY: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', (s: string) => {
+    stderr = (stderr + s).slice(-2000);
+  });
+  const lines = createInterface({ input: child.stdout });
+  // The promise resolves after the worker's first completed pass, even for IDLE.
+  let scanned = false;
+  const firstScan = new Promise<string>((resolve, reject) => {
+    const timeout = setTimeout(
+      () => reject(Error('Recovery host did not report a scan: ' + stderr)),
+      15000,
+    );
+    child.once('error', (err) => {
+      clearTimeout(timeout);
+      reject(err);
+    });
+    child.once('close', (code, signal) => {
+      clearTimeout(timeout);
+      if (!scanned)
+        reject(
+          Error(
+            `Recovery host exited before scanning (${code ?? signal}): ${stderr}`,
+          ),
+        );
+    });
+    lines.on('line', (line) => {
+      if (scanned || !line.includes('RENT_RECOVERY_SCAN_COMPLETE')) return;
+      try {
+        const record = JSON.parse(line);
+        if (
+          record.event === 'RENT_RECOVERY_SCAN_COMPLETE' &&
+          typeof record.status === 'string'
+        ) {
+          clearTimeout(timeout);
+          scanned = true;
+          resolve(record.status);
+        }
+      } catch (err) {
+        clearTimeout(timeout);
+        reject(err);
+      }
+    });
+  });
+  const exit = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }>((resolve) => {
+    child.once('close', (code, signal) => resolve({ code, signal }));
+  });
+  return {
+    firstScan,
+    pid: child.pid,
+    async stop() {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill('SIGTERM');
+      const force = setTimeout(() => child.kill('SIGKILL'), 5000);
+      try {
+        const result = await exit;
+        if (result.code !== 0)
+          throw Error(
+            `Recovery host exit ${result.code ?? result.signal}: ${stderr}`,
+          );
+      } finally {
+        clearTimeout(force);
+        lines.close();
+      }
+    },
   };
 }

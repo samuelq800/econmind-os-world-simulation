@@ -155,6 +155,7 @@ FX 原生 fixture 使用独立 cfc 新种子 bootstrap/admission，不覆盖现�
 pnpm install --frozen-lockfile
 pnpm --filter @econmind/core build
 pnpm --filter @econmind/world-worker build
+pnpm --filter @econmind/world-api build
 pnpm exec vitest run tests/world-core/durable-command-consumption.test.ts
 ECONMIND_TEST_REFERENCE_PG_ROOT=/absolute/path/to/pg16-root \
   pnpm exec vitest run tests/world-core/postwar-beneficial-housing-rent-runtime.test.ts
@@ -163,3 +164,29 @@ ECONMIND_TEST_REFERENCE_PG_ROOT=/absolute/path/to/pg16-root \
 隔离发行方先登记租约、原命令和限时授权。用例在没有登录玩家的情况下采集两次数据库墙钟时间，用 Core 换算成一次冻结的模拟时间观测。显式安排的单次定时器响起后，自行执行入队和至多一次消费。重复安排同一已办结原单只恢复原终态。工作进程只能将该原命令放入全局队列；队首若属于其他命令，须保留次序。付款应有同一世界、租约及期次的唯一 COMMITTED 回执、一个资金批次，以及两个不同账户各 5.000001 AAA 的等额借贷。核对入队后停库、结算后停库两个恢复位置。重启会保留数据库中的原命令、队列和已提交账本；进程内尚未响起的定时器需要重新安排。冷恢复后用同一原件读取 PAID，核对批次指纹及两端金额。检查输出时区分内嵌测试和原生 PostgreSQL 重启。
 
 正式 Node 仍默认只提供 HTTP。隔离演练的唤醒和测试原件只适用于一次性测试世界。正式赛季另需在同一世界登记可撤销的时钟、自动执行权限及调度宿主，并在目标环境验收无人在线时的推进和重启。
+
+### 进程停机期间到期的租约
+
+在独立 Linux PostgreSQL 16.15 测试库中，发行方先登记合成租约、具体期次的原命令和有限许可。用例加载[隔离时钟与发现函数](../../database/isolated/beneficial-rent-recovery.sql)。发行方显式登记一次时钟起点，数据库记录当时的真实时间。之后每次启动使用同一注册 Node 入口、同一静态开局原件和私有 Unix socket。工作进程从 PostgreSQL 观测经过的时间，按 Core 比例判断是否到期。清单不接收命令 ID、目标 tick、金额或待唤醒队列。
+
+用上面的构建命令后运行以下验收。测试自行启动和关闭注册 Node 子进程及私有数据库；使用全新目录保存每次实测的进程、回执和账本指纹。
+
+```bash
+export ECONMIND_RENT_DUE_EVIDENCE="$(mktemp -d)"
+ECONMIND_TEST_REFERENCE_PG_ROOT=/absolute/path/to/pg16-root \
+  pnpm exec vitest run tests/world-core/postwar-beneficial-housing-rent-runtime.test.ts \
+  -t 'discovers the .* issued rent on standalone Node restart'
+```
+
+1. 第一个进程的扫描应为 `IDLE`，队列、事件、资金批次和回执均为零；停掉该进程，在没有玩家或工作进程的时间段跨过应付时点。
+2. 独立进程以 `ECONMIND_ENV=ci`、`ECONMIND_ISOLATED_RENT_RECOVERY=1` 和 `pnpm start:registered <私有绝对清单路径> --isolated-rent-recovery` 启动。进程自动查看已登记原单和当前许可。普通注册入口默认运行 HTTP。
+3. 对同一已授权原单启动两个竞争进程。应只产生一份 `COMMITTED`、一项事件及一个借贷平衡的资金批次。再次重启后对比同一期原单的完整回执和资金批次指纹。
+4. 对另一份停机时授权已经过期的原单，检查唤醒没有入队或扣款。若授权在合法领取之后、入账之前到期，先前的领取记录保留，任何经济写入仍应被拒绝。
+
+此模式复用已登记的受限工作身份、有效 writer lease 和原单版本。进程启动不签发新原件，不续期、不重置时钟，也不改写原单的预期世界版本。原单权限或租约过期需要相应责任方处理。正式赛季的持续托管、生产时钟授权及岗位源仍有独立门槛。[0023、贸易及央行的准入记录](SEASON1_STAGING_AND_OFFICE_GATES.zh-CN.md)
+
+### 通用到期待办的处置
+
+`tests/support/isolated-world-clock-fixture.ts` 的两个 `TEST_OBLIGATION` 在模拟 tick 100 到期，顺序为 `FIXED_EVENT_A`、`FIXED_EVENT_B`。它们只携带调度标识、时间、顺序及幂等键。Core 保留其 PENDING 状态供所属业务处理。若要结算租金，发行方须先提供可核对的已登记租约、期次、原命令和有效授权。历史临时库已回收，两个固定事件是本轮独立回归使用的合成样本。
+
+将上方 Linux 命令的测试筛选表达式替换为 `-t 'retains both generic'` 即可单独运行此项。用例恢复 Core 调度状态，并分别在隔离数据库重启前后调用租金发现和发布入口。预期每次发现零笔授权原单，逐事件查找均返回 `REGISTERED_RENT_ORIGINAL_REQUIRED`，原命令、经济队列、权威事件、资金批次及 FINAL 均为零。
