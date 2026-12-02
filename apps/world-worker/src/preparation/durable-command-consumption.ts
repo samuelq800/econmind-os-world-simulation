@@ -1096,6 +1096,7 @@ function createDurableCommandConsumer(
           authorityKind: 'VERSIONED_AUTOMATIC',
           commitSimTime: simTime,
           recordedAtReal: timestamp(clock.nowReal()),
+          reportRecoveredFinalAsExisting: isolatedRentCommandId !== null,
         });
         return Object.freeze({
           status: 'PROCESSED',

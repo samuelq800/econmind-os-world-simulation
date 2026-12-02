@@ -98,7 +98,7 @@ jobs:
         id: strict_types
         if: always() && steps.inputs.outcome == 'success' && steps.install.outcome == 'success' && steps.build.outcome == 'success'
         run: node tests/support/start-ready-candidate-ci.mjs types
-      - name: Start runner-owned loopback-only PostgreSQL 16.15
+      - name: Start runner-owned loopback-only PostgreSQL 16.16
         id: pg_start
         if: always() && steps.inputs.outcome == 'success' && steps.install.outcome == 'success' && steps.build.outcome == 'success'
         shell: bash
@@ -125,6 +125,7 @@ jobs:
         shell: bash
         run: |
           pnpm --filter @econmind/world-api build
+          export ECONMIND_TEST_REFERENCE_PG_VERSION="$(node --input-type=module -e 'import { VERSION } from "./tests/support/start-ready-postgres.mjs"; console.log(VERSION)')"
           export ECONMIND_RENT_DUE_EVIDENCE="$CI_EVIDENCE_DIRECTORY/rent"
           mkdir "$ECONMIND_RENT_DUE_EVIDENCE"
           pnpm exec vitest run tests/world-core/postwar-beneficial-housing-rent-runtime.test.ts

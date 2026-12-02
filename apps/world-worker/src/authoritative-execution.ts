@@ -210,6 +210,7 @@ export interface AuthoritativeQueuedCommandInput {
   readonly authorityKind: QueueAuthorityKind;
   readonly commitSimTime: SimTime;
   readonly recordedAtReal: string;
+  readonly reportRecoveredFinalAsExisting?: boolean;
   readonly requiredCapability?: CommitAuthorizationProof['capability'];
   readonly intakeAuthorization?: Parameters<
     typeof processQueuedCommand
@@ -379,10 +380,13 @@ export function createAuthoritativeWorkerExecution(input: {
                 observedAtReal: commandInput.recordedAtReal,
               },
             );
-            // The competing writer or the commit-ack recovery path already
-            // proved the durable receipt under this original's identity. Carry
-            // that provenance through the same FINAL recovery path as Finance.
-            if (committed.source !== 'NEW_COMMIT')
+            // The isolated rent scanner must distinguish a confirmed new
+            // commit from a recovered receipt. Other callers retain the normal
+            // queued-command result for a commit with unknown acknowledgement.
+            if (
+              commandInput.reportRecoveredFinalAsExisting &&
+              committed.source !== 'NEW_COMMIT'
+            )
               throw new AtomicFinalAlreadyRecorded(committed.receipt);
             return Object.freeze({
               receipt: committed.receipt,

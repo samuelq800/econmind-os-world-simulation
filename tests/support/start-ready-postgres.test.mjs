@@ -51,9 +51,9 @@ function fixture() {
   return { where, marker };
 }
 
-test('commands pin PG16.15, loopback TCP, fixed port/database, no external PG environment', () => {
+test('commands pin PG16.16, loopback TCP, fixed port/database, no external PG environment', () => {
   assert.equal(BIN, '/usr/lib/postgresql/16/bin');
-  assert.equal(VERSION, '16.15');
+  assert.equal(VERSION, '16.16');
   const commands = plan('/owned/data');
   assert.deepEqual(commands.initdb, [
     '-D',
