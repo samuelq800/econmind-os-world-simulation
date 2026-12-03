@@ -19,6 +19,21 @@ const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../..',
 );
+const historicalGuardBase = '13fd4ce820d5c5a9296c9a3cc9bc2ece32ef8fe5';
+// #209 separately reviewed the PG16 dedicated/lease/cleanup staging path.
+// Use its immutable merge for those two files only; keep artifact and shared
+// migration pins on the historical base.
+const reviewedStagingBase = '4831f00cb0006141f19d28a1e8b51dd0dbabbefd';
+function pinnedGitFile(commit, file) {
+  return execFileSync(
+    'git',
+    ['--no-replace-objects', 'show', `${commit}:${file}`],
+    {
+      cwd: root,
+    },
+  );
+}
+
 const manifest = JSON.parse(
   await readFile(path.join(root, 'database/migrations/manifest.json'), 'utf8'),
 );
@@ -177,59 +192,34 @@ test('preserves the already pinned rehearsal suffix and rejects unknown suffixes
   );
 });
 
-test('shared migration policy and independent 20/21 staging allowlist are unchanged', async () => {
-  for (const file of [
-    'scripts/migration-policy.mjs',
-    'scripts/v09-staging-evidence-policy.mjs',
-    'database/migrations/manifest.json',
+test('shared policy and migration manifest remain historical; staging policy matches reviewed #209', async () => {
+  for (const [file, pin] of [
+    ['scripts/migration-policy.mjs', historicalGuardBase],
+    ['database/migrations/manifest.json', historicalGuardBase],
+    ['scripts/v09-staging-evidence-policy.mjs', reviewedStagingBase],
   ]) {
-    const base = execFileSync(
-      'git',
-      [
-        '--no-replace-objects',
-        'show',
-        `13fd4ce820d5c5a9296c9a3cc9bc2ece32ef8fe5:${file}`,
-      ],
-      { cwd: root },
+    assert.deepEqual(
+      await readFile(path.join(root, file)),
+      pinnedGitFile(pin, file),
     );
-    assert.deepEqual(await readFile(path.join(root, file)), base);
   }
 });
 
-test('runner outside the validated disposable loader extension retains its historical guards', async () => {
+test('runner matches reviewed #209 exactly and retains the historical prefix guards', async () => {
   const file = 'scripts/v09-staging-evidence-runner.mjs';
-  const base = execFileSync(
-    'git',
-    [
-      '--no-replace-objects',
-      'show',
-      `13fd4ce820d5c5a9296c9a3cc9bc2ece32ef8fe5:${file}`,
-    ],
-    { cwd: root },
-  ).toString('utf8');
+  const historical = pinnedGitFile(historicalGuardBase, file).toString('utf8');
+  const reviewed = pinnedGitFile(reviewedStagingBase, file).toString('utf8');
   const current = await readFile(path.join(root, file), 'utf8');
+  const currentLoader = 'async function loadValidatedV09MigrationChain(';
+  const historicalLoader =
+    'export async function loadV09StagingMigrationChain(';
+  assert.notEqual(current.indexOf(currentLoader), -1);
+  assert.notEqual(historical.indexOf(historicalLoader), -1);
   assert.equal(
-    current.slice(
-      0,
-      current.indexOf('async function loadValidatedV09MigrationChain('),
-    ),
-    base.slice(
-      0,
-      base.indexOf('export async function loadV09StagingMigrationChain('),
-    ),
+    current.slice(0, current.indexOf(currentLoader)),
+    historical.slice(0, historical.indexOf(historicalLoader)),
   );
-  const marker = 'async function preflightPristine(';
-  assert.notEqual(current.indexOf(marker), -1);
-  assert.notEqual(base.indexOf(marker), -1);
-  assert.equal(
-    current
-      .slice(current.indexOf(marker))
-      .replace(
-        'loadMigrationChain = loadV09DisposableMigrationChain,',
-        'loadMigrationChain = loadV09StagingMigrationChain,',
-      ),
-    base.slice(base.indexOf(marker)),
-  );
+  assert.equal(current, reviewed);
 });
 
 test('existing apply-chain/shared-schema/Storage/gate blocks are byte-identical to fixed base', async () => {
