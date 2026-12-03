@@ -8,7 +8,13 @@ import { OfficialOpeningBundleLoader } from '../preparation/official-opening-bun
 import { PrivateOpeningAdmissionAuthority } from './private-opening-admission-authority.js';
 import { OfficialOpeningAdmissionPublicationService } from './official-opening-admission-publication.js';
 
+import {
+  createIsolatedOpeningChildRegistration,
+  type IsolatedChildReviewConfiguration,
+} from './isolated-opening-child-registration.js';
+
 export function createOfficialOpeningServerPublicationComposition(input: {
+  readonly isolatedChildReview?: IsolatedChildReviewConfiguration;
   readonly database: SqlDatabase;
   readonly publisherRole: string;
   readonly sourceDatabase: SqlDatabase;
@@ -93,7 +99,17 @@ export function createOfficialOpeningServerPublicationComposition(input: {
     authority,
     sources: { load: async (digest) => loaders.get(digest) ?? null },
   });
+  const registration =
+    input.isolatedChildReview &&
+    createIsolatedOpeningChildRegistration({
+      configuration: input.isolatedChildReview,
+      database,
+      publisherRole,
+      nowReal,
+      officialKeys: input.trustedKeys,
+    });
   return Object.freeze({
+    ...(registration ? { registerIsolatedOpeningChild: registration } : {}),
     publish: (
       request: Readonly<{ worldId: string; authorizationReference: string }>,
     ) => service.publish(request),
