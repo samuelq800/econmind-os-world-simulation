@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 
-const outputRoot = new URL('../dist/', import.meta.url);
+const outputRoot = new URL('../apps/world-web/dist/', import.meta.url);
 const sourceRoot = new URL(
   'season1-immersive/countries/assets/scenes/',
   outputRoot,
@@ -86,7 +86,7 @@ for (const relative of [
 
 const terrainOverview = await readFile(
   new URL(
-    '../src/assets/map-display/asterra-terrain-overview.webp',
+    '../apps/world-web/src/assets/map-display/asterra-terrain-overview.webp',
     import.meta.url,
   ),
 );

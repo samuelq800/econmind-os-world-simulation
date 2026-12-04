@@ -33,7 +33,7 @@ const previousDeltaRecordSha256 =
 const countryHomeDeltaRecordSha256 =
   '0a29ae18ed2212c5ee426791feb1b21637db499417255030c4639255cebaf959';
 export const brandSourceDeltaSha256 =
-  '892df79ada04cf385c390d0e09e4f5d8a9b12f829d236557b5fb3eb8950c448d';
+  '8aa2c7063ba9dd34e15ea48c8ef669e13983454e4869ce444c049700c36d17da';
 const sourceDeltaProofs = new WeakMap();
 export const sha256 = (bytes) =>
   createHash('sha256').update(bytes).digest('hex');
