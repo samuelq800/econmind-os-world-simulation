@@ -49,7 +49,7 @@ export class WorldStagingContainer extends DurableObject {
       } catch {
         // The port may not be listening yet. Never forward caller traffic.
       }
-      if (attempt < 11) await scheduler.wait(200);
+      if (attempt < 11) await globalThis.scheduler.wait(200);
     }
     return false;
   }

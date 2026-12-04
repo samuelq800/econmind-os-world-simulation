@@ -23,6 +23,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24.20.0'
+          package-manager-cache: false
       - name: Verify the staging-only Worker contract
         run: node --test deploy/cloudflare-container-staging/probe.test.mjs
       - name: Build the isolated probe image and verify the port
