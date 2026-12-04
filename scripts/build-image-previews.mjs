@@ -27,7 +27,7 @@ async function encodeDisplayImage(source, width, quality, maxBytes) {
   const scaled = Math.min(
     target,
     Math.max(
-      width === 720 ? 384 : 760,
+      width < 720 ? 128 : width === 720 ? 384 : 760,
       Math.floor(target * Math.sqrt(maxBytes / data.length) * 0.93),
     ),
   );
@@ -40,6 +40,7 @@ async function encodeDisplayImage(source, width, quality, maxBytes) {
 
 await mkdir(previewRoot, { recursive: true });
 let bytes = 0;
+let atlasThumbnailBytes = 0;
 for (let country = 1; country <= 70; country++) {
   const id = String(country).padStart(2, '0');
   // Use the published display alias after verified corrections, not the archive.
@@ -49,10 +50,22 @@ for (let country = 1; country <= 70; country++) {
     await writeFile(new URL(id + '-' + width + '.webp', previewRoot), result);
     bytes += result.length;
   }
+  const thumbnail = await encodeDisplayImage(source, 256, 76, 24_000);
+  await writeFile(new URL(id + '-256.webp', previewRoot), thumbnail);
+  atlasThumbnailBytes += thumbnail.length;
 }
+if (atlasThumbnailBytes > 1_680_000)
+  throw new Error('ATLAS_THUMBNAIL_TOTAL_BUDGET_EXCEEDED');
 if (bytes > 33_000_000)
   throw new Error('COUNTRY_IMAGE_PREVIEW_TOTAL_BUDGET_EXCEEDED');
-console.log(JSON.stringify({ countryScenePreviews: 140, bytes }));
+console.log(
+  JSON.stringify({
+    countryScenePreviews: 140,
+    bytes,
+    atlasThumbnails: 70,
+    atlasThumbnailBytes,
+  }),
+);
 
 // The old static entry points see the original art in dev and the derivative
 // in the built site. Do not rewrite or republish the authoritative originals.
@@ -153,6 +166,11 @@ await derive('countries/countries.js', (s) => {
   s = replaceOne(s, '${asset(country.scene)}', '${fastScene()}');
   s = replaceOne(
     s,
+    '<img src="${asset(c.scene)}" alt="" loading="lazy">',
+    `<img src="\${new URL('../../assets/country-scene-preview-v1/'+c.number+'-256.webp',base).href}" alt="" loading="lazy" decoding="async">`,
+  );
+  s = replaceOne(
+    s,
     "src=asset(layer==='scene'?country.scene:country.detail)",
     "src=layer==='scene'?fastScene():asset(country.detail)",
   );
@@ -166,14 +184,22 @@ await derive('countries/countries.js', (s) => {
     'season1-connected-world-globe.png',
     'season1-connected-world-globe.display-v1.webp',
   );
+  const open =
+    "document.querySelector('#atlas-dialog').showModal();fillAtlas();";
+  if (s.split(open).length !== 3)
+    throw new Error('ATLAS_DIALOG_OPEN_ANCHORS_CHANGED');
+  s = s.replaceAll(open, 'openAtlas();');
   return replaceOne(
     s,
-    "if(a==='atlas'){document.querySelector('#atlas-dialog').showModal();",
-    "if(a==='atlas'){const globe=document.querySelector('.atlas-globe');if(!globe.hasAttribute('src'))globe.src=globe.dataset.src;document.querySelector('#atlas-dialog').showModal();",
+    'function fillAtlas(){',
+    "function openAtlas(){const dialog=document.querySelector('#atlas-dialog'),globe=dialog.querySelector('.atlas-globe');if(!globe.hasAttribute('src'))globe.src=globe.dataset.src;dialog.showModal();fillAtlas();}\nfunction fillAtlas(){",
   );
 });
-if (bytes > 41_000_000)
+if (bytes + atlasThumbnailBytes > 41_000_000)
   throw new Error('DISPLAY_IMAGE_PREVIEW_TOTAL_BUDGET_EXCEEDED');
 console.log(
-  JSON.stringify({ immersivePreviews: 20, totalDisplayImageBytes: bytes }),
+  JSON.stringify({
+    immersivePreviews: 20,
+    totalDisplayImageBytes: bytes + atlasThumbnailBytes,
+  }),
 );
