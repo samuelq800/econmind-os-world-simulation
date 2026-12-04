@@ -5,6 +5,42 @@ deploy the original EconMind main site. There is one authoritative World/Core
 path; the product must not create separate ordinary-World and Season-1 economic
 engines or hidden buffs.
 
+## Season 1 release status (2026-12-04)
+
+**Production: `HOLD`.** The [public World map](https://world.econmind.group/)
+is a static preview, not a running economy. [PR #211](https://github.com/samuelq800/econmind-os-world-simulation/pull/211)
+published the map update. There is no production `ADMITTED` receipt; the
+ordinary-player command and final-receipt check has not run, and the Season 1
+clock has not started.
+
+- **Opening data.** The selected `BALANCED_2026_09_28_V1` package passed
+  checks against its 86-file source manifest. The parent and child seed bindings
+  and all 70 opening housing receipts were checked. This establishes package
+  integrity, not admission or country-level authority.
+- **V09.1 evidence.** The [no-deploy CI](https://github.com/samuelq800/econmind-os-world-simulation/actions/runs/47252432492)
+  passed at `d8532ce8`. The December 4 direct-TLS receipt records TLS 1.3 on a
+  disposable PostgreSQL 18.4 instance: a trusted hostname was accepted, and an
+  incorrect hostname, an untrusted CA, and plaintext were rejected. Cleanup passed.
+  Its V09 gate acceptance is explicitly `NOT_RUN`. The
+  [read-only production catalog receipt](https://github.com/samuelq800/econmind-os/actions/runs/47251321952)
+  covers catalog checks, not live runtime readiness.
+
+**Still required before release:**
+
+1. An effective [ADR-18](docs/architecture/decisions/ADR-18.md) forward decision
+   applicable to the proposed production topology and verification method.
+2. Formal approval of the exact production target and verification scope, with
+   evidence for the intended managed connection and runtime identities.
+3. Formal country-level authority records and verified readbacks for the
+   490 pending items: 70 countries across team/seat assignments, facilities,
+   resources, water rights, power, employment, and social assets. Only after
+   the release prerequisites are satisfied can the controlled chain issue an
+   `ADMITTED` receipt.
+
+See the [independent review](docs/reports/V09.1/INDEPENDENT_REVIEW_2026_12_04.md)
+and the authoritative [gate record](status/progress.json). This status summary
+does not authorize publication or change either gate.
+
 ## Verified preparation checkpoint (2026-10-24)
 
 `PREPARATION_ONLY_NOT_V09_2_STARTED`. [PR179](https://github.com/samuelq800/econmind-os-world-simulation/pull/179)
