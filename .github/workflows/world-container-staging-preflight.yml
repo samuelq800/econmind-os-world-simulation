@@ -1,0 +1,41 @@
+name: World Cloudflare Container staging (no deploy)
+
+on:
+  pull_request:
+    paths:
+      - deploy/cloudflare-container-staging/**
+      - .github/workflows/world-container-staging-preflight.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  transport-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.20.0'
+      - name: Verify the staging-only Worker contract
+        run: node --test deploy/cloudflare-container-staging/probe.test.mjs
+      - name: Build the isolated probe image and verify the port
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -t world-container-staging-candidate deploy/cloudflare-container-staging
+          container="$(docker run -d --rm -p 127.0.0.1:4101:4101 world-container-staging-candidate)"
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-delay 1 --max-time 2             --head http://127.0.0.1:4101/healthz | grep -i '^x-econmind-probe: staging-hold-v1'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4101/readyz)" = 404
+          test "$(curl -s -X POST -o /dev/null -w '%{http_code}' http://127.0.0.1:4101/healthz)" = 405
+      - name: Validate Wrangler bundle without deploy or credentials
+        run: >
+          npx --yes wrangler@4.171.0 deploy
+          --config deploy/cloudflare-container-staging/wrangler.jsonc --dry-run
+          --outdir "$RUNNER_TEMP/world-container-staging-bundle"

@@ -1,0 +1,25 @@
+{
+  "name": "econmind-world-container-staging",
+  "main": "./worker.mjs",
+  "compatibility_date": "2026-12-04",
+  "workers_dev": false,
+  "preview_urls": false,
+  "containers": [
+    {
+      "class_name": "WorldStagingContainer",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile" } },
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "WORLD_STAGING_CONTAINER",
+        "class_name": "WorldStagingContainer",
+      },
+    ],
+  },
+  "exports": {
+    "WorldStagingContainer": { "type": "durable-object", "storage": "sqlite" },
+  },
+}
