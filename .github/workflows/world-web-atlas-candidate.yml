@@ -12,12 +12,16 @@ on:
       - tests/world-web/shared-visual-contract.test.ts
       - tests/world-web/visual-publication-integrity.test.ts
       - tests/world-web/country-home-layout.test.ts
+      - tests/world-web/country-module-home-guard.test.ts
+      - tests/world-web/season1-player-preview-labels.test.ts
       - docs/reports/world-shared-visual/SOURCE.json
       - tests/world-web/detail-tile-visibility.test.ts
       - tests/world-web/viewport-camera.test.ts
       - docs/reports/world-connection/F_CALLUM_ISLAND_MOSAIC_HOME_2026_09_30.md
       - scripts/verify-authoritative-ui-publication.mjs
       - scripts/sync-official-ui-country-data.mjs
+      - scripts/build-image-previews.mjs
+      - scripts/player-preview-ux.mjs
       - package.json
       - pnpm-lock.yaml
   workflow_dispatch:
@@ -45,6 +49,18 @@ jobs:
         run: pnpm exec vitest run tests/world-web/callum-home-mosaic.test.ts tests/world-web/detail-tile-visibility.test.ts tests/world-web/viewport-camera.test.ts tests/world-web/world-public-preview.test.ts tests/world-web/fictional-atlas.test.ts tests/world-web/shared-visual-contract.test.ts tests/world-web/visual-publication-integrity.test.ts
       - name: World web typecheck and build
         run: pnpm --filter @econmind/world-web build
+      - name: Verify the assembled Season 1 player-display derivation
+        run: |
+          node --check apps/world-web/dist/season1-immersive/country-game.js
+          node --check apps/world-web/dist/season1-immersive/countries/countries.js
+          node --check apps/world-web/dist/season1-immersive/i18n.js
+          grep -Fq 'data-restore-module' apps/world-web/dist/season1-immersive/country-game.js
+          grep -Fq 'match.fetchPriority=' apps/world-web/dist/season1-immersive/countries/countries.js
+          test -s apps/world-web/dist/assets/country-scene-preview-v1/70-256.webp
+          git diff --exit-code -- apps/world-web/public/season1-immersive
+          pnpm exec vitest run tests/world-web/country-module-home-guard.test.ts tests/world-web/season1-player-preview-labels.test.ts
+          pnpm exec eslint scripts/build-image-previews.mjs scripts/player-preview-ux.mjs tests/world-web/country-module-home-guard.test.ts tests/world-web/season1-player-preview-labels.test.ts
+          pnpm exec prettier --check scripts/build-image-previews.mjs scripts/player-preview-ux.mjs tests/world-web/country-module-home-guard.test.ts tests/world-web/season1-player-preview-labels.test.ts
       - name: Selected national UI publication boundary
         run: pnpm test:authoritative-ui
       - name: Focused lint and format

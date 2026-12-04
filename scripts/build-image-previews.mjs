@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
+import { publishPlayerPreviewUx } from './player-preview-ux.mjs';
 
 const outputRoot = new URL('../apps/world-web/dist/', import.meta.url);
 const sourceRoot = new URL(
@@ -38,6 +39,7 @@ async function encodeDisplayImage(source, width, quality, maxBytes) {
   throw new Error('DISPLAY_IMAGE_PREVIEW_BUDGET_EXCEEDED:' + width);
 }
 
+await publishPlayerPreviewUx(outputRoot);
 await mkdir(previewRoot, { recursive: true });
 let bytes = 0;
 let atlasThumbnailBytes = 0;
