@@ -82,7 +82,7 @@ limit 2
  * JSON. The existence predicate rechecks that the same caller has a current
  * active authorization for that exact durable scope in the same statement.
  */
-export const WORLD_V2_AUTHENTICATED_FINAL_RECEIPT_QUERY = `
+const WORLD_V2_AUTHENTICATED_FINAL_RECEIPT_WITH_CURRENT_AUTHORIZATION = `
 select
   receipt.world_id as receipt_world_id,
   receipt.command_id as receipt_command_id,
@@ -125,6 +125,31 @@ where receipt.world_id = $1
       and current_authorization.country_id = submission.country_id
       and current_authorization.office_id = submission.office_id
       and current_authorization.active
+  )
+`.trim();
+
+export const WORLD_V2_AUTHENTICATED_FINAL_RECEIPT_QUERY = `
+${WORLD_V2_AUTHENTICATED_FINAL_RECEIPT_WITH_CURRENT_AUTHORIZATION}
+limit 2
+`.trim();
+
+// This narrower query is used only by the launch gate, not ordinary receipt recovery.
+export const WORLD_V2_SEASON1_PILOT_RECEIPT_QUERY = `
+${WORLD_V2_AUTHENTICATED_FINAL_RECEIPT_WITH_CURRENT_AUTHORIZATION}
+  and submission.country_id = 'COUNTRY_70'
+  and submission.office_id = $5
+  and submission.command_fingerprint = $6
+  and submission.submitted_at_real >= $7::timestamptz
+  and receipt.outcome = 'COMMITTED'
+  and receipt.sim_time = $8::bigint
+  and receipt.world_version_before = $9::bigint
+  and receipt.recorded_at_real >= submission.submitted_at_real
+  and exists (
+    select 1 from world_v2.command_queue as queue
+    where queue.world_id = submission.world_id
+      and queue.command_id = submission.command_id
+      and queue.authority_kind = 'DISCRETIONARY_USER'
+      and queue.queue_state = 'FINALIZED'
   )
 limit 2
 `.trim();
@@ -507,6 +532,14 @@ export async function readAuthenticatedPostgresFinalCommandReceipt(input: {
   readonly identity: FinalReceiptIdentity;
   readonly authSubject: SupabaseAuthSubject;
   readonly signal?: AbortSignal;
+  /** Server-supplied immutable release/test pins; not accepted from HTTP JSON. */
+  readonly season1Pilot?: Readonly<{
+    officeId: string;
+    commandFingerprint: string;
+    notBefore: string;
+    openingSimTime: string;
+    openingWorldVersion: string;
+  }>;
 }): Promise<PostgresFinalCommandReceipt | null> {
   const identity = Object.freeze({
     worldId: canonicalId(input.identity.worldId, 'worldId'),
@@ -530,13 +563,34 @@ export async function readAuthenticatedPostgresFinalCommandReceipt(input: {
     );
   }
 
+  const pilot = input.season1Pilot;
+  const notBefore = pilot && timestamp(pilot.notBefore);
+  if (
+    pilot &&
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/u.test(
+      pilot.notBefore,
+    )
+  )
+    protocol('pilot approval timestamp must be explicit UTC');
+  const pilotPins =
+    pilot &&
+    Object.freeze([
+      canonicalId(pilot.officeId, 'pilot office ID'),
+      fingerprint(pilot.commandFingerprint, 'pilot command fingerprint'),
+      pilot.notBefore,
+      postgresInteger(pilot.openingSimTime, 'pilot opening time'),
+      postgresInteger(pilot.openingWorldVersion, 'pilot opening WorldVersion'),
+    ]);
   const queryRequest: ParameterizedPgReadRequest = {
-    text: WORLD_V2_AUTHENTICATED_FINAL_RECEIPT_QUERY,
+    text: pilotPins
+      ? WORLD_V2_SEASON1_PILOT_RECEIPT_QUERY
+      : WORLD_V2_AUTHENTICATED_FINAL_RECEIPT_QUERY,
     values: Object.freeze([
       identity.worldId,
       identity.commandId,
       identity.idempotencyKey,
       authSubject,
+      ...(pilotPins ?? []),
     ]),
     verifiedAuthSubject: authSubject,
     ...(input.signal === undefined ? {} : { signal: input.signal }),
@@ -566,9 +620,24 @@ export async function readAuthenticatedPostgresFinalCommandReceipt(input: {
     );
   }
   const row = receiptRow(rows[0]);
-  return mapFinalReceipt(rows[0], identity, {
+  const receipt = mapFinalReceipt(rows[0], identity, {
     authSubject,
-    countryId: canonicalId(row.submission_country_id, 'submission countryId'),
-    officeId: canonicalId(row.submission_office_id, 'submission officeId'),
+    countryId: pilotPins
+      ? 'COUNTRY_70'
+      : canonicalId(row.submission_country_id, 'submission countryId'),
+    officeId:
+      pilotPins?.[0] ??
+      canonicalId(row.submission_office_id, 'submission officeId'),
   });
+  if (
+    pilotPins &&
+    (receipt.outcome !== 'COMMITTED' ||
+      receipt.commandFingerprint !== pilotPins[1] ||
+      !notBefore ||
+      receipt.recordedAtReal < notBefore ||
+      receipt.simTime !== pilotPins[3] ||
+      receipt.worldVersionBefore !== pilotPins[4])
+  )
+    protocol('PostgreSQL pilot receipt does not match the exact launch pins');
+  return receipt;
 }
