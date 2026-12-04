@@ -30,9 +30,19 @@ jobs:
         run: |
           set -euo pipefail
           docker build --platform linux/amd64 -t world-container-staging-candidate deploy/cloudflare-container-staging
-          container="$(docker run -d --rm -p 127.0.0.1:4101:4101 world-container-staging-candidate)"
+          container="$(docker run -d --rm --init -p 127.0.0.1:4101:4101 world-container-staging-candidate)"
           trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
-          curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-delay 1 --max-time 2             --head http://127.0.0.1:4101/healthz | grep -i '^x-econmind-probe: staging-hold-v1'
+          for attempt in {1..15}; do
+            if headers="$(curl --silent --fail --head --max-time 2 http://127.0.0.1:4101/healthz)" &&
+              grep -qi '^x-econmind-probe: staging-hold-v1' <<< "$headers"; then
+              break
+            fi
+            if [ "$attempt" -eq 15 ]; then
+              docker logs "$container"
+              exit 1
+            fi
+            sleep 1
+          done
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4101/readyz)" = 404
           test "$(curl -s -X POST -o /dev/null -w '%{http_code}' http://127.0.0.1:4101/healthz)" = 405
       - name: Validate Wrangler bundle without deploy or credentials
