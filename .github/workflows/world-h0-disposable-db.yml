@@ -39,6 +39,16 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24.20.0
+      - name: Prefetch the pinned PostgreSQL fixture image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c
+          docker pull --platform linux/amd64 "$image"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
+          docker run --rm --pull=never --network none --read-only --cap-drop ALL \
+            --entrypoint postgres "$image" --version |
+            grep -Eq '^postgres [(]PostgreSQL[)] 16[.]15([[:space:]]|$)'
       - name: Generate and authenticate the immutable H0 input
         working-directory: source
         shell: bash
