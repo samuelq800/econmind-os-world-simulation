@@ -18,6 +18,9 @@ function readsOnlyDisplayLanguagePreference(code: string): boolean {
 }
 const partitionBytes = readFileSync(base + 'src/map-lab/land-partition.json');
 const partition = JSON.parse(partitionBytes.toString());
+const terrainPreviewBytes = readFileSync(
+  'apps/world-web/src/assets/map-display/asterra-terrain-overview.webp',
+);
 const terrainBytes = readFileSync(
   base + 'src/assets/asterra-satellite-terrain-v8.png',
 );
@@ -94,7 +97,7 @@ class Node {
 }
 
 function fixture(
-  failure?: 'http' | 'hash' | 'terrain-hash',
+  failure?: 'http' | 'hash' | 'terrain-hash' | 'display-hash',
   initialLocale?: 'zh' | 'en',
 ) {
   const images: Node[] = [];
@@ -122,13 +125,16 @@ function fixture(
     arrayBuffer: async () =>
       new Uint8Array(
         failure === 'hash' ||
-          (failure === 'terrain-hash' && url.pathname.endsWith('.png'))
+          (failure === 'terrain-hash' && url.pathname.endsWith('.png')) ||
+          (failure === 'display-hash' && url.pathname.endsWith('.webp'))
           ? [1, 2]
-          : url.pathname.endsWith('country-detail/index.json')
-            ? detailIndexBytes
-            : url.pathname.endsWith('.png')
-              ? terrainBytes
-              : partitionBytes,
+          : url.pathname.endsWith('.webp')
+            ? terrainPreviewBytes
+            : url.pathname.endsWith('country-detail/index.json')
+              ? detailIndexBytes
+              : url.pathname.endsWith('.png')
+                ? terrainBytes
+                : partitionBytes,
       ).buffer,
   }));
   const authority = vi.fn(() => {
@@ -499,25 +505,36 @@ describe('country HOME source-coordinate surroundings, not ownership', () => {
       f.observers.every((observer) => observer.disconnect.mock.calls.length),
     ).toBe(true);
   });
-  it('resolves the bundled legacy Atlas geography from the explicit deployed public base', async () => {
-    const f = fixture();
-    const stage = new Node();
-    const pins = new Node();
-    const image = new Node('img');
-    image.attributes.src = country('58').scene;
-    f.root.querySelector.mockImplementation((selector) =>
-      selector === '#country-image' ? image : stage,
-    );
-    stage.querySelector.mockReturnValue(pins);
-    await f.api.mountLegacyCountryAtlas(
-      f.root,
-      country('58'),
-      new URL('https://fixture.invalid/deployed-prefix/'),
-    );
-    expect(f.root.dataset.regionalAtlas).toBe('true');
-    for (const [url] of f.fetch.mock.calls)
-      expect(String(url)).toContain('/deployed-prefix/official-map-source/');
-  });
+  it.each([undefined, 'display-hash'] as const)(
+    'resolves the legacy Atlas artwork from the deployed public base with fallback: %s',
+    async (failure) => {
+      const f = fixture(failure);
+      const stage = new Node();
+      const pins = new Node();
+      const image = new Node('img');
+      image.attributes.src = country('58').scene;
+      f.root.querySelector.mockImplementation((selector) =>
+        selector === '#country-image' ? image : stage,
+      );
+      stage.querySelector.mockReturnValue(pins);
+      await f.api.mountLegacyCountryAtlas(
+        f.root,
+        country('58'),
+        new URL('https://fixture.invalid/deployed-prefix/'),
+      );
+      expect(f.root.dataset.regionalAtlas).toBe('true');
+      const paths = f.fetch.mock.calls.map(([url]) => new URL(url).pathname);
+      expect(paths).toContain(
+        '/deployed-prefix/assets/country-surroundings-v1.webp',
+      );
+      expect(paths.every((path) => path.startsWith('/deployed-prefix/'))).toBe(
+        true,
+      );
+      expect(
+        paths.some((path) => path.endsWith('asterra-satellite-terrain-v8.png')),
+      ).toBe(failure === 'display-hash');
+    },
+  );
   it('adds legacy geographic context without changing native scene/detail pins, zoom or scroll geometry', async () => {
     const f = fixture();
     const record = country('58');

@@ -122,6 +122,26 @@ async function loadTerrain() {
   return terrainPromise;
 }
 
+const terrainDisplayHash =
+  '83fa7a313a3bfd3dc351f4b4700678093cefb3b977b898899253bc5ca2c3d4c4';
+const displayTerrainPromises = new Map();
+
+function loadLegacyDisplayTerrain(publicationBase) {
+  if (!publicationBase) return loadTerrain();
+  const url = new URL('assets/country-surroundings-v1.webp', publicationBase).href;
+  if (!displayTerrainPromises.has(url)) {
+    displayTerrainPromises.set(
+      url,
+      sourceBytes(url, terrainDisplayHash, 'DISPLAY_TERRAIN')
+        .then((bytes) =>
+          URL.createObjectURL(new Blob([bytes], { type: 'image/webp' })),
+        )
+        .catch(() => loadTerrain()),
+    );
+  }
+  return displayTerrainPromises.get(url);
+}
+
 async function loadDetailIndex() {
   if (!detailIndexPromise)
     detailIndexPromise = sourceBytes(
@@ -882,7 +902,7 @@ export async function mountLegacyCountryAtlas(root, country, publicationBase) {
   try {
     const [partition, terrain] = await Promise.all([
       loadPartition(),
-      loadTerrain(),
+      loadLegacyDisplayTerrain(publicationBase),
     ]);
     if (!root.isConnected) return;
     const svg = regionalSvg(partition, country);
