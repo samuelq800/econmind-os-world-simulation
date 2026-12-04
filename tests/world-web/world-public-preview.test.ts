@@ -41,6 +41,30 @@ const candidateWorkflow = readFileSync(
 const landingPage = readFileSync('apps/world-web/index.html', 'utf8');
 
 describe('public World preview deployment', () => {
+  it('keeps atlas overview artwork under the first-view image budget', () => {
+    const assets = 'apps/world-web/src/assets';
+    const overview = [
+      'asterra-terrain-overview.webp',
+      'central-overview.webp',
+      'east-overview.webp',
+      'northwest-overview.webp',
+      'southwest-overview.webp',
+    ].map((name) => readFileSync(`${assets}/map-display/${name}`));
+    for (const image of overview) {
+      expect(image.toString('ascii', 0, 4)).toBe('RIFF');
+      expect(image.toString('ascii', 8, 12)).toBe('WEBP');
+    }
+    expect(
+      overview.reduce((bytes, image) => bytes + image.length, 0),
+    ).toBeLessThan(1_250_000);
+    const detail = readFileSync(
+      `${assets}/map-display/asterra-terrain-detail.webp`,
+    );
+    expect(detail.length).toBeLessThan(450_000);
+    expect(
+      readFileSync(`${assets}/asterra-satellite-terrain-v8.png`).length,
+    ).toBe(2_590_149);
+  });
   it('bounds desktop country height while allowing mobile document flow and long field values', () => {
     const css = readFileSync(
       'apps/world-web/src/map-explorer/world-explorer.css',

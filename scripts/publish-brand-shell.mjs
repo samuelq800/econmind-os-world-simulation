@@ -15,6 +15,8 @@ export const brandRecordSha256 =
 export const countryRecordSha256 =
   '356cf7aabd1e5cd47bfbc60b6b0457c4edbda1c03e0b2f18807841b35b2c0855';
 const deltaRecordPath =
+  'docs/reports/WORLD_MAP_PREVIEW_ASSETS/BRAND_SOURCE_DELTA.json';
+const countryHomeDeltaRecordPath =
   'docs/reports/COUNTRY_HOME_MAP_20261129/BRAND_SOURCE_DELTA.json';
 const previousDeltaRecordPath =
   'docs/reports/G_SCENE_LAKE_REPAIR_20261018/BRAND_SOURCE_DELTA_V2.json';
@@ -24,8 +26,10 @@ const originalDeltaRecordSha256 =
   '2b381e93354c1e50b6d7f8e5f97eb05401e02c9660bd73ddab5ef6c6f523ab89';
 const previousDeltaRecordSha256 =
   '047159060f16d5a9918925c8eedbbb9f28f99fe9824fbda654ee79b24af41ef1';
-export const brandSourceDeltaSha256 =
+const countryHomeDeltaRecordSha256 =
   '0a29ae18ed2212c5ee426791feb1b21637db499417255030c4639255cebaf959';
+export const brandSourceDeltaSha256 =
+  'eab50a08f3f16a85ff12b78a59b79af7a1f85b47f744798d0f1b805174fb7135';
 const sourceDeltaProofs = new WeakMap();
 export const sha256 = (bytes) =>
   createHash('sha256').update(bytes).digest('hex');
@@ -66,7 +70,7 @@ export function verifyBrandSourceDelta(bytes) {
     delta.schemaVersion !== 'BRAND_REVIEWED_SOURCE_DELTA_V1' ||
     delta.historicalRecordPins[recordPath] !== brandRecordSha256 ||
     delta.historicalRecordPins[countryRecordPath] !== countryRecordSha256 ||
-    delta.previousDeltaRecordSha256 !== previousDeltaRecordSha256 ||
+    delta.previousDeltaRecordSha256 !== countryHomeDeltaRecordSha256 ||
     JSON.stringify(delta.rows.map((r) => [r.sourceRecord, r.path])) !==
       JSON.stringify(expected)
   )
@@ -135,6 +139,11 @@ export async function publishBrandShell(root = repositoryRoot) {
     previousDeltaRecordSha256
   )
     throw new Error('BRAND_PREVIOUS_SOURCE_DELTA_HASH_MISMATCH');
+  if (
+    sha256(await readFile(path.join(root, countryHomeDeltaRecordPath))) !==
+    countryHomeDeltaRecordSha256
+  )
+    throw new Error('BRAND_COUNTRY_HOME_SOURCE_DELTA_HASH_MISMATCH');
   const deltaProof = verifyBrandSourceDelta(
     await readFile(path.join(root, deltaRecordPath)),
   );
