@@ -1,0 +1,565 @@
+name: World H0 official image private HTTPS cold pair
+
+on:
+  push:
+    branches: ['codex/season1-h0-isolated-verification']
+    paths: ['.github/workflows/world-h0-registered-https.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  actual-h0-registered-https:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    env:
+      ECONMIND_ENV: ci
+      ECONMIND_REGISTERED_FINAL_NODE_NATIVE: '1'
+      NODE_OPTIONS: --max-old-space-size=6500
+      COMPANION_RELEASE: df8bb4e520914b685b9f5f9353e7f3c184d130e0
+      IMAGE_CONFIG: sha256:22901c68581873184b29b76aaeca332a1ebca922be8f07a59395d3ede0f74451
+      IMAGE_TAR_SHA: 91599c38c2d1156f992c796f6a10e234228b13e72ed51affbccb1dd997391154
+      WORLD_RELEASE: 81862a531c720da1a13ab269d3a0d6c00f6cb95e
+      PARENT_SHA: ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f
+      CHILD_SHA: 835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f
+      RECEIPTS_SHA: 7d37e721da1021b290d8a1464e4fec096046efe623c2a5d12ee719a28fba5ae6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 81862a531c720da1a13ab269d3a0d6c00f6cb95e
+          path: product
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+          run_install: false
+          package_json_file: source/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - name: Verify all immutable migration Git objects before running the fixture
+        working-directory: product
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module - <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import assert from 'node:assert/strict';
+          const {migrations}=JSON.parse(readFileSync('database/migrations/manifest.json','utf8'));
+          assert.equal(migrations.length,23);
+          for (const item of migrations) {
+            assert.match(item.artifact_source_commit,/^[0-9a-f]{40}$/);
+            assert.match(item.path,/^database\/migrations\/artifacts\/[A-Za-z0-9_.-]+\.sql$/);
+            const historical=execFileSync('git',['--no-replace-objects','show',item.artifact_source_commit+':'+item.path]);
+            assert.ok(historical.equals(readFileSync(item.path)),item.migration_id);
+            assert.equal(createHash('sha256').update(historical).digest('hex'),item.sha256,item.migration_id);
+          }
+          console.log('H0_MIGRATION_PROVENANCE_23_OF_23');
+          JS
+      - name: Prefetch the pinned PostgreSQL fixture image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c
+          docker pull --platform linux/amd64 "$image"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
+          docker run --rm --pull=never --network none --read-only --cap-drop ALL \
+            --entrypoint postgres "$image" --version |
+            grep -Eq '^postgres [(]PostgreSQL[)] 16[.]15([[:space:]]|$)'
+      - name: Verify and load the exact archived official Linux image
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 47278071107 --repo "$GITHUB_REPOSITORY" \
+            --name "registered-http-image-$WORLD_RELEASE" --dir "$RUNNER_TEMP/verified-image"
+          cd "$RUNNER_TEMP/verified-image"
+          printf '%s  registered-node.tar.gz\n' "$IMAGE_TAR_SHA" | sha256sum -c
+          docker load -i registered-node.tar.gz
+          test "$(docker image inspect -f '{{.Id}}' "$IMAGE_CONFIG")" = "$IMAGE_CONFIG"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$IMAGE_CONFIG")" = linux/amd64
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_CONFIG")" = "$WORLD_RELEASE"
+          test "$(docker image inspect -f '{{index .Config.Labels "io.econmind.companion.revision"}}' "$IMAGE_CONFIG")" = "$COMPANION_RELEASE"
+      - name: Generate and authenticate the immutable H0 input
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          pnpm install --frozen-lockfile
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          mkdir "$RUNNER_TEMP/h0"
+          node tools/office-connection/postwar-gcu-opening.mjs --world WORLD_POSTWAR_GCU_OPENING_20261029_V1 \
+            --seed SEED_POSTWAR_GCU_OPENING_20261029_V1 --value-date 2026-10-29 \
+            --out "$RUNNER_TEMP/h0/parent" > "$RUNNER_TEMP/h0-parent.log"
+          printf '%s  %s\n' "$PARENT_SHA" "$RUNNER_TEMP/h0/parent/final-seed.json" | sha256sum -c
+          node tools/office-connection/postwar-rehearsal-child-source.mjs \
+            --parent "$RUNNER_TEMP/h0/parent/final-seed.json" \
+            --out "$RUNNER_TEMP/h0/child" --candidate-only > "$RUNNER_TEMP/h0-child.log"
+          {
+            printf '%s  %s\n' "$CHILD_SHA" "$RUNNER_TEMP/h0/child/candidate-seed.json"
+            printf '%s  %s\n' "$RECEIPTS_SHA" "$RUNNER_TEMP/h0/child/receipts.json"
+          } | sha256sum -c
+      - name: Prepare and seal the separate C10 H0 fixture
+        working-directory: product
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$WORLD_RELEASE"
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /workspace/.cloud-setup/evidence
+          pnpm install --frozen-lockfile
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api build
+          export H0_EVIDENCE
+          H0_EVIDENCE=$(mktemp -d /workspace/.cloud-setup/evidence/h0.XXXXXX)
+          printf 'H0_TLS_FIXTURE_DIR=%s\n' "$H0_EVIDENCE" >> "$GITHUB_ENV"
+          export H0_MANIFEST="$RUNNER_TEMP/h0/child/manifest.json"
+          cat > ci-h0-vite.config.ts <<'TS'
+          export default {test:{include:['ci-h0-readback.test.ts'],testTimeout:24*60_000, maxWorkers:1}};
+          TS
+          cat > ci-h0-readback.test.ts <<'TS'
+          import assert from 'node:assert/strict';
+          import { test } from 'vitest';
+          import { writeFile } from 'node:fs/promises';
+          import { prepareFreshRegisteredNodeRehearsal } from './tests/support/fresh-registered-node-rehearsal.js';
+          test('assemble exact H0 in the runner-owned isolated database without execution', async () => {
+            assert.equal(process.env.GITHUB_ACTIONS, 'true');
+            assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
+            const p = await prepareFreshRegisteredNodeRehearsal({
+              repositoryRoot: process.cwd(),
+              evidenceDirectory: process.env.H0_EVIDENCE!,
+              manifestFile: process.env.H0_MANIFEST!,
+              expectedCommit: process.env.WORLD_RELEASE!,
+              includeC10Industry: true,
+            });
+            try {
+              assert.equal(p.fixture.marker.classification, 'TEST_ONLY_ISOLATED_REFERENCE_NOT_PRODUCTION');
+              assert.equal(p.descriptor.worldId,'WORLD_POSTWAR_GCU_OPENING_20261029_V1');
+              assert.equal(p.descriptor.seedFingerprint,'sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a');
+              assert.equal((p.receipt.c10 as {classification?: string} | undefined)?.classification, 'TEST_ONLY_C10_SOURCE_BOUND_HTTP_ATTACHMENT_NOT_LOGISTICS_EXECUTION');
+              const counters = await p.setup.counts();
+              assert.equal(counters.worldVersion,'0');
+              assert.equal(counters.eventSequence,'0');
+              assert.equal(counters.commands,'0');
+              assert.equal(counters.receipts,'0');
+              assert.equal(counters.queues,'0');
+              assert.deepEqual(p.receipt.before,counters);
+              assert.deepEqual(p.receipt.after,counters);
+              assert.equal((p.receipt.sourceInitializer as {status:string}).status,'COMMITTED_ACTUAL_SOURCE_DERIVATION');
+                        const d=p.descriptor, subject=p.setup.subjects.COUNTRY_10;
+                        assert.match(subject,/^[a-f0-9-]{36}$/);
+                        assert.equal(d.configuration.auth.projectRef,'abcdefghijklmnopqrst');
+                        assert.match(d.readRole,/^[a-z_][a-z0-9_]{0,62}$/);
+                        const direct=await p.fixture.clone.installer.connect();
+                        try {
+                          await direct.query('begin isolation level repeatable read read only');
+                          await direct.query('set local role "'+d.readRole+'"');
+                          await direct.query("select set_config('request.jwt.claim.sub',$1,true)",[subject]);
+                          const {rows}=await direct.query("select * from world_v2.read_postwar_office_projection_page($1,'INDUSTRY','opening-inventory-entries',0,1,null)",[d.worldId]);
+                          assert.equal(rows.length,1);
+                          const record=rows[0], model=record.source_json, scope=record.scope_json, page=record.page_json;
+                          assert.equal(record.status,'PAGE');
+                          assert.equal(scope.countryId,'COUNTRY_10');
+                          assert.equal(scope.authSubject,subject);
+                          assert.equal(scope.officeId,'INDUSTRY');
+                          assert.equal(model.worldVersion,'0');
+                          assert.equal(model.eventSequence,'0');
+                          const result=JSON.parse(record.rows_text);
+                          assert.equal(result.length,1);
+                          await direct.query('commit');
+                          await writeFile(process.env.H0_EVIDENCE+'/https-vector.json',JSON.stringify({scope,model,page,rows:result,token:p.setup.signToken('COUNTRY_10')}),{flag:'wx',mode:0o600});
+                        } finally { direct.release(); }
+              console.log(JSON.stringify({result:'PINNED_H0_DISPOSABLE_DATABASE_PASS',fixtureOnly:true,httpStarted:false,consumerStarted:false,clockStarted:false,production:false}));
+            } finally {
+              try { await p.setup.close(); } finally { await p.fixture.cleanup(); }
+            }
+          });
+          TS
+          pnpm exec vitest run --config ci-h0-vite.config.ts
+      - name: Exercise two official read-only HTTPS hosts against the private database
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/h0-https-edge.mjs" <<'H0EDGE'
+          import https from 'node:https';
+          import http from 'node:http';
+          import { readFileSync } from 'node:fs';
+          import { createPublicKey } from 'node:crypto';
+          import { isDeepStrictEqual } from 'node:util';
+          
+          const root = '/run/h0-edge/';
+          const issuer = 'abcdefghijklmnopqrst.supabase.co';
+          const route = '/v1/postwar-office-runtime';
+          const read = name => readFileSync(root + name);
+          const tls = name => ({
+            key: read(name + '.key'), cert: read(name + '.crt'), minVersion: 'TLSv1.2',
+          });
+          
+          // Produced by the reviewed C10 fixture read path, with the actual attached seat.
+          const reviewed = JSON.parse(read('industry-read.json'));
+          const { keys } = JSON.parse(read('public-jwks.json'));
+          if (!Array.isArray(keys) || keys.length !== 1) throw Error('expected one job public key');
+          const j = keys[0];
+          if (j.kty !== 'EC' || j.crv !== 'P-256' || j.alg !== 'ES256' || j.use !== 'sig' ||
+              !j.kid || 'd' in j || !['x', 'y'].every(k => /^[A-Za-z0-9_-]{43}$/.test(j[k]))) {
+            throw Error('invalid public ES256 fixture key');
+          }
+          createPublicKey({ key: j, format: 'jwk' });
+          const publicSet = JSON.stringify({
+            keys: [{ kty: j.kty, crv: j.crv, x: j.x, y: j.y, alg: j.alg, use: j.use, kid: j.kid }],
+          });
+          const port = Number(process.env.H0_HTTP_PORT);
+          if (!Number.isInteger(port) || port < 1 || port > 65535 || [443, 8443].includes(port)) {
+            throw Error('unexpected registered HTTP port');
+          }
+          function end(res, status) {
+            res.writeHead(status, { 'cache-control': 'no-store' });
+            res.end();
+          }
+          
+          https.createServer(tls('issuer'), (req, res) => {
+            if (req.method !== 'GET' || req.url !== '/auth/v1/.well-known/jwks.json' ||
+                req.socket.servername !== issuer || ![issuer, issuer + ':443'].includes(req.headers.host)) {
+              return end(res, 404);
+            }
+            res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+            res.end(publicSet);
+          }).listen(443, '127.0.0.1');
+          
+          https.createServer(tls('gateway'), async (req, res) => {
+            if (req.method !== 'POST' || req.url !== route) return end(res, 404);
+            if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return end(res, 415);
+            try {
+              let size = 0;
+              const chunks = [];
+              for await (const chunk of req) {
+                size += chunk.length;
+                if (size > 65536) return end(res, 413);
+                chunks.push(chunk);
+              }
+              const raw = Buffer.concat(chunks);
+              if (!isDeepStrictEqual(JSON.parse(raw.toString('utf8')), reviewed)) return end(res, 400);
+              const headers = {
+                'content-type': 'application/json', 'content-length': raw.length, accept: 'application/json',
+              };
+              for (const h of ['authorization', 'origin']) {
+                if (req.headers[h]) headers[h] = req.headers[h];
+              }
+              const upstream = http.request({
+                hostname: '127.0.0.1', port, path: route, method: 'POST', headers, agent: false,
+              }, reply => {
+                res.writeHead(reply.statusCode, {
+                  'content-type': reply.headers['content-type'] || 'application/octet-stream',
+                  'cache-control': 'no-store',
+                });
+                reply.on('error', () => res.destroy());
+                reply.pipe(res);
+              });
+              upstream.setTimeout(10000, () => upstream.destroy());
+              upstream.on('error', () => res.headersSent ? res.destroy() : end(res, 502));
+              res.on('close', () => { if (!res.writableEnded) upstream.destroy(); });
+              upstream.end(raw);
+            } catch {
+              if (!res.headersSent) end(res, 400);
+            }
+          }).listen(8443, '127.0.0.1');
+          H0EDGE
+          cat > "$RUNNER_TEMP/h0-https-probe.mjs" <<'H0PROBE'
+          import assert from 'node:assert/strict';
+          import https from 'node:https';
+          import { readFileSync } from 'node:fs';
+          const root='/run/ci-probe/';
+          const vector=JSON.parse(readFileSync(root+'vector.json'));
+          const raw=readFileSync(root+'request.json');
+          const req=JSON.parse(raw);
+          const cab=readFileSync(root+'edge.crt');
+          const get=(authorized)=>new Promise((resolve,reject)=>{
+           const h=https.request({hostname:'127.0.0.1',servername:'localhost',port:8443,path:'/v1/postwar-office-runtime',method:'POST',ca:cab,timeout:20000,agent:false,headers:{
+            'content-type':'application/json','content-length':raw.length,origin:'https://pages-test.example',
+            ...(authorized?{authorization:'Bearer '+vector.token}:{}),
+           }},r=>{
+            const chunks=[];let n=0;
+            r.on('error',reject);
+            r.on('data',c=>{n+=c.length;if(n>65536)r.destroy(Error('READ_RESPONSE_LIMIT'));else chunks.push(c);});
+            r.on('end',()=>resolve([r.statusCode,Buffer.concat(chunks).toString('utf8')]));
+           });
+           h.on('timeout',()=>h.destroy(Error('READ_TIMEOUT')));
+           h.on('error',reject);
+           h.end(raw);
+          });
+          const anon=await get(false);
+          assert.ok([401,403].includes(anon[0]),'ANONYMOUS_READ_MUST_BE_DENIED:'+anon[0]);
+          const [status,rawBody]=await get(true);
+          const value=JSON.parse(rawBody);
+          assert.equal(status,200,'AUTHENTICATED_READ_FAILED:'+status+':'+(/^[A-Z0-9_]{1,120}$/.test(value?.error?.code??'')?value.error.code:'UNKNOWN'));
+          for(const key of ['schemaVersion','dataset','requestId']) assert.equal(value[key],req[key],key);
+          assert.equal(value.ok,true);
+          assert.equal(value.status,'AVAILABLE');
+          assert.deepEqual(value.page,vector.page);
+          assert.deepEqual(value.rows,vector.rows);
+          const source=value.source;
+          for(const key of ['worldId','countryId','officeId','scopeKey']) assert.equal(source[key],vector.scope[key],key);
+          assert.equal(source.authSubjectId,vector.scope.authSubject);
+          assert.equal(source.authorizationRevision,vector.scope.authorizationVersion);
+          for(const key of ['admissionRef','worldVersion','eventSequence','modelVersion','sourceVersion','sourceRevision','pageHash','returnedRowsHash','hashAlgorithm']) assert.equal(source[key],vector.model[key],key);
+          assert.equal(source.seedRef,vector.model.seedId);
+          assert.equal(source.contentHash,vector.model.seedFingerprint);
+          assert.equal(source.sourcePointer.schemaVersion,'postwar-inventory-source-pointer-v2');
+          assert.deepEqual(source.sourcePointer,vector.model.sourcePointer);
+          console.log('ISOLATED_C10_HTTPS_SQL_ROW_MATCH');
+          H0PROBE
+          cat > "$RUNNER_TEMP/h0-registered-runner.mjs" <<'H0RUNNER'
+          import assert from 'node:assert/strict';
+          import { spawnSync } from 'node:child_process';
+          import { randomBytes } from 'node:crypto';
+          import { readFileSync, writeFileSync, copyFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, realpathSync } from 'node:fs';
+          import { join } from 'node:path';
+          
+          const e=process.env;
+          assert.equal(e.GITHUB_ACTIONS,'true');
+          assert.equal(e.RUNNER_ENVIRONMENT,'github-hosted');
+          assert.match(e.GITHUB_RUN_ID,/^[0-9]+$/);
+          assert.match(e.GITHUB_RUN_ATTEMPT,/^[0-9]+$/);
+          const tag='h0-tls-'+e.GITHUB_RUN_ID+'-'+e.GITHUB_RUN_ATTEMPT;
+          const image='postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c';
+          const dir=realpathSync(e.H0_TLS_FIXTURE_DIR);
+          assert.match(dir,/^\/workspace\/\.cloud-setup\/evidence\/h0\.[A-Za-z0-9]+$/);
+          const j=(path)=>JSON.parse(readFileSync(join(dir,path),'utf8'));
+          const check=j('pg/retained-checkpoint.json'), descriptor=j('registered-node-descriptor.json');
+          assert.equal(check.classification,'TEST_ONLY_OWNED_DATABASE_STATE_NOT_RESTORED_AUTHORITY');
+          assert.equal(check.resourceState,'RETAINED_STOPPED');
+          assert.equal(check.runtimeReady,false);
+          assert.equal(check.allowConnections,false);
+          assert.equal(check.h0RestoreEligible,true);
+          assert.equal(descriptor.classification,'TEST_ONLY_CONFIGURATION_NOT_LIVE_AUTHORITY');
+          assert.equal(descriptor.descriptor.worldId,'WORLD_POSTWAR_GCU_OPENING_20261029_V1');
+          assert.ok(descriptor.actors.COUNTRY_10);
+          const pg=descriptor.descriptor;
+          const roles=[pg.readRole,pg.intakeRole,pg.sourceRole,pg.workerRole,pg.publicationRole,pg.industryPublicationRole];
+          assert.equal(new Set(roles).size,6);
+          for (const role of roles) assert.match(role,/^(?!pg_|postgres$|anon$|authenticated$|service_role$)[a-z_][a-z0-9_]{0,62}$/);
+          const db=check.templateDatabase;
+          assert.equal(db,pg.database);
+          assert.match(db,/^postwar_clone_[a-z0-9_]+$/);
+          const src=check.ownedContainer;
+          assert.match(src,/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,126}$/);
+          const sourceVolume=check.volume.name;
+          assert.match(sourceVolume,/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,126}$/);
+          assert.equal(check.volume.kind,'DOCKER_NAMED_VOLUME');
+          assert.match(check.ownershipNonce,/^[a-z0-9-]+$/i);
+          function run(bin,args,stage,input,expectedFailure=false) {
+            const r=spawnSync(bin,args,{input,encoding:'utf8',timeout:90000,maxBuffer:2**21});
+            assert.ok(!r.error,stage);
+            if(expectedFailure) { assert.equal(r.status,2,stage); return r.stderr; }
+            const sqlstate=stage==='private socket SQL' ? String(r.stderr).match(/(?:ERROR|FATAL):\s+([A-Z0-9]{5})(?:\s|$)/)?.[1] : undefined;
+            assert.ok(r.status===0,stage+(sqlstate?':'+sqlstate:''));
+            return r.stdout.trim();
+          }
+          const d=(args,stage,input,fail=false)=>run('docker',args,stage,input,fail);
+          const inspect=(id,fmt)=>d(['inspect','--format',fmt,id],'inspect owned resource');
+          assert.equal(inspect(src,'{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}'),'exited 0 false');
+          assert.equal(inspect(src,'{{index .Config.Labels "econmind.reference.nonce"}}'),check.ownershipNonce);
+          assert.equal(inspect(src,'{{.Image}}'),d(['image','inspect','-f','{{.Id}}',image],'pinned image'));
+          const mount=JSON.parse(inspect(src,'{{json .Mounts}}')).find(x=>x.Destination==='/var/lib/postgresql/data');
+          assert.equal(mount?.Name,sourceVolume);
+          assert.equal(mount?.Type,'volume');
+          assert.equal(d(['volume','inspect','-f','{{index .Labels "econmind.reference.nonce"}}',sourceVolume],'source volume witness'),check.ownershipNonce);
+          const scratch=mkdtempSync(join(realpathSync(e.RUNNER_TEMP),'h0-tls-'));
+          const vol=tag+'-data';
+          let createdVolume=false, createdContainer=false;
+          function local(sql, trustedDb='postgres') {
+           return d(['exec','-i','--user','postgres',tag,'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=sqlstate','-h','/var/run/postgresql','-d',trustedDb],'private socket SQL',sql+'\n');
+          }
+          function awaitStartup(){
+           for(let i=0;i<100;i++){
+             const p=spawnSync('docker',['exec','--user','postgres',tag,'pg_isready','-q','-h','/var/run/postgresql','-d','postgres'],{timeout:4000});
+             if(p.status===0) return;
+             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,300);
+           }
+           throw Error('private PG startup not verified');
+          }
+          const counts="select h.world_version::text,h.event_sequence::text,(select count(*) from world_v2.command_submission where world_id=h.world_id),(select count(*) from world_v2.command_receipt where world_id=h.world_id),(select count(*) from world_v2.authoritative_event where world_id=h.world_id),(select count(*) from world_v2.financial_posting_batch where world_id=h.world_id),(select count(*) from world_v2.inventory_posting where world_id=h.world_id),(select count(*) from world_v2.command_queue where world_id=h.world_id) from world_v2.world_head h where h.world_id='WORLD_POSTWAR_GCU_OPENING_20261029_V1'";
+          const passwords=roles.map(()=>randomBytes(32).toString('base64url'));
+          function psqlTls(role,password,verify,expectedFailure=false){
+            const shell='IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -X -qAt -w -v ON_ERROR_STOP=1 "$@"';
+            return d(['exec','-i','--user','postgres',tag,'sh','-c',shell,'sh','host='+ (verify?'localhost':'pg-other.invalid') + ' hostaddr=127.0.0.1 port=5432 dbname='+db+' user='+role+' sslmode=verify-full sslrootcert=/var/lib/postgresql/data/h0-tls.crt connect_timeout=5','-c',"select current_user,current_database(),ssl,version from pg_stat_ssl where pid=pg_backend_pid()"],'verify TLS login',password+'\n',expectedFailure);
+          }
+          
+          const official='sha256:22901c68581873184b29b76aaeca332a1ebca922be8f07a59395d3ede0f74451';
+          const issuer='abcdefghijklmnopqrst.supabase.co';
+          const registrationPort=4101;
+          function httpsPair(){
+            const host=tag+'-registered', edge=tag+'-edge';
+            const edgeDir=join(scratch,'edge'), hostDir=join(scratch,'node'), probeDir=join(scratch,'probe');
+            for(const x of [edgeDir,hostDir,probeDir]) mkdirSync(x,{mode:0o755});
+            const runner=realpathSync(e.RUNNER_TEMP);
+            const input=join(runner,'h0');
+            const ticket=j('https-vector.json');
+            const request={schemaVersion:'postwar-office-runtime-read-v1',requestId:'1cf0a5fd-e6f4-4722-8f37-07f78a232911',operation:'READ_CURRENT_OFFICE_OPENING',dataset:'opening-inventory-entries',officeId:'INDUSTRY',page:{offset:0,limit:1}};
+            assert.equal(pg.configuration.auth.expectedIssuer,'https://'+issuer+'/auth/v1');
+            assert.equal(pg.configuration.auth.jwksUrl,pg.configuration.auth.expectedIssuer+'/.well-known/jwks.json');
+            assert.equal(pg.configuration.admittedWorldPins.worldId,pg.worldId);
+            assert.equal(ticket.scope.countryId,'COUNTRY_10');
+            assert.equal(ticket.scope.authSubject,descriptor.subjects.COUNTRY_10);
+            assert.equal(pg.configuration.endpointPins.projectionPath,'/v1/postwar-office-runtime');
+            assert.ok(pg.configuration.routeOptions.allowedOrigins.includes('https://pages-test.example'));
+            assert.match(ticket.token,/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+            assert.equal(pg.install.industry,true);
+            run('openssl',['req','-new','-newkey','rsa:2048','-x509','-sha256','-nodes','-days','1','-subj','/CN='+issuer,'-addext','subjectAltName=DNS:'+issuer+',DNS:localhost,IP:127.0.0.1','-keyout',join(edgeDir,'issuer.key'),'-out',join(edgeDir,'issuer.crt')],'generate one job-only edge TLS identity');
+            chmodSync(join(edgeDir,'issuer.key'),0o444);
+            copyFileSync(join(edgeDir,'issuer.key'),join(edgeDir,'gateway.key'));
+            copyFileSync(join(edgeDir,'issuer.crt'),join(edgeDir,'gateway.crt'));
+            writeFileSync(join(edgeDir,'public-jwks.json'),JSON.stringify(pg.jwks));
+            writeFileSync(join(edgeDir,'industry-read.json'),JSON.stringify(request));
+            copyFileSync(join(runner,'h0-https-edge.mjs'),join(edgeDir,'edge.mjs'));
+            writeFileSync(join(probeDir,'vector.json'),JSON.stringify(ticket),{mode:0o400});
+            // Run as the matching non-root runner UID to read the private fixture vector.
+            writeFileSync(join(probeDir,'request.json'),JSON.stringify(request));
+            copyFileSync(join(edgeDir,'issuer.crt'),join(probeDir,'edge.crt'));
+            copyFileSync(join(runner,'h0-https-probe.mjs'),join(probeDir,'probe.mjs'));
+            writeFileSync(join(hostDir,'ca.crt'),readFileSync(join(scratch,'tls.crt'),'utf8')+'\n'+readFileSync(join(edgeDir,'issuer.crt'),'utf8'));
+            const config={
+              schemaVersion:'registered-postwar-node-v1',environment:'staging',
+              workerId:pg.workerId,executionRegistrationRef:pg.registrationRef,port:registrationPort,
+              seedPath:'/run/econmind-input/child.json',seedFileSha256:e.CHILD_SHA,
+              beneficialRent:{...pg.beneficialRent,parentSeedPath:'/run/econmind-input/parent.json',receiptsPath:'/run/econmind-input/receipts.json'},
+              roles:{source:pg.sourceRole,intake:pg.intakeRole,worker:pg.workerRole,actor:pg.readRole},
+              install:pg.install,countries:pg.countries,read:pg.configuration
+            };
+            assert.equal(config.beneficialRent.parentSeedFileSha256,e.PARENT_SHA);
+            assert.equal(config.beneficialRent.receiptsFileSha256,e.RECEIPTS_SHA);
+            writeFileSync(join(hostDir,'node.json'),JSON.stringify(config));
+            const dsn=join(scratch,'environment');
+            writeFileSync(dsn,['READ','INTAKE','SOURCE','WORKER','PUBLICATION','INDUSTRY_PUBLICATION'].map((k,i)=>
+              'WORLD_NODE_'+k+'_DATABASE_URL=postgresql://'+roles[i]+':'+passwords[i]+'@localhost:5432/'+db
+            ).join('\n')+'\n',{mode:0o600});
+            for(const [source,target] of [['parent/final-seed.json','parent.json'],['child/candidate-seed.json','child.json'],['child/receipts.json','receipts.json']]) {
+               copyFileSync(join(input,source),join(hostDir,target));
+               chmodSync(join(hostDir,target),0o444);
+            }
+            // Mount host files beneath two explicit read-only directories. No Docker
+            // socket, environment file or JWT signing material is mounted in the app.
+            const args=['--pull=never','--network','container:'+tag,'--read-only','--cap-drop','ALL','--security-opt','no-new-privileges'];
+            const mount=(from,to)=>['--mount','type=bind,src='+from+',dst='+to+',readonly'];
+            const probeUser=String(process.getuid())+':'+String(process.getgid());
+            const namespaceNode=(js,args2=[])=>d(['run','--rm',...args,'--entrypoint','node',official,'-e',js,...args2],'same-namespace sanity check');
+            namespaceNode("require('node:dns').lookup(process.argv[1],{all:true},(e,a)=>{if(e||!a.length||a.some(x=>x.address!=='127.0.0.1'))process.exitCode=1})",[issuer]);
+            let first=null;
+            for(const phase of ['first','cold']){
+              let edgeOn=false, hostOn=false;
+              try{
+                d(['create',...args,'--name',edge,...mount(edgeDir,'/run/h0-edge'),'-e','H0_HTTP_PORT='+registrationPort,'--entrypoint','node',official,'/run/h0-edge/edge.mjs'],'create private edge');
+                edgeOn=true;
+                d(['start',edge],'start private edge');
+                const waitPort="const net=require('node:net'),p=+process.argv[1],deadline=Date.now()+85000;function go(){const s=net.connect(p,'127.0.0.1');s.once('connect',()=>s.destroy());s.once('error',()=>{if(Date.now()>deadline)process.exitCode=1;else setTimeout(go,300)});}go();";
+                namespaceNode(waitPort,['8443']);
+                d(['create',...args,'--name',host,'--tmpfs','/tmp',...mount(hostDir,'/run/econmind'),...mount(hostDir,'/run/econmind-input'),'--env-file',dsn,
+                   '-e','ECONMIND_ENV=staging','-e','NODE_OPTIONS=--max-old-space-size=5500',
+                   '-e','NODE_EXTRA_CA_CERTS=/run/econmind/ca.crt',official,'/run/econmind/node.json'],'create official registered host');
+                hostOn=true;
+                assert.equal(inspect(host,'{{.Image}} {{.Path}} {{join .Args " "}}'),official+' node apps/world-api/dist/registered-main.js /run/econmind/node.json');
+                const id=inspect(host,'{{.Id}}');
+                assert.match(id,/^[a-f0-9]{64}$/);
+                assert.notEqual(id,first);
+                if(phase==='first') first=id;
+                d(['start',host],'start official registered host');
+                // Poll readiness via its exact bounded startup marker (not HTTP evidence).
+                let listening=false;
+                for(let i=0;i<620;i++){
+                  const logs=d(['logs',host],'read official bounded startup event');
+                  const state=inspect(host,'{{.State.Status}}');
+                  if(state!=='running'){
+                    const output=spawnSync('docker',['logs',host],{encoding:'utf8',timeout:10000,maxBuffer:2**20});
+                  const code=(String(logs)+String(output.stderr)).match(/"code":"([A-Z0-9_:]{1,180})"/)?.[1];
+                    throw Error('REGISTERED_STARTUP_FAILED'+(code?':'+code:''));
+                  }
+                  if(logs.split('\n').some(s=>{
+                    try{const x=JSON.parse(s);return x.event==='REGISTERED_NODE_HTTP_LISTENING'&&x.worldId===pg.worldId&&x.port===registrationPort&&x.consumerStarted===false&&x.clockStarted===false;}catch{return false;}
+                  })){listening=true;break;}
+                  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,800);
+                }
+                assert.ok(listening,'OFFICIAL_REGISTERED_HTTP_STARTUP_NOT_OBSERVED');
+                const actual=d(['run','--rm',...args,'--user',probeUser,...mount(probeDir,'/run/ci-probe'),'--entrypoint','node',official,'/run/ci-probe/probe.mjs'],'C10 HTTPS/SQL comparison');
+                assert.equal(actual,'ISOLATED_C10_HTTPS_SQL_ROW_MATCH');
+                assert.equal(local(counts+';',db),'0|0|0|0|0|0|0|0');
+                d(['stop','--time','45',host],'stop registered host');
+                assert.equal(inspect(host,'{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}'),'exited 0 false');
+                console.log('C10_REGISTERED_HTTPS_'+phase.toUpperCase()+'_SQL_MATCH');
+              } finally {
+                try{if(hostOn)d(['rm','-f',host],'remove test host');}
+                finally{if(edgeOn)d(['rm','-f',edge],'remove test edge');}
+              }
+              // Force a clean physical database restart between independent app hosts.
+              if(phase==='first'){
+                d(['stop','--time','30',tag],'stop listener for cold restart');
+                assert.equal(inspect(tag,'{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}'),'exited 0 false');
+                d(['start',tag],'restart private database for cold host');
+                awaitStartup();
+              }
+            }
+          }
+          
+          try {
+            run('openssl',['req','-new','-newkey','rsa:2048','-x509','-sha256','-nodes','-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1','-keyout',join(scratch,'tls.key'),'-out',join(scratch,'tls.crt')],'generate job-only CA and server material');
+            writeFileSync(join(scratch,'pg_hba.conf'),'local all postgres trust\nhostssl '+db+' '+roles.join(',')+' 127.0.0.1/32 scram-sha-256\nhost all all 0.0.0.0/0 reject\nhost all all ::/0 reject\n',{mode:0o600});
+            d(['volume','create','--label','econmind.acceptance=TEST_ONLY',vol],'create exclusive clone volume');
+            createdVolume=true;
+            const copy=[
+              'set -eu; test -z "$(ls -A /new)"; test "$(cat /old/PG_VERSION)" = 16;',
+              'test ! -L /old/pg_wal; test -z "$(ls -A /old/pg_tblspc)";',
+              'test "$(pg_controldata /old | awk -F: \'/^Database cluster state/{gsub(/^ +/,"",$2);print $2}\')" = "shut down";',
+              'cp -a /old/. /new/; install -o postgres -g postgres -m 0600 /tls/tls.key /new/h0-tls.key;',
+              'install -o postgres -g postgres -m 0644 /tls/tls.crt /new/h0-tls.crt;',
+              'install -o postgres -g postgres -m 0600 /tls/pg_hba.conf /new/h0-tls-hba.conf;'
+            ].join(' ');
+            d(['run','--rm','--pull=never','--network','none','--read-only','--user','0','--mount','type=volume,src='+sourceVolume+',dst=/old,readonly','--mount','type=volume,src='+vol+',dst=/new,volume-nocopy','--mount','type=bind,src='+scratch+',dst=/tls,readonly','--entrypoint','sh',image,'-c',copy],'cold copy sealed disposable fixture');
+            d(['create','--pull=never','--name',tag,'--network','none','--add-host',issuer+':127.0.0.1','--read-only','--mount','type=volume,src='+vol+',dst=/var/lib/postgresql/data','--tmpfs','/tmp','--tmpfs','/var/run/postgresql','--shm-size','256m',image,'postgres','-c','listen_addresses=127.0.0.1','-c','ssl=on','-c','ssl_min_protocol_version=TLSv1.2','-c','ssl_cert_file=/var/lib/postgresql/data/h0-tls.crt','-c','ssl_key_file=/var/lib/postgresql/data/h0-tls.key','-c','hba_file=/var/lib/postgresql/data/h0-tls-hba.conf'],'configure private clone without published ports');
+            createdContainer=true;
+            const start=()=>{d(['start',tag],'start owned private clone');awaitStartup();};
+            const stop=()=>{d(['stop','--time','30',tag],'clean private clone shutdown'); assert.equal(inspect(tag,'{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}'),'exited 0 false');};
+            start();
+            assert.equal(local('show server_version_num;'),'160015');
+            assert.equal(local("select datistemplate::text||'|'||datallowconn::text from pg_database where datname='"+db+"';"),'true|false');
+            assert.equal(local("select count(*) from pg_roles where rolcanlogin and not rolsuper and rolname in ("+roles.map(x=>"'"+x+"'").join(',')+");"),'6');
+            local('alter database "'+db+'" with is_template false allow_connections true;');
+            local(["begin;","set local password_encryption = 'scram-sha-256';",...roles.map((role,i)=>'alter role "'+role+'" password \''+passwords[i]+'\';'),"commit;"].join('\n'));
+            assert.equal(local("select count(*) from pg_authid where rolpassword like 'SCRAM-SHA-256$%' and rolname in ("+roles.map(x=>"'"+x+"'").join(',')+");"),'6');
+            for(const phase of ['first','cold']){
+              assert.equal(local(counts+';',db),'0|0|0|0|0|0|0|0');
+              for(let i=0;i<roles.length;i++){
+                const result=psqlTls(roles[i],passwords[i],true);
+                assert.match(result,new RegExp('^'+roles[i]+'\\|'+db+'\\|t\\|TLSv1\\.[23]$'));
+              }
+              if(phase==='first'){
+                assert.match(psqlTls(roles[0],'invalid_'+passwords[0],true,true),/password authentication failed/);
+                assert.match(psqlTls(roles[0],passwords[0],false,true),/does not match host name/);
+              }
+              stop();
+              if(phase==='first') start();
+            }
+            console.log(JSON.stringify({result:'H0_PRIVATE_POSTGRES_TLS_SIX_ROLE_PASS',roles:6,starts:2,headUnchanged:true}));
+            start();
+            httpsPair();
+            stop();
+            assert.equal(inspect(src,'{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}'),'exited 0 false');
+            console.log(JSON.stringify({result:'OFFICIAL_IMAGE_C10_H0_HTTPS_COLD_PAIR_PASS',c10:true,roles:6,httpsStarts:2,headUnchanged:true,httpStarted:true,production:false,clockStarted:false}));
+          } finally {
+            try {if(createdContainer) d(['rm','-f',tag],'remove only the owned TLS clone');}
+            finally {try{if(createdVolume)d(['volume','rm',vol],'remove only the owned TLS volume');}finally{rmSync(scratch,{recursive:true,force:true});}}
+          }
+          H0RUNNER
+          node --check "$RUNNER_TEMP/h0-https-edge.mjs"
+          node --check "$RUNNER_TEMP/h0-https-probe.mjs"
+          node "$RUNNER_TEMP/h0-registered-runner.mjs"
