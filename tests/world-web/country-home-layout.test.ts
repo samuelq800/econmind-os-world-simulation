@@ -33,7 +33,7 @@ describe('country-home map layout guardrails', () => {
       /\.national-drawer-head button\s*\{[^}]*flex: 0 0 32px;/,
     );
     expect(css).toContain('scroll-padding-top: 72px');
-    expect(js).toContain('trigger?.focus()');
+    expect(js).toContain('trigger?.focus({preventScroll:true})');
   });
 
   it('wraps complete mobile site labels, IDs and provenance instead of clipping a two-column grid', () => {

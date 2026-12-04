@@ -18,7 +18,7 @@ const drawerSource = game.slice(
   game.indexOf(' const sourceNote='),
 );
 const blockedSource = game.slice(
-  game.indexOf(' function blockedModule('),
+  game.indexOf(' function officeActions('),
   game.indexOf(' commands.close=()=>'),
 );
 const dismissSource = game.slice(
@@ -34,9 +34,12 @@ function fixture(countryScope: string, role: string, available = true) {
   const trigger = { isConnected: true, dataset: {}, focus: vi.fn() };
   const panel = {
     hidden: true,
+    dataset: {} as Record<string, string>,
+    scrollTop: 0,
     innerHTML: '',
     style: {} as Record<string, string>,
     setAttribute: vi.fn(),
+    querySelectorAll: () => [],
     contains: () => false,
     querySelector: () => ({ focus: vi.fn() }),
   };
@@ -53,7 +56,12 @@ function fixture(countryScope: string, role: string, available = true) {
     countryOffice: role,
     roles: Object.fromEntries(roles.map((key) => [key, { code: key }])),
     catalog: {
-      modules: roles.map((key) => ({ id: key, role: key, title: key })),
+      modules: roles.map((key) => ({
+        id: key,
+        role: key,
+        title: key,
+        fields: [],
+      })),
     },
     commands: {} as Record<string, (...args: unknown[]) => void>,
     document: {
@@ -62,6 +70,7 @@ function fixture(countryScope: string, role: string, available = true) {
       querySelector: () => panel,
     },
     mapHome: home,
+    role,
     esc: (value: string) => value.replaceAll('<', '&lt;'),
     window: {
       CountryGame: undefined as unknown,
@@ -74,7 +83,7 @@ function fixture(countryScope: string, role: string, available = true) {
     localStorage: { setItem: authority },
   };
   const api = runInNewContext(
-    `let sourceRequest=0,drawerReturnFocus=null,drawerReturnSelector=null;
+    `let sourceRequest=0,drawerReturnFocus=null,drawerReturnSelector=null,actionListScroll=0;
 const sourceNote='Selected source';let openModule;
 ${drawerSource}\n${dismissSource}\n${blockedSource}
 window.CountryGame=${available ? '{blockedModule,home:mapHome}' : 'undefined'};
@@ -103,12 +112,14 @@ describe('country module fail-closed visibility', () => {
           expect(f.classes.has('country-map-home')).toBe(true);
           expect(f.panel.hidden).toBe(false);
           expect(f.panel.innerHTML).toContain(
-            'World 实时数据与命令接口尚未接通',
+            'This public view cannot submit official actions.',
           );
           expect(f.panel.innerHTML).toContain('No World command was submitted');
-          expect(f.panel.innerHTML).toContain('data-cmd="country-home"');
-          f.api.commands['country-home']();
-          expect(f.home).toHaveBeenCalledOnce();
+          expect(f.panel.innerHTML).toContain('Back to country map');
+          expect(f.panel.innerHTML).toContain('My Team in Season 1');
+          f.api.commands['country-dismiss']();
+          expect(f.home).not.toHaveBeenCalled();
+          expect(f.trigger.focus).toHaveBeenCalledWith({ preventScroll: true });
           expect(f.panel.hidden).toBe(true);
           expect(f.authority).not.toHaveBeenCalled();
         }
@@ -121,8 +132,25 @@ describe('country module fail-closed visibility', () => {
     f.api.openModule('finance');
     f.api.commands['country-dismiss']();
     expect(f.panel.hidden).toBe(true);
-    expect(f.trigger.focus).toHaveBeenCalledOnce();
+    expect(f.trigger.focus).toHaveBeenCalledWith({ preventScroll: true });
     expect(f.classes.has('country-map-home')).toBe(true);
+    expect(f.authority).not.toHaveBeenCalled();
+  });
+
+  it('returns a blocked office action to its action list without remounting the map', () => {
+    const f = fixture('70', 'finance');
+    f.api.commands['country-functions']();
+    f.panel.scrollTop = 180;
+    f.api.commands['country-module']({ dataset: { module: 'finance' } });
+
+    expect(f.panel.dataset.drawerView).toBe('action-blocked');
+    expect(f.panel.innerHTML).toContain('Back to office actions');
+    expect(f.panel.innerHTML).toContain('data-module="finance"');
+    f.api.commands['country-back-actions']({ dataset: { module: 'finance' } });
+
+    expect(f.panel.dataset.drawerView).toBe('action-list');
+    expect(f.panel.scrollTop).toBe(180);
+    expect(f.home).not.toHaveBeenCalled();
     expect(f.authority).not.toHaveBeenCalled();
   });
 

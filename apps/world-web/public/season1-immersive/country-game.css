@@ -124,3 +124,47 @@ body.country-map-home{width:100%;height:auto;min-height:100dvh;max-height:none;m
  .national-lesson{margin:6px 0}
  .national-confirm{padding:8px 12px}
 }
+
+/* The public drawer floats over the country, not over a page-sized scroll box. */
+@media (min-width: 601px) {
+  .country-map-home .country-game div.national-drawer {
+    position: fixed;
+    top: clamp(12px, 12dvh, 110px);
+    bottom: auto;
+    max-height: calc(100dvh - clamp(12px, 12dvh, 110px) - 16px);
+    overscroll-behavior: contain;
+  }
+
+  .country-map-home .country-game div.national-drawer .national-drawer-head {
+    position: sticky;
+    top: -20px;
+    z-index: 1;
+    margin: -20px -20px 16px;
+    padding: 20px 20px 12px;
+    background: #f9f1db;
+  }
+}
+
+.national-drawer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.national-drawer-links :is(button, a) {
+  display: inline-grid;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid #bbaa72;
+  border-radius: 8px;
+  background: #fff9e8;
+  color: #294a42;
+  font: inherit;
+}
+
+.national-site-list [aria-current="true"] {
+  outline: 2px solid #356a5a;
+  outline-offset: -2px;
+}
