@@ -598,7 +598,7 @@
  commands['country-confirm']=()=>toast('Local allocation cannot execute a World Command. Use the trusted runtime review when connected.');
  commands['country-records']=()=>drawer('Decision record',`<p class="national-drawer-note">Local decisions · Official settlement not connected</p>${plan.records.length?plan.records.map(x=>`<article class="national-record"><small>${esc(x.subject||x.site)} · ${new Date(x.id).toLocaleTimeString('en-GB')}</small><strong>${n(x.value)} ${x.unit}</strong><span>Local decision saved</span></article>`).join(''):'<p>No local decisions yet</p>'}`);
  function officeActions(restoreModule){
-  drawer('All office actions',`<div class="national-site-list">${catalog.modules.filter(m=>m.role===roles[role].code).map(m=>`<button type="button" data-cmd="country-module" data-module="${esc(m.id)}"><h3>${esc(m.title==='VAT'?'增值税':m.title)}</h3><small>${m.fields.length} parameters ↗</small></button>`).join('')}</div>`,'action-list',restoreModule?actionListScroll:0,restoreModule?el=>[...el.querySelectorAll('[data-cmd="country-module"]')].find(button=>button.dataset.module===restoreModule):undefined);
+  drawer('All office actions',`<div class="national-site-list">${catalog.modules.filter(m=>m.role===roles[role].code).map(m=>`<button data-cmd="country-module" data-module="${m.id}" type="button"><h3>${esc(m.title==='VAT'?'增值税':m.title)}</h3><small>${m.fields.length} parameters ↗</small></button>`).join('')}</div>`,'action-list',restoreModule?actionListScroll:0,restoreModule?el=>[...el.querySelectorAll('[data-cmd="country-module"]')].find(button=>button.dataset.module===restoreModule):undefined);
  }
  commands['country-functions']=()=>officeActions();
  commands['country-back-actions']=button=>officeActions(button.dataset.module);
