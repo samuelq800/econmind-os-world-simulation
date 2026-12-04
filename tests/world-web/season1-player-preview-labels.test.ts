@@ -1,24 +1,26 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
+import { derivePlayerPreviewFile } from '../../scripts/player-preview-ux.mjs';
 
 const dir = new URL(
   '../../apps/world-web/public/season1-immersive/',
   import.meta.url,
 );
 const source = (file: string) => readFileSync(new URL(file, dir), 'utf8');
-const translations = source('i18n.js');
-const atlas = source('countries/countries.js');
-const dictionary = JSON.parse(source('locales/dictionary.json')) as Record<
+const published = (file: string) => derivePlayerPreviewFile(file, source(file));
+const translations = published('i18n.js');
+const atlas = published('countries/countries.js');
+const dictionary = JSON.parse(published('locales/dictionary.json')) as Record<
   string,
   string
 >;
-const phrases = JSON.parse(source('locales/phrases.json')) as Record<
+const phrases = JSON.parse(published('locales/phrases.json')) as Record<
   string,
   string
 >;
 const englishSource = JSON.parse(
-  source('locales/english-source.json'),
+  published('locales/english-source.json'),
 ) as Record<string, string>;
 const rhea = JSON.parse(source('countries/data/70.json')) as {
   facilities: { id: string; record: { name: string } }[];
@@ -43,6 +45,24 @@ function translate(language: 'en' | 'zh') {
 }
 
 describe('Rhea player preview display labels', () => {
+  it('deterministically derives the static display from exact selected inputs', () => {
+    const raw = source('country-game.js');
+    const display = published('country-game.js');
+    const commandIds = (script: string) =>
+      [...script.matchAll(/commands\['([^']+)'\]\s*=/gu)]
+        .map((match) => match[1])
+        .sort();
+    expect(display).not.toBe(raw);
+    expect(derivePlayerPreviewFile('country-game.js', raw)).toBe(display);
+    expect(
+      derivePlayerPreviewFile.bind(null, 'country-game.js', raw + '\n'),
+    ).toThrow('PLAYER_PREVIEW_DISPLAY_INPUT_MISMATCH:country-game.js');
+    expect(() => published('country-context.js')).toThrow(
+      'PLAYER_PREVIEW_DISPLAY_INPUT_MISMATCH:country-context.js',
+    );
+    expect(commandIds(display)).toEqual(commandIds(raw));
+  });
+
   it('localizes site labels without altering the opening fixture or stable site ID', () => {
     const grain = rhea.facilities.find(({ id }) => id === 'OPEN-70-GRAIN')!;
     expect(grain.record.name).toBe('GRAIN区域生产群');

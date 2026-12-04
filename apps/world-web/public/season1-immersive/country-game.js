@@ -62,7 +62,6 @@
  const verifiedMetrics = new Set();
  let drawerReturnFocus = null;
  let drawerReturnSelector = null;
- let siteListScroll=0, actionListScroll=0;
  const metricButtonStyle =
    'background:none;border:0;padding:0;color:inherit;font:inherit;text-align:inherit;cursor:pointer';
  function metricSources(key) {
@@ -514,15 +513,14 @@
  function positionSites(){const root=document.querySelector('.country-game');if(!root)return;const w=root.clientWidth,h=root.clientHeight,scale=Math.min(w,h);for(const site of c().facilities){const anchor=site.anchor;if(!anchor)continue;const x=w/2+(anchor[0]-.5)*scale,y=h/2+(anchor[1]-.5)*scale,pin=root.querySelector('.national-site-pins [data-id="'+site.id+'"]');if(pin){pin.style.left=x+'px';pin.style.top=y+'px';pin.hidden=x<12||x>w-12||y<200||y>h-210;}if(site.id===f().id){const label=root.querySelector('.national-destination');label.style.left=x+'px';label.style.top=y+'px';label.hidden=x<100||x>w-100||y<240||y>h-320;}}}
  function updatePlan(){if(view!=='country-home')return;const d=derived(),root=document.querySelector('.country-game');if(!root)return;const preview=previewNumbers();root.querySelector('[data-national-value]').textContent=preview.value+' '+(['finance','central_bank'].includes(role)?'scenario GCU':d.unit);root.querySelector('[data-national-remaining]').textContent=preview.remaining+' '+d.other;root.querySelector('[data-national-setting]').textContent=plan.amount+' '+(office.unit||'priority');root.querySelector('[data-national-progress]').style.width=plan.amount/office.max*100+'%';root.querySelector('[data-national-amount]').value=plan.amount;root.querySelectorAll('[data-cmd=country-token]').forEach(b=>b.classList.toggle('allocated',Number(b.dataset.value)<=plan.amount));root.querySelector('.national-confirm').disabled=true;root.querySelector('.national-confirm').textContent='Confirm unavailable · local planning only';storePlan();window.EconI18n?.refresh();}
  function updateTime(){const el=document.querySelector('[data-national-time]');if(el)el.textContent='Not started';}
- function drawer(title,body,drawerView='detail',scroll=0,focusItem){
+ function drawer(title,body){
   const el=document.querySelector('.national-drawer');if(!el)return;
   sourceRequest++;sourceSession.cancel();
-  if(el.hidden&&document.activeElement&&!el.contains?.(document.activeElement)){
+  if(document.activeElement&&!el.contains?.(document.activeElement)){
    drawerReturnFocus=document.activeElement;
    const metric=document.activeElement.dataset?.metric;
    drawerReturnSelector=metric&&/^[a-z]+$/.test(metric)?`[data-cmd="country-metric"][data-metric="${metric}"]`:null;
   }
-  el.dataset.drawerView=drawerView;
   el.setAttribute?.('role','dialog');el.setAttribute?.('aria-label',title);
   el.style.position='';el.style.top='';el.style.bottom='';el.style.maxHeight='';
   // Keep source inspection reachable from a scrolled country page without moving its map/layout.
@@ -531,10 +529,8 @@
    el.style.maxHeight='calc(100dvh - min(164px,20dvh) - 20px)';
   }
   el.hidden=false;
-  el.innerHTML=`<div class="national-drawer-head"><h2>${esc(title)}</h2><button type="button" data-cmd="country-dismiss" aria-label="Close">×</button></div>${body}`;
-  el.scrollTop=scroll;
-  const target=focusItem?.(el)||el.querySelector('button');
-  target?.focus({preventScroll:true});window.EconI18n?.refresh();
+  el.innerHTML=`<div class="national-drawer-head"><h2>${title}</h2><button data-cmd="country-dismiss" aria-label="Close">×</button></div>${body}`;
+  el.querySelector('button')?.focus();window.EconI18n?.refresh();
  }
  const sourceNote='<p class="national-drawer-note">Selected source · Not live World · Read only</p>';
  function sourceError(result){verifiedMetrics.clear();refreshMetricLinks();const message=result.kind==='NOT_CONNECTED'?'Source not connected':result.kind==='INVALID'?'Source check failed':'Source unavailable';drawer('Source intel',sourceNote+`<p role="status" class="national-drawer-note">${message}. No value substituted.</p><div class="national-site-list"><button data-cmd="country-source"><h3>Retry read →</h3></button></div>`);const el=document.querySelector('.national-drawer');if(el){el.style.bottom='auto';el.style.maxHeight='min(380px,calc(100dvh - 190px))';}}
@@ -556,62 +552,23 @@
  commands['country-source-section']=b=>openSourceDataset(sourceSelected,0,b.dataset.section);
  commands['country-source-more']=b=>openSourceDataset(sourceSelected,Number(b.dataset.offset),sourceSection);
  commands['country-source-back']=()=>{sourceRequest++;sourceSession.cancel();sourceList();};
- commands['country-dismiss']=()=>{sourceRequest++;sourceSession.cancel();document.querySelector('.national-drawer').hidden=true;const trigger=drawerReturnFocus?.isConnected?drawerReturnFocus:drawerReturnSelector?document.querySelector(drawerReturnSelector):null;trigger?.focus({preventScroll:true});};
- function localSites(restore=false){
-  drawer('Local sites',`<div class="national-site-list">${c().facilities.map(site=>`<button type="button" data-cmd="country-site" data-id="${esc(site.id)}"${site.id===f().id?' aria-current="true"':''}><small>${esc(site.id)}</small><h3>${esc(site.record.name)}</h3><p>${n(site.record.requiredWorkers)} people · ${n(site.record.requiredPowerMW)} MW</p><span>${site.record.operational?'Marked operational in opening source':'Proposal · not commissioned'}</span></button>`).join('')}</div>`,'site-list',restore?siteListScroll:0,restore?el=>[...el.querySelectorAll('[data-cmd="country-site"]')].find(button=>button.dataset.id===f().id):undefined);
- }
- function updateSelectedSite(root,site){
-  const {record,id}=site;
-  const selected=root.querySelector('[data-selected-site]');
-  if(!office.national){
-   selected.textContent=record.name;
-   root.querySelector('.national-play h2').textContent=record.name;
-   root.querySelector('.national-play-heading [data-cmd="country-sites"]').textContent=id+' ▾';
-  }
-  root.querySelector('.national-destination span').textContent=id;
-  root.querySelector('.national-destination strong').textContent=record.name;
-  root.querySelector('.national-destination small').textContent=record.operational?'Marked operational in opening source · not live':'Opening proposal · not commissioned';
-  root.querySelector('.national-lesson').textContent=derived().lesson;
-  root.querySelectorAll('.national-site-pins [data-id]').forEach(pin=>pin.classList.toggle('selected',pin.dataset.id===id));
-  refreshMetricLinks();
-  positionSites();
-  updatePlan();
- }
- commands['country-sites']=()=>localSites();
- commands['country-back-sites']=()=>localSites(true);
- commands['country-site']=button=>{
-  const root=document.querySelector('.country-game');
-  const site=c().facilities.find(candidate=>candidate.id===button.dataset.id);
-  if(!root||!site)return;
-  const panel=root.querySelector('.national-drawer');
-  const fromList=!panel.hidden&&panel.dataset.drawerView==='site-list';
-  if(fromList)siteListScroll=panel.scrollTop;
-  if(f().id!==site.id&&!office.national)plan.amount=0;
-  plan.site=site.id;
-  // Never remount the geography canvas for a local site highlight.
-  updateSelectedSite(root,site);
-  drawer(site.record.name,`<p class="national-drawer-note" data-no-translate>${esc(site.id)}</p><p class="national-drawer-note">${n(site.record.requiredWorkers)} people · ${n(site.record.requiredPowerMW)} MW</p><p class="national-drawer-note">${site.record.operational?'Marked operational in opening source':'Proposal · not commissioned'}</p>${fromList?'<div class="national-drawer-links"><button type="button" data-cmd="country-back-sites">Back to local sites</button></div>':''}`,'site-detail');
- };
+ commands['country-dismiss']=()=>{sourceRequest++;sourceSession.cancel();document.querySelector('.national-drawer').hidden=true;const trigger=drawerReturnFocus?.isConnected?drawerReturnFocus:drawerReturnSelector?document.querySelector(drawerReturnSelector):null;trigger?.focus();};
+ commands['country-sites']=()=>drawer('Local sites',`<div class="national-site-list">${c().facilities.map(site=>`<button data-cmd="country-site" data-id="${site.id}"><small>${site.id}</small><h3>${site.record.name}</h3><p>${n(site.record.requiredWorkers)} people · ${n(site.record.requiredPowerMW)} MW</p><span>${site.record.operational?'Marked operational in opening source':'Proposal · not commissioned'}</span></button>`).join('')}</div>`);
+ commands['country-site']=b=>{plan.site=b.dataset.id;if(!office.national)plan.amount=0;storePlan();mapHome();if(office.national)drawer(f().record.name,`<p class="national-drawer-note">${n(f().record.requiredWorkers)} people · ${n(f().record.requiredPowerMW)} MW</p><p class="national-drawer-note">${f().record.operational?'Marked operational in opening source':'Proposal · not commissioned'}</p>`);};
  commands['country-token']=b=>{const v=Number(b.dataset.value);plan.amount=plan.amount===v?Math.max(0,v-office.step):v;updatePlan();};
  commands['country-adjust']=b=>{plan.amount=Math.max(0,Math.min(office.max,plan.amount+Number(b.dataset.delta)*office.step));updatePlan();};
  // Planning remains local. Only the separate trusted runtime can submit a host-prepared Command.
  commands['country-confirm']=()=>toast('Local allocation cannot execute a World Command. Use the trusted runtime review when connected.');
  commands['country-records']=()=>drawer('Decision record',`<p class="national-drawer-note">Local decisions · Official settlement not connected</p>${plan.records.length?plan.records.map(x=>`<article class="national-record"><small>${esc(x.subject||x.site)} · ${new Date(x.id).toLocaleTimeString('en-GB')}</small><strong>${n(x.value)} ${x.unit}</strong><span>Local decision saved</span></article>`).join(''):'<p>No local decisions yet</p>'}`);
- function officeActions(restoreModule){
-  drawer('All office actions',`<div class="national-site-list">${catalog.modules.filter(m=>m.role===roles[role].code).map(m=>`<button data-cmd="country-module" data-module="${m.id}" type="button"><h3>${esc(m.title==='VAT'?'增值税':m.title)}</h3><small>${m.fields.length} parameters ↗</small></button>`).join('')}</div>`,'action-list',restoreModule?actionListScroll:0,restoreModule?el=>[...el.querySelectorAll('[data-cmd="country-module"]')].find(button=>button.dataset.module===restoreModule):undefined);
- }
- commands['country-functions']=()=>officeActions();
- commands['country-back-actions']=button=>officeActions(button.dataset.module);
+ commands['country-functions']=()=>drawer('All office actions',`<div class="national-site-list">${catalog.modules.filter(m=>m.role===roles[role].code).map(m=>`<button data-cmd="country-module" data-module="${m.id}"><h3>${esc(m.title==='VAT'?'增值税':m.title)}</h3><small>${m.fields.length} parameters ↗</small></button>`).join('')}</div>`);
+ // Country modules remain fail-closed; do not hide HOME before that guard resolves.
  function blockedModule(module){
-  const panel=document.querySelector('.national-drawer');
-  const fromList=!!panel&&!panel.hidden&&panel.dataset.drawerView==='action-list';
-  if(fromList)actionListScroll=panel.scrollTop;
-  drawer('Official action unavailable in preview',`<p role="status" class="national-drawer-note">${esc(module.title==='VAT'?'增值税':module.title)} · This public view cannot submit official actions.</p><p class="national-drawer-note">No World command was submitted. Country opening data remains read only.</p><p class="national-drawer-note">For your official office, use My Team in Season 1 when your seat and World are ready.</p><div class="national-drawer-links">${fromList?`<button type="button" data-cmd="country-back-actions" data-module="${esc(module.id)}">Back to office actions</button>`:'<button type="button" data-cmd="country-dismiss">Back to country map</button>'}<a href="https://econmind.group/season1/">Open Season 1</a></div>`,'action-blocked');
+  drawer('World module unavailable',`<p role="status" class="national-drawer-note">${esc(module.title)} · World 实时数据与命令接口尚未接通；不能使用本地样例结算。</p><p class="national-drawer-note">No World command was submitted. Country opening data remains read only.</p><button data-cmd="country-home">Return to country home →</button>`);
  }
  commands['country-room']=commands['country-module']=b=>{openModule(b.dataset.module);};
  commands['country-home']=commands.close=commands['journey-home']=mapHome;
  commands.close=()=>{const el=document.querySelector('.national-drawer');if(el&&!el.hidden)commands['country-dismiss']();else mapHome();};
- commands.codex=()=>{if(view!=='country-home')mapHome();commands['country-functions']();};
+ commands.codex=()=>{mapHome();commands['country-functions']();};
  document.addEventListener('input',e=>{if(!e.target.matches('[data-national-amount]'))return;plan.amount=Number(e.target.value);updatePlan();});
  document.addEventListener('dragstart',e=>{const token=e.target.closest('[data-cmd=country-token]');if(token)e.dataTransfer.setData('application/econmind-allocation',token.dataset.value);});
  document.addEventListener('dragover',e=>{if(e.target.closest('[data-national-drop]'))e.preventDefault();});

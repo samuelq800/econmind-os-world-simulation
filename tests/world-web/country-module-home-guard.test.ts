@@ -1,9 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
+import { derivePlayerPreviewFile } from '../../scripts/player-preview-ux.mjs';
 
 const base = 'apps/world-web/public/season1-immersive/';
-const game = readFileSync(base + 'country-game.js', 'utf8');
+const game = derivePlayerPreviewFile(
+  'country-game.js',
+  readFileSync(base + 'country-game.js', 'utf8'),
+);
 const context = readFileSync(base + 'country-context.js', 'utf8');
 const roles = [
   'captain',
@@ -94,7 +98,9 @@ ${guardSource}
     openModule: (id: string) => void;
     commands: Record<
       string,
-      (button?: { dataset: { module: string } }) => void
+      (button?: {
+        dataset: { module?: string; restoreModule?: string };
+      }) => void
     >;
     blockedModule: (module: { title: string }) => void;
   };
@@ -145,8 +151,10 @@ describe('country module fail-closed visibility', () => {
 
     expect(f.panel.dataset.drawerView).toBe('action-blocked');
     expect(f.panel.innerHTML).toContain('Back to office actions');
-    expect(f.panel.innerHTML).toContain('data-module="finance"');
-    f.api.commands['country-back-actions']({ dataset: { module: 'finance' } });
+    expect(f.panel.innerHTML).toContain('data-restore-module="finance"');
+    f.api.commands['country-functions']({
+      dataset: { restoreModule: 'finance' },
+    });
 
     expect(f.panel.dataset.drawerView).toBe('action-list');
     expect(f.panel.scrollTop).toBe(180);

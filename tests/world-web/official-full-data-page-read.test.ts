@@ -447,8 +447,6 @@ describe('official all-data product-page read', () => {
   it('mounts source status in the existing country game drawer and escapes raw rows', async () => {
     const drawer = {
       hidden: true,
-      dataset: {} as Record<string, string>,
-      scrollTop: 0,
       innerHTML: '',
       style: {} as Record<string, string>,
       querySelector: () => ({ focus: vi.fn() }),
