@@ -1,0 +1,112 @@
+name: World H0 isolated image acceptance
+
+on:
+  push:
+    branches: ['codex/season1-h0-isolated-verification']
+    paths: ['.github/workflows/world-h0-isolated-image.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pinned-inputs-in-official-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    env:
+      ECONMIND_ENV: ci
+      WORLD_RELEASE: 81862a531c720da1a13ab269d3a0d6c00f6cb95e
+      COMPANION_RELEASE: df8bb4e520914b685b9f5f9353e7f3c184d130e0
+      IMAGE_CONFIG: sha256:22901c68581873184b29b76aaeca332a1ebca922be8f07a59395d3ede0f74451
+      IMAGE_TAR_SHA: 91599c38c2d1156f992c796f6a10e234228b13e72ed51affbccb1dd997391154
+      CHILD_SHA: 835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f
+      PARENT_SHA: ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f
+      RECEIPTS_SHA: 7d37e721da1021b290d8a1464e4fec096046efe623c2a5d12ee719a28fba5ae6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - name: Rebuild the frozen H0 inputs from Git
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          pnpm install --frozen-lockfile
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          mkdir "$RUNNER_TEMP/h0-input"
+          node --max-old-space-size=5500 tools/office-connection/postwar-gcu-opening.mjs \
+            --world WORLD_POSTWAR_GCU_OPENING_20261029_V1 \
+            --seed SEED_POSTWAR_GCU_OPENING_20261029_V1 --value-date 2026-10-29 \
+            --out "$RUNNER_TEMP/h0-input/parent" > "$RUNNER_TEMP/h0-parent.log"
+          printf '%s  %s\n' "$PARENT_SHA" "$RUNNER_TEMP/h0-input/parent/final-seed.json" | sha256sum -c
+          node --max-old-space-size=5500 tools/office-connection/postwar-rehearsal-child-source.mjs \
+            --parent "$RUNNER_TEMP/h0-input/parent/final-seed.json" \
+            --out "$RUNNER_TEMP/h0-input/child" --candidate-only > "$RUNNER_TEMP/h0-child.log"
+          {
+            printf '%s  %s\n' "$CHILD_SHA" "$RUNNER_TEMP/h0-input/child/candidate-seed.json"
+            printf '%s  %s\n' "$RECEIPTS_SHA" "$RUNNER_TEMP/h0-input/child/receipts.json"
+          } | sha256sum -c
+      - name: Verify and load the exact archived official Linux image
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 47278071107 --repo "$GITHUB_REPOSITORY" \
+            --name "registered-http-image-$WORLD_RELEASE" --dir "$RUNNER_TEMP/verified-image"
+          cd "$RUNNER_TEMP/verified-image"
+          printf '%s  registered-node.tar.gz\n' "$IMAGE_TAR_SHA" | sha256sum -c
+          docker load -i registered-node.tar.gz
+          test "$(docker image inspect -f '{{.Id}}' "$IMAGE_CONFIG")" = "$IMAGE_CONFIG"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$IMAGE_CONFIG")" = linux/amd64
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_CONFIG")" = "$WORLD_RELEASE"
+          test "$(docker image inspect -f '{{index .Config.Labels "io.econmind.companion.revision"}}' "$IMAGE_CONFIG")" = "$COMPANION_RELEASE"
+      - name: Exercise the official packaged startup loader with all 70 country receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/h0-readonly-mount"
+          install -m 0444 "$RUNNER_TEMP/h0-input/parent/final-seed.json" "$RUNNER_TEMP/h0-readonly-mount/parent.json"
+          install -m 0444 "$RUNNER_TEMP/h0-input/child/candidate-seed.json" "$RUNNER_TEMP/h0-readonly-mount/child.json"
+          install -m 0444 "$RUNNER_TEMP/h0-input/child/receipts.json" "$RUNNER_TEMP/h0-readonly-mount/receipts.json"
+          chmod 0555 "$RUNNER_TEMP/h0-readonly-mount"
+          docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$RUNNER_TEMP/h0-readonly-mount,dst=/h0,readonly" \
+            -e CHILD_SHA -e PARENT_SHA -e RECEIPTS_SHA --entrypoint node "$IMAGE_CONFIG" \
+            --max-old-space-size=5500 --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFile } from 'node:fs/promises';
+          import { loadRegisteredNodeStartupArtifacts, retireRegisteredNodeRentSourceAfterDrain } from './apps/world-api/dist/runtime/registered-node-beneficial-rent-loader.js';
+          assert.notEqual(process.getuid(), 0);
+          const worldId = 'WORLD_POSTWAR_GCU_OPENING_20261029_V1';
+          const args = {
+            worldId, seedPath: '/h0/child.json', seedFileSha256: process.env.CHILD_SHA,
+            beneficialRent: {
+              parentSeedPath: '/h0/parent.json', parentSeedFileSha256: process.env.PARENT_SHA,
+              receiptsPath: '/h0/receipts.json', receiptsFileSha256: process.env.RECEIPTS_SHA,
+              clockBindingRef: 'ISOLATED_ARTIFACT_CHECK_ONLY'
+            }
+          };
+          await assert.rejects(loadRegisteredNodeStartupArtifacts({worldId, seedPath: '/h0/receipts.json', seedFileSha256: '0'.repeat(64)}), /NODE_ARTIFACT_FILE_HASH_MISMATCH/);
+          const result = await loadRegisteredNodeStartupArtifacts(args);
+          assert.equal(result.seed.worldId, worldId);
+          assert.equal(result.seed.fingerprint, 'sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a');
+          assert.equal(result.seed.seedId, 'SEED_POSTWAR_GCU_OPENING_20261029_V1');
+          assert.ok(result.beneficialRentSource);
+          const receiptRows = JSON.parse(await readFile('/h0/receipts.json','utf8'));
+          assert.deepEqual(receiptRows.map(row => row.countryId).sort(),
+            Array.from({length:70}, (_,i) => 'COUNTRY_' + String(i + 1).padStart(2,'0')));
+          assert.ok(receiptRows.every(row => row.worldId === worldId));
+          retireRegisteredNodeRentSourceAfterDrain(result.beneficialRentSource);
+          console.log(JSON.stringify({result:'OFFICIAL_IMAGE_LOADER_PASS',countries:70,httpStarted:false,databaseOpened:false,production:false,clockStarted:false}));
+          JS
