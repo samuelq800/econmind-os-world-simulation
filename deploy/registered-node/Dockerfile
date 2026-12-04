@@ -31,7 +31,8 @@ RUN printf '%s\n' "$WORLD_REVISION" | grep -Ex '[0-9a-f]{40}' \
  && printf '%s\n' "$COMPANION_REVISION" | grep -Ex '[0-9a-f]{40}'
 LABEL org.opencontainers.image.revision=$WORLD_REVISION \
       io.econmind.companion.revision=$COMPANION_REVISION
-ENV NODE_ENV=production
+ENV NODE_ENV=production \
+    ECONMIND_REGISTERED_NODE_REVISION=$WORLD_REVISION
 COPY --from=production-deps /app/node_modules ./node_modules
 COPY --from=production-deps /app/apps/world-api ./apps/world-api
 COPY --from=production-deps /app/apps/world-worker ./apps/world-worker

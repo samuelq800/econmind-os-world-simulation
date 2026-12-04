@@ -1,6 +1,7 @@
 /** Server-only composition surface. Dependency registration is not admission,
  * a consumer permit, or authority to start World/Clock. Private registry stays private. */
 export {
+  assertProductionFinanceExecutionCurrent,
   createServerCommandHostBinding,
   createProductionWorldCommandHost,
   preflightProductionManualIntakeRuntime,

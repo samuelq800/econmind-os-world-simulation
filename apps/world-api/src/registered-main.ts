@@ -61,7 +61,18 @@ async function main() {
         clockStarted: false,
       }),
     );
-    if (action.kind === 'RECOVER_PUBLICATION') {
+    if (action.kind === 'PUBLISH_LAUNCH_CHECK') {
+      const evidence = await service.publishLaunchCheck(consumerStop.signal);
+      console.log(
+        JSON.stringify({
+          event: 'REGISTERED_LAUNCH_CHECK_PUBLISHED',
+          ...evidence,
+        }),
+      );
+      if (!evidence.result.runtimeAuthorized) process.exitCode = 1;
+      stop();
+      await shutdown;
+    } else if (action.kind === 'RECOVER_PUBLICATION') {
       recoveringPublication = true;
       // Rebuild only derived views of an existing committed FINAL. The fixed
       // service verifies its original receipt and rechecks the current scope.

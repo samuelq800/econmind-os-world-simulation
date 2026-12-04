@@ -5,6 +5,7 @@ import { commandId } from '@econmind/core';
 export type RegisteredNodeAction =
   | Readonly<{ kind: 'HTTP' }>
   | Readonly<{ kind: 'ISOLATED_RENT_RECOVERY' }>
+  | Readonly<{ kind: 'PUBLISH_LAUNCH_CHECK' }>
   | Readonly<{ kind: 'CONSUME'; maxSteps: number }>
   | Readonly<{ kind: 'RECOVER_PUBLICATION'; commandId: string }>
   | Readonly<{
@@ -26,6 +27,8 @@ export function parseRegisteredNodeArguments(
   if (!configurationPath?.startsWith('/'))
     throw Error('ABSOLUTE_NODE_CONFIGURATION_PATH_REQUIRED');
   if (args.length === 1) return { configurationPath, action: { kind: 'HTTP' } };
+  if (args.length === 2 && args[1] === '--publish-launch-check')
+    return { configurationPath, action: { kind: 'PUBLISH_LAUNCH_CHECK' } };
   if (args.length === 2 && args[1] === '--isolated-rent-recovery')
     return { configurationPath, action: { kind: 'ISOLATED_RENT_RECOVERY' } };
   if (args.length === 3 && args[1] === '--recover-publication')
