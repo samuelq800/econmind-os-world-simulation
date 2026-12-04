@@ -30,6 +30,7 @@ jobs:
         with:
           ref: 81862a531c720da1a13ab269d3a0d6c00f6cb95e
           path: product
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
@@ -39,6 +40,27 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24.20.0
+      - name: Verify all immutable migration Git objects before running the fixture
+        working-directory: product
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module - <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import assert from 'node:assert/strict';
+          const {migrations}=JSON.parse(readFileSync('database/migrations/manifest.json','utf8'));
+          assert.equal(migrations.length,23);
+          for (const item of migrations) {
+            assert.match(item.artifact_source_commit,/^[0-9a-f]{40}$/);
+            assert.match(item.path,/^database\/migrations\/artifacts\/[A-Za-z0-9_.-]+\.sql$/);
+            const historical=execFileSync('git',['--no-replace-objects','show',item.artifact_source_commit+':'+item.path]);
+            assert.ok(historical.equals(readFileSync(item.path)),item.migration_id);
+            assert.equal(createHash('sha256').update(historical).digest('hex'),item.sha256,item.migration_id);
+          }
+          console.log('H0_MIGRATION_PROVENANCE_23_OF_23');
+          JS
       - name: Prefetch the pinned PostgreSQL fixture image
         shell: bash
         run: |
