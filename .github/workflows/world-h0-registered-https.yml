@@ -368,8 +368,16 @@ jobs:
            for(const key of ['admissionRef','worldVersion','eventSequence','modelVersion','sourceVersion','sourceRevision','pageHash','returnedRowsHash','hashAlgorithm'])check(source[key]===vector.model[key],'SOURCE_'+key.toUpperCase());
            check(source.seedRef===vector.model.seedId,'SOURCE_SEEDREF');
            check(source.contentHash===vector.model.seedFingerprint,'SOURCE_CONTENTHASH');
-           check(source.sourcePointer?.schemaVersion==='postwar-inventory-source-pointer-v2','SOURCE_POINTER_VERSION');
-           check(isDeepStrictEqual(source.sourcePointer,vector.model.sourcePointer),'SOURCE_POINTER_VALUE');
+           // The admitted H0 complete-read selector returns the sealed repair-v1
+           // pointer; the HTTP adapter adds its exact context-only sourceRole.
+           const pointer=vector.model.sourcePointer;
+           check(pointer?.schemaVersion==='postwar-complete-opening-inventory-repair-v1','SQL_H0_POINTER_VERSION');
+           check(pointer.classification==='SAME_ADMITTED_SEED_READ_REPAIR_NOT_ECONOMIC_EVENT','SQL_H0_POINTER_CLASSIFICATION');
+           check(pointer.seedFingerprint===vector.model.seedFingerprint && pointer.admissionRef===vector.model.admissionRef,'SQL_H0_POINTER_ANCHORS');
+           check(pointer.canonicalSeedSha256===vector.model.canonicalSeedSha256,'SQL_H0_POINTER_CANONICAL_SEED');
+           for(const k of ['parentDocumentSha256','completeRowsHash','canonicalSeedSha256'])check(/^[0-9a-f]{64}$/.test(pointer[k]),'SQL_H0_POINTER_'+k.toUpperCase());
+           check(typeof pointer.parentDocumentRef==='string'&&pointer.parentDocumentRef.length>0&&Array.isArray(pointer.inventorySources)&&pointer.inventorySources.length>0,'SQL_H0_POINTER_PROVENANCE');
+           check(isDeepStrictEqual(source.sourcePointer,{...pointer,sourceRole:'LEGACY_OPERATING_ADOPTION_CONTEXT_NOT_DIRECT_ROW_SOURCE'}),'H0_WIRE_POINTER_VALUE');
            console.log('ISOLATED_C10_HTTPS_SQL_ROW_MATCH');
           }
           try { await main(); }
