@@ -266,7 +266,7 @@ describe('pinned public brand shell derivation', () => {
               : kind === 'delta-record'
                 ? 'BRAND_SOURCE_DELTA_RECORD_HASH_MISMATCH'
                 : kind === 'country-home-delta-record'
-                  ? countryHomeDeltaRecordPath
+                  ? 'BRAND_COUNTRY_HOME_SOURCE_DELTA_HASH_MISMATCH'
                   : kind === 'country-home-delta-record'
                     ? 'BRAND_COUNTRY_HOME_SOURCE_DELTA_HASH_MISMATCH'
                     : kind === 'previous-delta-record'
