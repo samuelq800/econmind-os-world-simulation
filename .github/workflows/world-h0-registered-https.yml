@@ -119,6 +119,7 @@ jobs:
           import assert from 'node:assert/strict';
           import { test } from 'vitest';
           import { writeFile } from 'node:fs/promises';
+          import { createHash } from 'node:crypto';
           import { Pool, type PoolClient } from 'pg';
           import { prepareFreshRegisteredNodeRehearsal } from './tests/support/fresh-registered-node-rehearsal.js';
           test('assemble exact H0 in the runner-owned isolated database without execution', async () => {
@@ -181,7 +182,17 @@ jobs:
                           assert.equal(scope.officeId,'INDUSTRY');
                           assert.equal(model.worldVersion,'0');
                           assert.equal(model.eventSequence,'0');
-                          const result=JSON.parse(record.rows_text);
+                          assert.equal(createHash('sha256').update(record.rows_text,'utf8').digest('hex'),model.returnedRowsHash);
+                          // The published v1 wire contract carries PostgreSQL row numbers as
+                          // exact decimal text. Derive that representation from SQL bytes,
+                          // never from the application response.
+                          const parseRows=JSON.parse as (s:string, reviver:(k:string,v:unknown,c:{source?:string})=>unknown)=>unknown;
+                          const result=parseRows(record.rows_text,(_k,v,c)=>{
+                            if(typeof v!=='number') return v;
+                            assert.equal(typeof c.source,'string');
+                            return c.source;
+                          });
+                          assert.ok(Array.isArray(result));
                           assert.equal(result.length,1);
                           await direct.query('commit');
                           await writeFile(process.env.H0_EVIDENCE+'/https-vector.json',JSON.stringify({scope,model,page,rows:result,token:p.setup.signToken('COUNTRY_10')}),{flag:'wx',mode:0o600});
@@ -305,7 +316,7 @@ jobs:
           }).listen(8443, '127.0.0.1');
           H0EDGE
           cat > "$RUNNER_TEMP/h0-https-probe.mjs" <<'H0PROBE'
-          import assert from 'node:assert/strict';
+          import { isDeepStrictEqual } from 'node:util';
           import https from 'node:https';
           import { readFileSync } from 'node:fs';
           const root='/run/ci-probe/';
@@ -327,26 +338,45 @@ jobs:
            h.on('error',reject);
            h.end(raw);
           });
-          const anon=await get(false);
-          assert.ok([401,403].includes(anon[0]),'ANONYMOUS_READ_MUST_BE_DENIED:'+anon[0]);
-          const [status,rawBody]=await get(true);
-          const value=JSON.parse(rawBody);
-          assert.equal(status,200,'AUTHENTICATED_READ_FAILED:'+status+':'+(/^[A-Z0-9_]{1,120}$/.test(value?.error?.code??'')?value.error.code:'UNKNOWN'));
-          for(const key of ['schemaVersion','dataset','requestId']) assert.equal(value[key],req[key],key);
-          assert.equal(value.ok,true);
-          assert.equal(value.status,'AVAILABLE');
-          assert.deepEqual(value.page,vector.page);
-          assert.deepEqual(value.rows,vector.rows);
-          const source=value.source;
-          for(const key of ['worldId','countryId','officeId','scopeKey']) assert.equal(source[key],vector.scope[key],key);
-          assert.equal(source.authSubjectId,vector.scope.authSubject);
-          assert.equal(source.authorizationRevision,vector.scope.authorizationVersion);
-          for(const key of ['admissionRef','worldVersion','eventSequence','modelVersion','sourceVersion','sourceRevision','pageHash','returnedRowsHash','hashAlgorithm']) assert.equal(source[key],vector.model[key],key);
-          assert.equal(source.seedRef,vector.model.seedId);
-          assert.equal(source.contentHash,vector.model.seedFingerprint);
-          assert.equal(source.sourcePointer.schemaVersion,'postwar-inventory-source-pointer-v2');
-          assert.deepEqual(source.sourcePointer,vector.model.sourcePointer);
-          console.log('ISOLATED_C10_HTTPS_SQL_ROW_MATCH');
+          function fail(code){throw Object.assign(Error('H0 probe did not satisfy its contract'),{witness:code});}
+          function check(condition,code){if(!condition)fail(code);}
+          async function safeRequest(auth){
+           try{return await get(auth);}catch(e){
+            const code=typeof e?.code==='string'&&/^[A-Z0-9_]{1,90}$/.test(e.code)?e.code:'IO';
+            fail((auth?'AUTH':'ANON')+'_TRANSPORT:'+code);
+           }
+          }
+          function detail(text){
+           try{const e=JSON.parse(text)?.error?.code;
+           return typeof e==='string'&&/^[A-Z0-9_]{1,120}$/.test(e)?':'+e:'';
+           }catch{return '';}
+          }
+          async function main(){
+           const [anon,anonBody]=await safeRequest(false);
+           check([401,403].includes(anon),'ANON_STATUS:'+anon+detail(anonBody));
+           const [status,rawBody]=await safeRequest(true);
+           check(status===200,'AUTH_STATUS:'+status+detail(rawBody));
+           let value;try{value=JSON.parse(rawBody);}catch{fail('AUTH_BODY_JSON');}
+           for(const key of ['schemaVersion','dataset','requestId']) check(value?.[key]===req[key],'BODY_'+key.toUpperCase());
+           check(value?.ok===true&&value.status==='AVAILABLE','BODY_AVAILABILITY');
+           check(isDeepStrictEqual(value.page,vector.page),'PAGE_SHAPE_OR_VALUES');
+           check(isDeepStrictEqual(value.rows,vector.rows),'ROWS_NOT_EXACT');
+           const source=value.source;
+           for(const key of ['worldId','countryId','officeId','scopeKey']) check(source?.[key]===vector.scope[key],'SCOPE_'+key.toUpperCase());
+           check(source.authSubjectId===vector.scope.authSubject,'SCOPE_SUBJECT');
+           check(source.authorizationRevision===vector.scope.authorizationVersion,'SCOPE_AUTHORIZATIONREVISION');
+           for(const key of ['admissionRef','worldVersion','eventSequence','modelVersion','sourceVersion','sourceRevision','pageHash','returnedRowsHash','hashAlgorithm'])check(source[key]===vector.model[key],'SOURCE_'+key.toUpperCase());
+           check(source.seedRef===vector.model.seedId,'SOURCE_SEEDREF');
+           check(source.contentHash===vector.model.seedFingerprint,'SOURCE_CONTENTHASH');
+           check(source.sourcePointer?.schemaVersion==='postwar-inventory-source-pointer-v2','SOURCE_POINTER_VERSION');
+           check(isDeepStrictEqual(source.sourcePointer,vector.model.sourcePointer),'SOURCE_POINTER_VALUE');
+           console.log('ISOLATED_C10_HTTPS_SQL_ROW_MATCH');
+          }
+          try { await main(); }
+          catch (e) {
+           console.error('H0_PROBE_CODE='+(typeof e?.witness==='string'&&/^[A-Z0-9_:]{1,180}$/.test(e.witness)?e.witness:'UNCLASSIFIED_PROBE_FAILURE'));
+           process.exitCode=1;
+          }
           H0PROBE
           cat > "$RUNNER_TEMP/h0-registered-runner.mjs" <<'H0RUNNER'
           import assert from 'node:assert/strict';
@@ -392,7 +422,8 @@ jobs:
             assert.ok(!r.error,stage);
             if(expectedFailure) { assert.equal(r.status,2,stage); return r.stderr; }
             const sqlstate=stage==='private socket SQL' ? String(r.stderr).match(/(?:ERROR|FATAL):\s+([A-Z0-9]{5})(?:\s|$)/)?.[1] : undefined;
-            assert.ok(r.status===0,stage+(sqlstate?':'+sqlstate:''));
+            const probeCode=stage==='C10 HTTPS/SQL comparison'?String(r.stderr).match(/^H0_PROBE_CODE=([A-Z0-9_:]{1,180})$/m)?.[1]:undefined;
+            assert.ok(r.status===0,stage+(sqlstate?':'+sqlstate:'')+(probeCode?':'+probeCode:''));
             return r.stdout.trim();
           }
           const d=(args,stage,input,fail=false)=>run('docker',args,stage,input,fail);
@@ -519,6 +550,7 @@ jobs:
                   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,800);
                 }
                 assert.ok(listening,'OFFICIAL_REGISTERED_HTTP_STARTUP_NOT_OBSERVED');
+              console.log('C10_REGISTERED_HOST_LISTENING_'+phase.toUpperCase());
                 const actual=d(['run','--rm',...args,'--user',probeUser,...mount(probeDir,'/run/ci-probe'),'--entrypoint','node',official,'/run/ci-probe/probe.mjs'],'C10 HTTPS/SQL comparison');
                 assert.equal(actual,'ISOLATED_C10_HTTPS_SQL_ROW_MATCH');
                 assert.equal(local(counts+';',db),'0|0|0|0|0|0|0|0');
