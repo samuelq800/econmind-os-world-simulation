@@ -1,11 +1,16 @@
 /** Explicit bounded operator choices. No caller supplies a water amount,
  * entitlement, actor or clock; the registered publisher derives all of them. */
 import { commandId } from '@econmind/core';
+import { launchDecisionTime } from './registered-node-launch-check.js';
 
 export type RegisteredNodeAction =
   | Readonly<{ kind: 'HTTP' }>
   | Readonly<{ kind: 'ISOLATED_RENT_RECOVERY' }>
   | Readonly<{ kind: 'PUBLISH_LAUNCH_CHECK' }>
+  | Readonly<{
+      kind: 'VERIFY_LAUNCH_DECISION';
+      pin: Readonly<{ evidenceSha256: string; checkedAt: string }>;
+    }>
   | Readonly<{ kind: 'CONSUME'; maxSteps: number }>
   | Readonly<{ kind: 'RECOVER_PUBLICATION'; commandId: string }>
   | Readonly<{
@@ -29,6 +34,20 @@ export function parseRegisteredNodeArguments(
   if (args.length === 1) return { configurationPath, action: { kind: 'HTTP' } };
   if (args.length === 2 && args[1] === '--publish-launch-check')
     return { configurationPath, action: { kind: 'PUBLISH_LAUNCH_CHECK' } };
+  if (
+    args.length === 4 &&
+    args[1] === '--verify-launch-decision' &&
+    /^[a-f0-9]{64}$/u.test(args[2]!) &&
+    !/^0+$/u.test(args[2]!) &&
+    launchDecisionTime(args[3]) !== null
+  )
+    return {
+      configurationPath,
+      action: {
+        kind: 'VERIFY_LAUNCH_DECISION',
+        pin: { evidenceSha256: args[2]!, checkedAt: args[3]! },
+      },
+    };
   if (args.length === 2 && args[1] === '--isolated-rent-recovery')
     return { configurationPath, action: { kind: 'ISOLATED_RENT_RECOVERY' } };
   if (args.length === 3 && args[1] === '--recover-publication')

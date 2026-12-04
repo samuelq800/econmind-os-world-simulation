@@ -24,7 +24,10 @@ import {
   type PostwarFinanceSocialRuntimeConnection,
 } from '@econmind/world-worker/finance-social-runtime-connection';
 import { createPostgresWorldActorResolver } from '../integration/postgres-world-actor-registry.js';
-import { publishRegisteredNodeLaunchCheck } from './registered-node-launch-check.js';
+import {
+  publishRegisteredNodeLaunchCheck,
+  readRegisteredNodeLaunchDecision,
+} from './registered-node-launch-check.js';
 import { startRegisteredPostwarOfficeNodeBootstrap } from './registered-postwar-office-node-bootstrap.js';
 import { ownedPool } from './postwar-office-node-bootstrap.js';
 import {
@@ -294,29 +297,32 @@ export async function startConfiguredRegisteredNodeService(input: {
     });
     const started = node,
       shared = binding;
+    const launchBinding = {
+      environment: c.environment,
+      projectRef: c.read.auth.projectRef,
+      expectedIssuer: c.read.auth.expectedIssuer,
+      productionProjectRef:
+        input.environment.WORLD_LAUNCH_PRODUCTION_PROJECT_REF,
+      configurationSha256: createHash('sha256')
+        .update(configurationText)
+        .digest('hex'),
+      buildRevision: input.environment.ECONMIND_REGISTERED_NODE_REVISION,
+      serviceKey: input.environment.WORLD_LAUNCH_SUPABASE_SERVER_KEY,
+      scope: {
+        worldId: seed.worldId,
+        seedFileSha256: c.seedFileSha256,
+        admissionRef: c.read.admittedWorldPins.admissionRef,
+        modelVersion: c.read.modelVersion,
+        registrationRef: c.executionRegistrationRef,
+      },
+    };
     return Object.freeze({
       ...started,
       ready: () => !closing && started.ready(),
       publishLaunchCheck(signal: AbortSignal) {
         if (closing) throw Error('CONFIGURED_NODE_NOT_READY');
         return publishRegisteredNodeLaunchCheck({
-          environment: c.environment,
-          projectRef: c.read.auth.projectRef,
-          expectedIssuer: c.read.auth.expectedIssuer,
-          productionProjectRef:
-            input.environment.WORLD_LAUNCH_PRODUCTION_PROJECT_REF,
-          configurationSha256: createHash('sha256')
-            .update(configurationText)
-            .digest('hex'),
-          buildRevision: input.environment.ECONMIND_REGISTERED_NODE_REVISION,
-          serviceKey: input.environment.WORLD_LAUNCH_SUPABASE_SERVER_KEY,
-          scope: {
-            worldId: seed.worldId,
-            seedFileSha256: c.seedFileSha256,
-            admissionRef: c.read.admittedWorldPins.admissionRef,
-            modelVersion: c.read.modelVersion,
-            registrationRef: c.executionRegistrationRef,
-          },
+          ...launchBinding,
           signal,
           checkDatabase: async () => {
             const readiness = await fetch(
@@ -334,6 +340,24 @@ export async function startConfiguredRegisteredNodeService(input: {
           checkRegistration: async () => {
             await assertProductionFinanceExecutionCurrent(server);
             return !closing;
+          },
+        });
+      },
+      verifyLaunchDecision(
+        pin: Readonly<{ evidenceSha256: string; checkedAt: string }>,
+        signal: AbortSignal,
+      ) {
+        if (closing || !started.ready())
+          throw Error('CONFIGURED_NODE_NOT_READY');
+        return readRegisteredNodeLaunchDecision({
+          ...launchBinding,
+          expectedOperatorId:
+            input.environment.WORLD_LAUNCH_EXPECTED_OPERATOR_ID,
+          pin,
+          signal,
+          checkRegistration: async () => {
+            await assertProductionFinanceExecutionCurrent(server);
+            return !closing && started.ready();
           },
         });
       },
