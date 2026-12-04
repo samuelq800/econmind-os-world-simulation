@@ -1,0 +1,112 @@
+name: World H0 disposable database rehearsal
+
+on:
+  push:
+    branches: ['codex/season1-h0-isolated-verification']
+    paths: ['.github/workflows/world-h0-disposable-db.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  actual-h0-database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      ECONMIND_ENV: ci
+      ECONMIND_REGISTERED_FINAL_NODE_NATIVE: '1'
+      NODE_OPTIONS: --max-old-space-size=6500
+      WORLD_RELEASE: 81862a531c720da1a13ab269d3a0d6c00f6cb95e
+      PARENT_SHA: ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f
+      CHILD_SHA: 835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f
+      RECEIPTS_SHA: 7d37e721da1021b290d8a1464e4fec096046efe623c2a5d12ee719a28fba5ae6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 81862a531c720da1a13ab269d3a0d6c00f6cb95e
+          path: product
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+          run_install: false
+          package_json_file: source/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - name: Generate and authenticate the immutable H0 input
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          pnpm install --frozen-lockfile
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          mkdir "$RUNNER_TEMP/h0"
+          node tools/office-connection/postwar-gcu-opening.mjs --world WORLD_POSTWAR_GCU_OPENING_20261029_V1 \
+            --seed SEED_POSTWAR_GCU_OPENING_20261029_V1 --value-date 2026-10-29 \
+            --out "$RUNNER_TEMP/h0/parent" > "$RUNNER_TEMP/h0-parent.log"
+          printf '%s  %s\n' "$PARENT_SHA" "$RUNNER_TEMP/h0/parent/final-seed.json" | sha256sum -c
+          node tools/office-connection/postwar-rehearsal-child-source.mjs \
+            --parent "$RUNNER_TEMP/h0/parent/final-seed.json" \
+            --out "$RUNNER_TEMP/h0/child" --candidate-only > "$RUNNER_TEMP/h0-child.log"
+          {
+            printf '%s  %s\n' "$CHILD_SHA" "$RUNNER_TEMP/h0/child/candidate-seed.json"
+            printf '%s  %s\n' "$RECEIPTS_SHA" "$RUNNER_TEMP/h0/child/receipts.json"
+          } | sha256sum -c
+      - name: Prepare the separate fixture without starting HTTP, consumer or Clock
+        working-directory: product
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$WORLD_RELEASE"
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /workspace/.cloud-setup/evidence
+          pnpm install --frozen-lockfile
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api build
+          export H0_EVIDENCE
+          H0_EVIDENCE=$(mktemp -d /workspace/.cloud-setup/evidence/h0.XXXXXX)
+          export H0_MANIFEST="$RUNNER_TEMP/h0/child/manifest.json"
+          cat > ci-h0-vite.config.ts <<'TS'
+          export default {test:{include:['ci-h0-readback.test.ts'],testTimeout:24*60_000, maxWorkers:1}};
+          TS
+          cat > ci-h0-readback.test.ts <<'TS'
+          import assert from 'node:assert/strict';
+          import { test } from 'vitest';
+          import { prepareFreshRegisteredNodeRehearsal } from './tests/support/fresh-registered-node-rehearsal.js';
+          test('assemble exact H0 in the runner-owned isolated database without execution', async () => {
+            assert.equal(process.env.GITHUB_ACTIONS, 'true');
+            assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
+            const p = await prepareFreshRegisteredNodeRehearsal({
+              repositoryRoot: process.cwd(),
+              evidenceDirectory: process.env.H0_EVIDENCE!,
+              manifestFile: process.env.H0_MANIFEST!,
+              expectedCommit: process.env.WORLD_RELEASE!,
+            });
+            try {
+              assert.equal(p.fixture.marker.classification, 'TEST_ONLY_ISOLATED_REFERENCE_NOT_PRODUCTION');
+              assert.equal(p.descriptor.worldId,'WORLD_POSTWAR_GCU_OPENING_20261029_V1');
+              assert.equal(p.descriptor.seedFingerprint,'sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a');
+              const counters = await p.setup.counts();
+              assert.equal(counters.worldVersion,'0');
+              assert.equal(counters.eventSequence,'0');
+              assert.equal(counters.commands,'0');
+              assert.equal(counters.receipts,'0');
+              assert.equal(counters.queues,'0');
+              assert.deepEqual(p.receipt.before,counters);
+              assert.deepEqual(p.receipt.after,counters);
+              assert.equal((p.receipt.sourceInitializer as {status:string}).status,'COMMITTED_ACTUAL_SOURCE_DERIVATION');
+              console.log(JSON.stringify({result:'PINNED_H0_DISPOSABLE_DATABASE_PASS',fixtureOnly:true,httpStarted:false,consumerStarted:false,clockStarted:false,production:false}));
+            } finally {
+              try { await p.setup.close(); } finally { await p.fixture.cleanup(); }
+            }
+          });
+          TS
+          pnpm exec vitest run --config ci-h0-vite.config.ts
