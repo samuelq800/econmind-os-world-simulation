@@ -72,6 +72,22 @@ async function main() {
       if (!evidence.result.runtimeAuthorized) process.exitCode = 1;
       stop();
       await shutdown;
+    } else if (action.kind === 'VERIFY_LAUNCH_DECISION') {
+      const decision = await service.verifyLaunchDecision(
+        action.pin,
+        consumerStop.signal,
+      );
+      console.log(
+        JSON.stringify({
+          event: 'REGISTERED_LAUNCH_DECISION_READBACK',
+          decision,
+          consumerStarted: false,
+          clockStarted: false,
+        }),
+      );
+      if (decision.status !== 'DECISION_VERIFIED') process.exitCode = 1;
+      stop();
+      await shutdown;
     } else if (action.kind === 'RECOVER_PUBLICATION') {
       recoveringPublication = true;
       // Rebuild only derived views of an existing committed FINAL. The fixed

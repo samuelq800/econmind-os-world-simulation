@@ -27,3 +27,20 @@ Not part of this change: provisioning a Cloudflare Container/Node host,
 installing RPCs, binding secrets, admission, wiring the panel decision to a
 durable clock activation operation, or executing the first-player acceptance.
 Do not deploy this candidate as if those steps were finished.
+
+## Verify the panel decision without starting the clock
+
+After the matching, service-only OS RPC has been deployed, explicitly run the
+registered node with `--verify-launch-decision <evidence-sha256> <checked-at>`
+after its absolute configuration path. Use the digest from this node's retained
+report and the exact server-stamped UTC timestamp shown in the panel's current
+check. Deployment configuration must bind `WORLD_LAUNCH_EXPECTED_OPERATOR_ID`
+to the one administrator actually authorized for this release. Never accept
+that identity from the browser or from a CLI argument.
+
+The node recomputes the candidate digest, checks current production
+registration and writer lease, and reads only the approved evidence tuple.
+`DECISION_VERIFIED` is a read-only receipt that an exact, unexpired decision
+exists, not an admission permit or an activation receipt. Missing, invalid, or
+expired evidence stays on HOLD. This command never changes player entry,
+consumes a command, or starts the clock.
