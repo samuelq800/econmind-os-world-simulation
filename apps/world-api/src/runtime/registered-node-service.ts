@@ -1,6 +1,7 @@
 import { loadPostwarIndustryRuntimeSourceContext } from '@econmind/world-worker/postwar-industry-runtime-source';
 /** Fixed deployment assembly. Credentials are platform environment bindings;
  * the configuration file contains only reviewed identities and immutable pins. */
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
@@ -15,6 +16,7 @@ import {
 } from '@econmind/world-worker/finance-budget-runtime';
 import {
   createRegisteredWorldExecutionClock,
+  assertProductionFinanceExecutionCurrent,
   createServerCommandHostBinding,
 } from '@econmind/world-worker/runtime-command-host';
 import {
@@ -22,6 +24,7 @@ import {
   type PostwarFinanceSocialRuntimeConnection,
 } from '@econmind/world-worker/finance-social-runtime-connection';
 import { createPostgresWorldActorResolver } from '../integration/postgres-world-actor-registry.js';
+import { publishRegisteredNodeLaunchCheck } from './registered-node-launch-check.js';
 import { startRegisteredPostwarOfficeNodeBootstrap } from './registered-postwar-office-node-bootstrap.js';
 import { ownedPool } from './postwar-office-node-bootstrap.js';
 import {
@@ -38,9 +41,8 @@ export async function startConfiguredRegisteredNodeService(input: {
   readonly configurationPath: string;
   readonly environment: NodeJS.ProcessEnv;
 }) {
-  const c = parseRegisteredNodeConfiguration(
-    await readFile(input.configurationPath, 'utf8'),
-  );
+  const configurationText = await readFile(input.configurationPath, 'utf8');
+  const c = parseRegisteredNodeConfiguration(configurationText);
   if (input.environment.ECONMIND_ENV !== c.environment)
     throw Error('NODE_EXACT_ENVIRONMENT_REQUIRED');
   const season1 = readSeason1NodeRoutes(input.environment);
@@ -295,6 +297,46 @@ export async function startConfiguredRegisteredNodeService(input: {
     return Object.freeze({
       ...started,
       ready: () => !closing && started.ready(),
+      publishLaunchCheck(signal: AbortSignal) {
+        if (closing) throw Error('CONFIGURED_NODE_NOT_READY');
+        return publishRegisteredNodeLaunchCheck({
+          environment: c.environment,
+          projectRef: c.read.auth.projectRef,
+          expectedIssuer: c.read.auth.expectedIssuer,
+          productionProjectRef:
+            input.environment.WORLD_LAUNCH_PRODUCTION_PROJECT_REF,
+          configurationSha256: createHash('sha256')
+            .update(configurationText)
+            .digest('hex'),
+          buildRevision: input.environment.ECONMIND_REGISTERED_NODE_REVISION,
+          serviceKey: input.environment.WORLD_LAUNCH_SUPABASE_SERVER_KEY,
+          scope: {
+            worldId: seed.worldId,
+            seedFileSha256: c.seedFileSha256,
+            admissionRef: c.read.admittedWorldPins.admissionRef,
+            modelVersion: c.read.modelVersion,
+            registrationRef: c.executionRegistrationRef,
+          },
+          signal,
+          checkDatabase: async () => {
+            const readiness = await fetch(
+              `http://127.0.0.1:${started.port}/readyz`,
+              {
+                redirect: 'error',
+                signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+              },
+            );
+            await readiness.body?.cancel();
+            if (!readiness.ok || !started.ready() || closing) return false;
+            await pools.read.query('select 1');
+            return !closing;
+          },
+          checkRegistration: async () => {
+            await assertProductionFinanceExecutionCurrent(server);
+            return !closing;
+          },
+        });
+      },
       publishDueIndustryWork(
         scope: Readonly<{
           countryId: string;
