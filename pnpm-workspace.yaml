@@ -1,6 +1,8 @@
 packages:
   - 'apps/*'
   - 'packages/*'
+allowBuilds:
+  sharp: false
 minimumReleaseAgeExclude:
   - '@typescript-eslint/eslint-plugin@8.70.0'
   - '@typescript-eslint/parser@8.70.0'

@@ -22,6 +22,8 @@ const record = verifyBrandRecord(recordBytes);
 const countryRecordPath = 'docs/reports/country-context-20261010/SOURCE.json';
 const countryRecord = JSON.parse(await readFile(countryRecordPath, 'utf8'));
 const deltaRecordPath =
+  'docs/reports/WORLD_IMAGE_LOADING_V2/BRAND_SOURCE_DELTA.json';
+const mapPreviewDeltaRecordPath =
   'docs/reports/WORLD_MAP_PREVIEW_ASSETS/BRAND_SOURCE_DELTA.json';
 const countryHomeDeltaRecordPath =
   'docs/reports/COUNTRY_HOME_MAP_20261129/BRAND_SOURCE_DELTA.json';
@@ -47,6 +49,7 @@ async function fixture() {
   await copy(recordPath);
   await copy(countryRecordPath);
   await copy(deltaRecordPath);
+  await copy(mapPreviewDeltaRecordPath);
   await copy(previousDeltaRecordPath);
   await copy(countryHomeDeltaRecordPath);
   await copy(originalDeltaRecordPath);
@@ -89,7 +92,12 @@ describe('pinned public brand shell derivation', () => {
     expect(sha256(await readFile(previousDeltaRecordPath))).toBe(
       countryHomeDelta.previousDeltaRecordSha256,
     );
-    expect(sha256(countryHomeBytes)).toBe(delta.previousDeltaRecordSha256);
+    const mapPreviewBytes = await readFile(mapPreviewDeltaRecordPath);
+    const mapPreviewDelta = JSON.parse(mapPreviewBytes.toString('utf8'));
+    expect(sha256(countryHomeBytes)).toBe(
+      mapPreviewDelta.previousDeltaRecordSha256,
+    );
+    expect(sha256(mapPreviewBytes)).toBe(delta.previousDeltaRecordSha256);
     const originalPins = (
       rows: { sourceRecord: string; path: string; before: unknown }[],
     ) =>
@@ -103,12 +111,13 @@ describe('pinned public brand shell derivation', () => {
     );
     const changedPostimages = delta.rows
       .filter(
-        (row, i) => row.after.sha256 !== countryHomeDelta.rows[i].after.sha256,
+        (row, i) => row.after.sha256 !== mapPreviewDelta.rows[i].after.sha256,
       )
       .map((row) => row.path);
     expect(changedPostimages).toEqual([
-      'apps/world-web/src/world-preview/PublicWorldMap.tsx',
+      'apps/world-web/package.json',
       'apps/world-web/src/map-explorer/WorldExplorer.tsx',
+      'apps/world-web/public/country-home-surroundings.js',
     ]);
     expect(sha256(recordBytes)).toBe(brandRecordSha256);
     expect(sha256(await readFile(countryRecordPath))).toBe(countryRecordSha256);
@@ -226,6 +235,7 @@ describe('pinned public brand shell derivation', () => {
     'map-source',
     'map-record',
     'delta-record',
+    'map-preview-delta-record',
     'previous-delta-record',
     'country-home-delta-record',
     'original-delta-record',
@@ -248,13 +258,15 @@ describe('pinned public brand shell derivation', () => {
               ? countryRecordPath
               : kind === 'delta-record'
                 ? deltaRecordPath
-                : kind === 'country-home-delta-record'
-                  ? countryHomeDeltaRecordPath
-                  : kind === 'previous-delta-record'
-                    ? previousDeltaRecordPath
-                    : kind === 'original-delta-record'
-                      ? originalDeltaRecordPath
-                      : `apps/world-web/dist/${record.immutablePageInputs[1].path}`;
+                : kind === 'map-preview-delta-record'
+                  ? mapPreviewDeltaRecordPath
+                  : kind === 'country-home-delta-record'
+                    ? countryHomeDeltaRecordPath
+                    : kind === 'previous-delta-record'
+                      ? previousDeltaRecordPath
+                      : kind === 'original-delta-record'
+                        ? originalDeltaRecordPath
+                        : `apps/world-web/dist/${record.immutablePageInputs[1].path}`;
       await writeFile(path.join(root, changed), 'changed');
       await expect(publishBrandShell(root)).rejects.toThrow(
         kind === 'asset'
@@ -265,8 +277,8 @@ describe('pinned public brand shell derivation', () => {
               ? 'COUNTRY_CONTEXT_RECORD_HASH_MISMATCH'
               : kind === 'delta-record'
                 ? 'BRAND_SOURCE_DELTA_RECORD_HASH_MISMATCH'
-                : kind === 'country-home-delta-record'
-                  ? 'BRAND_COUNTRY_HOME_SOURCE_DELTA_HASH_MISMATCH'
+                : kind === 'map-preview-delta-record'
+                  ? 'BRAND_MAP_PREVIEW_SOURCE_DELTA_HASH_MISMATCH'
                   : kind === 'country-home-delta-record'
                     ? 'BRAND_COUNTRY_HOME_SOURCE_DELTA_HASH_MISMATCH'
                     : kind === 'previous-delta-record'

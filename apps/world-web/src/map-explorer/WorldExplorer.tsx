@@ -5,6 +5,7 @@ import sceneIndex from '../assets/country-scenes/index.json';
 import { continentOverviewUrls } from './continent-overview-urls.js';
 import { continentFor } from './continent-layout.js';
 import { countryDetailUrls } from './country-detail-urls.js';
+import { countryScenePreview } from './country-scene-preview.js';
 import { countrySceneUrls } from './country-scene-urls.js';
 import { shouldMountDetailTile } from './detail-tile-visibility.js';
 import {
@@ -1247,7 +1248,16 @@ export function WorldExplorer({
               )}
               {scene ? (
                 <image
-                  href={countrySceneUrls[scene.file]}
+                  href={countryScenePreview(
+                    scene.file,
+                    import.meta.env.BASE_URL,
+                    countrySceneUrls[scene.file],
+                    typeof window === 'undefined'
+                      ? size.width
+                      : window.innerWidth,
+                    typeof window === 'undefined' ? 1 : window.devicePixelRatio,
+                    import.meta.env.PROD,
+                  )}
                   x={sceneImage![0]}
                   y={sceneImage![1]}
                   width={sceneImage![2]}
