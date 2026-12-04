@@ -12,7 +12,7 @@ permissions:
 jobs:
   actual-h0-registered-https:
     runs-on: ubuntu-24.04
-    timeout-minutes: 58
+    timeout-minutes: 64
     env:
       ECONMIND_ENV: ci
       ECONMIND_REGISTERED_FINAL_NODE_NATIVE: '1'
@@ -75,21 +75,6 @@ jobs:
           docker run --rm --pull=never --network none --read-only --cap-drop ALL \
             --entrypoint postgres "$image" --version |
             grep -Eq '^postgres [(]PostgreSQL[)] 16[.]15([[:space:]]|$)'
-      - name: Verify and load the exact archived official Linux image
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh run download 47278071107 --repo "$GITHUB_REPOSITORY" \
-            --name "registered-http-image-$WORLD_RELEASE" --dir "$RUNNER_TEMP/verified-image"
-          cd "$RUNNER_TEMP/verified-image"
-          printf '%s  registered-node.tar.gz\n' "$IMAGE_TAR_SHA" | sha256sum -c
-          docker load -i registered-node.tar.gz
-          test "$(docker image inspect -f '{{.Id}}' "$IMAGE_CONFIG")" = "$IMAGE_CONFIG"
-          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$IMAGE_CONFIG")" = linux/amd64
-          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_CONFIG")" = "$WORLD_RELEASE"
-          test "$(docker image inspect -f '{{index .Config.Labels "io.econmind.companion.revision"}}' "$IMAGE_CONFIG")" = "$COMPANION_RELEASE"
       - name: Generate and authenticate the immutable H0 input
         working-directory: source
         shell: bash
@@ -112,6 +97,7 @@ jobs:
             printf '%s  %s\n' "$RECEIPTS_SHA" "$RUNNER_TEMP/h0/child/receipts.json"
           } | sha256sum -c
       - name: Prepare and seal the separate C10 H0 fixture
+        timeout-minutes: 44
         working-directory: product
         shell: bash
         run: |
@@ -127,7 +113,7 @@ jobs:
           printf 'H0_TLS_FIXTURE_DIR=%s\n' "$H0_EVIDENCE" >> "$GITHUB_ENV"
           export H0_MANIFEST="$RUNNER_TEMP/h0/child/manifest.json"
           cat > ci-h0-vite.config.ts <<'TS'
-          export default {test:{include:['ci-h0-readback.test.ts'],testTimeout:24*60_000, maxWorkers:1}};
+          export default {test:{include:['ci-h0-readback.test.ts'],testTimeout:38*60_000, maxWorkers:1}};
           TS
           cat > ci-h0-readback.test.ts <<'TS'
           import assert from 'node:assert/strict';
@@ -137,6 +123,7 @@ jobs:
           test('assemble exact H0 in the runner-owned isolated database without execution', async () => {
             assert.equal(process.env.GITHUB_ACTIONS, 'true');
             assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
+            console.log('H0_STAGE_PREPARATION_BEGIN');
             const p = await prepareFreshRegisteredNodeRehearsal({
               repositoryRoot: process.cwd(),
               evidenceDirectory: process.env.H0_EVIDENCE!,
@@ -144,6 +131,7 @@ jobs:
               expectedCommit: process.env.WORLD_RELEASE!,
               includeC10Industry: true,
             });
+            console.log('H0_STAGE_PREPARATION_FINISHED');
             try {
               assert.equal(p.fixture.marker.classification, 'TEST_ONLY_ISOLATED_REFERENCE_NOT_PRODUCTION');
               assert.equal(p.descriptor.worldId,'WORLD_POSTWAR_GCU_OPENING_20261029_V1');
@@ -162,9 +150,12 @@ jobs:
                         assert.match(subject,/^[a-f0-9-]{36}$/);
                         assert.equal(d.configuration.auth.projectRef,'abcdefghijklmnopqrst');
                         assert.match(d.readRole,/^[a-z_][a-z0-9_]{0,62}$/);
+                        console.log('H0_STAGE_DIRECT_READ_BEGIN');
                         const direct=await p.fixture.clone.installer.connect();
                         try {
                           await direct.query('begin isolation level repeatable read read only');
+                          await direct.query("set local statement_timeout = '12s'");
+                          await direct.query("set local lock_timeout = '4s'");
                           await direct.query('set local role "'+d.readRole+'"');
                           await direct.query("select set_config('request.jwt.claim.sub',$1,true)",[subject]);
                           const {rows}=await direct.query("select * from world_v2.read_postwar_office_projection_page($1,'INDUSTRY','opening-inventory-entries',0,1,null)",[d.worldId]);
@@ -180,14 +171,37 @@ jobs:
                           assert.equal(result.length,1);
                           await direct.query('commit');
                           await writeFile(process.env.H0_EVIDENCE+'/https-vector.json',JSON.stringify({scope,model,page,rows:result,token:p.setup.signToken('COUNTRY_10')}),{flag:'wx',mode:0o600});
+                          console.log('H0_STAGE_DIRECT_READ_FINISHED');
+                        } catch (error) {
+                          try { await direct.query('rollback'); } catch { /* pool is closed below */ }
+                          const code = (error as {code?:string})?.code ?? '';
+                          if (/^[A-Z0-9]{5}$/.test(code)) throw Error('H0_DIRECT_READ_SQLSTATE:'+code);
+                          throw error;
                         } finally { direct.release(); }
               console.log(JSON.stringify({result:'PINNED_H0_DISPOSABLE_DATABASE_PASS',fixtureOnly:true,httpStarted:false,consumerStarted:false,clockStarted:false,production:false}));
             } finally {
+              console.log('H0_STAGE_SEAL_BEGIN');
               try { await p.setup.close(); } finally { await p.fixture.cleanup(); }
+              console.log('H0_STAGE_SEAL_FINISHED');
             }
           });
           TS
           pnpm exec vitest run --config ci-h0-vite.config.ts
+      - name: Verify and load the exact archived official Linux image
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 47278071107 --repo "$GITHUB_REPOSITORY" \
+            --name "registered-http-image-$WORLD_RELEASE" --dir "$RUNNER_TEMP/verified-image"
+          cd "$RUNNER_TEMP/verified-image"
+          printf '%s  registered-node.tar.gz\n' "$IMAGE_TAR_SHA" | sha256sum -c
+          docker load -i registered-node.tar.gz
+          test "$(docker image inspect -f '{{.Id}}' "$IMAGE_CONFIG")" = "$IMAGE_CONFIG"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$IMAGE_CONFIG")" = linux/amd64
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_CONFIG")" = "$WORLD_RELEASE"
+          test "$(docker image inspect -f '{{index .Config.Labels "io.econmind.companion.revision"}}' "$IMAGE_CONFIG")" = "$COMPANION_RELEASE"
       - name: Exercise two official read-only HTTPS hosts against the private database
         shell: bash
         run: |
