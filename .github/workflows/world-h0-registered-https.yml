@@ -119,6 +119,7 @@ jobs:
           import assert from 'node:assert/strict';
           import { test } from 'vitest';
           import { writeFile } from 'node:fs/promises';
+          import { Pool, type PoolClient } from 'pg';
           import { prepareFreshRegisteredNodeRehearsal } from './tests/support/fresh-registered-node-rehearsal.js';
           test('assemble exact H0 in the runner-owned isolated database without execution', async () => {
             assert.equal(process.env.GITHUB_ACTIONS, 'true');
@@ -151,13 +152,26 @@ jobs:
                         assert.equal(d.configuration.auth.projectRef,'abcdefghijklmnopqrst');
                         assert.match(d.readRole,/^[a-z_][a-z0-9_]{0,62}$/);
                         console.log('H0_STAGE_DIRECT_READ_BEGIN');
-                        const direct=await p.fixture.clone.installer.connect();
+                        const pool=new Pool({
+                          host:p.fixture.marker.socket,port:p.fixture.marker.port,
+                          database:p.fixture.clone.database,user:d.readRole,
+                          connectionTimeoutMillis:6000,query_timeout:16000,max:1,ssl:false,password:async()=> '',
+                        });
+                        let direct: PoolClient | undefined;
+                        let stage='CONNECT';
                         try {
+                          direct=await pool.connect();
+                          stage='ROLE';
+                          const principal=(await direct.query('select session_user,current_user')).rows[0];
+                          assert.equal(principal.session_user,d.readRole);
+                          assert.equal(principal.current_user,d.readRole);
+                          stage='TRANSACTION';
                           await direct.query('begin isolation level repeatable read read only');
                           await direct.query("set local statement_timeout = '12s'");
                           await direct.query("set local lock_timeout = '4s'");
-                          await direct.query('set local role "'+d.readRole+'"');
+                          stage='SUBJECT';
                           await direct.query("select set_config('request.jwt.claim.sub',$1,true)",[subject]);
+                          stage='EXACT_PAGE';
                           const {rows}=await direct.query("select * from world_v2.read_postwar_office_projection_page($1,'INDUSTRY','opening-inventory-entries',0,1,null)",[d.worldId]);
                           assert.equal(rows.length,1);
                           const record=rows[0], model=record.source_json, scope=record.scope_json, page=record.page_json;
@@ -173,11 +187,11 @@ jobs:
                           await writeFile(process.env.H0_EVIDENCE+'/https-vector.json',JSON.stringify({scope,model,page,rows:result,token:p.setup.signToken('COUNTRY_10')}),{flag:'wx',mode:0o600});
                           console.log('H0_STAGE_DIRECT_READ_FINISHED');
                         } catch (error) {
-                          try { await direct.query('rollback'); } catch { /* pool is closed below */ }
+                          try { await direct?.query('rollback'); } catch { /* pool is closed below */ }
                           const code = (error as {code?:string})?.code ?? '';
-                          if (/^[A-Z0-9]{5}$/.test(code)) throw Error('H0_DIRECT_READ_SQLSTATE:'+code);
+                          if (/^[A-Z0-9]{5}$/.test(code)) throw Error('H0_DIRECT_READ_SQLSTATE:'+stage+':'+code);
                           throw error;
-                        } finally { direct.release(); }
+                        } finally { direct?.release(); await pool.end(); }
               console.log(JSON.stringify({result:'PINNED_H0_DISPOSABLE_DATABASE_PASS',fixtureOnly:true,httpStarted:false,consumerStarted:false,clockStarted:false,production:false}));
             } finally {
               console.log('H0_STAGE_SEAL_BEGIN');
