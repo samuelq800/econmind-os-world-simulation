@@ -47,7 +47,7 @@ const rejectedIdentity = Object.freeze({
 });
 const serverScope = Object.freeze({
   authSubject,
-  countryId: 'COUNTRY_A',
+  countryId: 'COUNTRY_70',
   officeId: 'TRADE',
 });
 
@@ -176,6 +176,16 @@ describe('server-scoped PostgreSQL final receipt reader', () => {
         otherSubject,
       ],
     );
+    await database.query(
+      `insert into world_v2.command_queue
+        (world_id, command_id, authority_kind, queue_state, available_at_sim_time, finalized_at_real)
+       values ($1, $2, 'DISCRETIONARY_USER', 'FINALIZED', 1, $3)`,
+      [
+        committedIdentity.worldId,
+        committedIdentity.commandId,
+        '2026-09-24T01:02:03.000Z',
+      ],
+    );
     executor = {
       query: async ({ text, values }) => database.query(text, [...values]),
     };
@@ -253,6 +263,117 @@ describe('server-scoped PostgreSQL final receipt reader', () => {
       }),
     ).resolves.toBeNull();
   });
+
+  const pilotPins = {
+    officeId: 'TRADE',
+    commandFingerprint: fingerprintA,
+    notBefore: '2026-09-24T01:00:00.000000Z',
+    openingSimTime: '1',
+    openingWorldVersion: '0',
+  };
+  it('reads the exact committed Rhea command in the frozen opening scope', async () => {
+    await expect(
+      readAuthenticatedPostgresFinalCommandReceipt({
+        executor,
+        identity: committedIdentity,
+        authSubject,
+        season1Pilot: pilotPins,
+      }),
+    ).resolves.toMatchObject({
+      outcome: 'COMMITTED',
+      commandId: committedIdentity.commandId,
+      worldVersionBefore: '0',
+      worldVersionAfter: '1',
+      eventIds: ['EVENT_1'],
+    });
+  });
+
+  it.each([
+    ['office', { officeId: 'FINANCE' }],
+    ['command fingerprint', { commandFingerprint: fingerprintB }],
+    [
+      'one microsecond before the pilot approval',
+      { notBefore: '2026-09-24T01:00:00.000001Z' },
+    ],
+    ['opening tick', { openingSimTime: '2' }],
+    ['opening WorldVersion', { openingWorldVersion: '1' }],
+  ])(
+    'does not accept a Rhea receipt with the wrong %s',
+    async (_label, changed) => {
+      await expect(
+        readAuthenticatedPostgresFinalCommandReceipt({
+          executor,
+          identity: committedIdentity,
+          authSubject,
+          season1Pilot: { ...pilotPins, ...changed },
+        }),
+      ).resolves.toBeNull();
+    },
+  );
+
+  it('does not accept a final receipt issued to another user', async () => {
+    await expect(
+      readAuthenticatedPostgresFinalCommandReceipt({
+        executor,
+        identity: committedIdentity,
+        authSubject: otherSubject,
+        season1Pilot: pilotPins,
+      }),
+    ).resolves.toBeNull();
+  });
+
+  it.each(['AUTOMATIC', 'PENDING', 'OTHER_COUNTRY'])(
+    'does not accept an ordinary receipt as pilot evidence when the scope is %s',
+    async (mode) => {
+      await database.exec('begin');
+      try {
+        await database.exec(
+          "delete from world_v2.command_queue where command_id = 'COMMAND_1'",
+        );
+        if (mode === 'OTHER_COUNTRY') {
+          // Synthetic fixture only. Do not mutate production or normal receipt history.
+          await database.exec(
+            'alter table world_v2.command_submission disable trigger command_submission_is_immutable',
+          );
+          await database.exec(
+            "update world_v2.command_submission set country_id = 'COUNTRY_69' where command_id = 'COMMAND_1'",
+          );
+          await database.exec(
+            "update world_v2.current_commit_authorization set country_id = 'COUNTRY_69'",
+          );
+        }
+        await database.query(
+          `insert into world_v2.command_queue
+            (world_id, command_id, authority_kind, queue_state, available_at_sim_time, finalized_at_real)
+           values ($1, $2, $3, $4, 1, $5)`,
+          [
+            committedIdentity.worldId,
+            committedIdentity.commandId,
+            mode === 'AUTOMATIC' ? 'VERSIONED_AUTOMATIC' : 'DISCRETIONARY_USER',
+            mode === 'PENDING' ? 'PENDING' : 'FINALIZED',
+            mode === 'PENDING' ? null : '2026-09-24T01:02:03.000Z',
+          ],
+        );
+        await expect(
+          readAuthenticatedPostgresFinalCommandReceipt({
+            executor,
+            identity: committedIdentity,
+            authSubject,
+            season1Pilot: pilotPins,
+          }),
+        ).resolves.toBeNull();
+        await expect(
+          readAuthenticatedPostgresFinalCommandReceipt({
+            executor,
+            identity: committedIdentity,
+            authSubject,
+          }),
+        ).resolves.toMatchObject({ outcome: 'COMMITTED' });
+      } finally {
+        await database.exec('rollback');
+      }
+    },
+  );
 
   it.each([
     [
