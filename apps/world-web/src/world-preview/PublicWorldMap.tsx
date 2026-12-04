@@ -5,7 +5,11 @@ import {
   useState,
   type RefObject,
 } from 'react';
-import terrain from '../assets/asterra-satellite-terrain-v8.png';
+import {
+  TERRAIN_DETAIL_CAMERA_WIDTH,
+  terrainPreviewUrl,
+  useTerrainArtwork,
+} from '../map-explorer/map-terrain.js';
 import scenes from '../assets/country-scenes/index.json';
 import {
   countrySceneUrls,
@@ -146,7 +150,6 @@ export function PublicWorldMap({
   const sceneRequested = !!selected && presentation === 'illustration';
   const scene = publicCountryScene(selected);
   const sceneText = publicSceneLabelsFor(locale, !!scene?.correction);
-  const source = sceneRequested ? scene?.url : terrain;
   const defaultFit: ExplorerCameraFit = sceneRequested
     ? sceneFit
     : selected
@@ -159,6 +162,14 @@ export function PublicWorldMap({
   const [camera, setCamera] = useState<ExplorerCamera>(() =>
     cameraForViewport(sceneRequested ? sceneWorld : world, size, defaultFit),
   );
+  const [zoomedTerrain, setZoomedTerrain] = useState(false);
+  const terrain = useTerrainArtwork(
+    !sceneRequested &&
+      layers.terrain &&
+      (!!selected ||
+        (zoomedTerrain && camera.width <= TERRAIN_DETAIL_CAMERA_WIDTH)),
+  );
+  const source = sceneRequested ? scene?.url : terrain;
   const [bitmapState, setBitmapState] = useState({
     source,
     status: (source ? 'loading' : 'error') as MapMetrics['texture'],
@@ -218,6 +229,7 @@ export function PublicWorldMap({
   } | null>(null);
 
   const zoomAt = (factor: number, x: number, y: number) => {
+    if (factor < 1) setZoomedTerrain(true);
     fit.current = null;
     setCamera((current) => {
       const s = sizeRef.current,
@@ -246,10 +258,12 @@ export function PublicWorldMap({
           sizeRef.current.height / 2,
         ),
       reset: () => {
+        setZoomedTerrain(false);
         fit.current = worldFit;
         setCamera(cameraForViewport(world, sizeRef.current, worldFit));
       },
       fit: () => {
+        setZoomedTerrain(false);
         fit.current = defaultFitRef.current;
         setCamera((current) =>
           cameraForViewport(current, sizeRef.current, fit.current),
@@ -683,7 +697,7 @@ export function PublicWorldMap({
             aria-hidden="true"
           >
             <image
-              href={terrain}
+              href={terrainPreviewUrl}
               x={0}
               y={0}
               width={publicFrame[0]}

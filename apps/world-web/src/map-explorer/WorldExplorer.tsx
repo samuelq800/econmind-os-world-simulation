@@ -2,7 +2,7 @@ import detailMaps from '../assets/country-detail/index.json';
 import { geographicPinGroups } from '../../public/country-home-surroundings.js';
 import continentArtworks from '../assets/continent-scenes/index.json';
 import sceneIndex from '../assets/country-scenes/index.json';
-import { continentSceneUrls } from './continent-scene-urls.js';
+import { continentOverviewUrls } from './continent-overview-urls.js';
 import { continentFor } from './continent-layout.js';
 import { countryDetailUrls } from './country-detail-urls.js';
 import { countrySceneUrls } from './country-scene-urls.js';
@@ -25,7 +25,10 @@ import {
   useState,
   type CSSProperties,
 } from 'react';
-import terrain from '../assets/asterra-satellite-terrain-v8.png';
+import {
+  TERRAIN_DETAIL_CAMERA_WIDTH,
+  useTerrainArtwork,
+} from './map-terrain.js';
 import { artwork, partition } from '../map-lab/display-layers.js';
 import scenario from '../map-lab/geographic-scenario.json';
 import {
@@ -393,6 +396,7 @@ export function WorldExplorer({
   const official =
     officialState.kind === 'ready' ? officialState.data : undefined;
   const [camera, setCamera] = useState<Camera>(world);
+  const [zoomedTerrain, setZoomedTerrain] = useState(false);
   const cameraFit = useRef<ExplorerCameraFit | null>(worldFit);
   const cameraRef = useRef(camera),
     sizeRef = useRef(size);
@@ -443,6 +447,11 @@ export function WorldExplorer({
   const country = countries.find((c) => c.id === countryId);
   const detailMap = detailMaps.find((m) => m.id === countryId);
   const scene = sceneMode ? scenes.find((m) => m.id === countryId) : undefined;
+  const terrain = useTerrainArtwork(
+    !scene &&
+      (!!country ||
+        (zoomedTerrain && camera.width <= TERRAIN_DETAIL_CAMERA_WIDTH)),
+  );
   const sceneImage = scene
     ? containedCountrySceneFrame(scene.frame)
     : undefined;
@@ -498,6 +507,7 @@ export function WorldExplorer({
   const fit = useCallback((id: string) => {
     const c = countries.find((item) => item.id === id);
     if (!c) {
+      setZoomedTerrain(false);
       cameraFit.current = worldFitFor(sizeRef.current);
       setCamera((current) =>
         cameraForViewport(current, sizeRef.current, cameraFit.current),
@@ -529,6 +539,7 @@ export function WorldExplorer({
   const focusContinent = (id: string) => {
     const art = continentArtworks.find((item) => item.id === id);
     if (!art || country) return;
+    setZoomedTerrain(true);
     const [x, y, width, height] = art.frame;
     cameraFit.current = {
       kind: 'bounds',
@@ -614,6 +625,7 @@ export function WorldExplorer({
     };
   }, [fit]);
   const zoomAt = useCallback((factor: number, px: number, py: number) => {
+    if (factor < 1) setZoomedTerrain(true);
     cameraFit.current = null;
     setCamera((c) => {
       const s = sizeRef.current;
@@ -1133,7 +1145,7 @@ export function WorldExplorer({
                             key={art.id}
                             className="explorer-continent-art"
                             aria-hidden="true"
-                            href={continentSceneUrls[art.file]}
+                            href={continentOverviewUrls[art.file]}
                             x={art.frame[0]}
                             y={art.frame[1]}
                             width={art.frame[2]}

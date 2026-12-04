@@ -22,6 +22,8 @@ const record = verifyBrandRecord(recordBytes);
 const countryRecordPath = 'docs/reports/country-context-20261010/SOURCE.json';
 const countryRecord = JSON.parse(await readFile(countryRecordPath, 'utf8'));
 const deltaRecordPath =
+  'docs/reports/WORLD_MAP_PREVIEW_ASSETS/BRAND_SOURCE_DELTA.json';
+const countryHomeDeltaRecordPath =
   'docs/reports/COUNTRY_HOME_MAP_20261129/BRAND_SOURCE_DELTA.json';
 const previousDeltaRecordPath =
   'docs/reports/G_SCENE_LAKE_REPAIR_20261018/BRAND_SOURCE_DELTA_V2.json';
@@ -46,6 +48,7 @@ async function fixture() {
   await copy(countryRecordPath);
   await copy(deltaRecordPath);
   await copy(previousDeltaRecordPath);
+  await copy(countryHomeDeltaRecordPath);
   await copy(originalDeltaRecordPath);
   for (const file of [
     ...countryRecord.immutableInputs,
@@ -74,16 +77,39 @@ describe('pinned public brand shell derivation', () => {
     const previous = JSON.parse(
       await readFile(previousDeltaRecordPath, 'utf8'),
     );
-    expect(delta.rows.slice(0, -1)).toEqual(previous.rows);
-    expect(delta.rows.at(-1).path).toBe(
+    const countryHomeBytes = await readFile(countryHomeDeltaRecordPath);
+    const countryHomeDelta = JSON.parse(countryHomeBytes.toString('utf8'));
+    expect(countryHomeDelta.rows.slice(0, -1)).toEqual(previous.rows);
+    expect(countryHomeDelta.rows.at(-1).path).toBe(
       'apps/world-web/public/country-home-surroundings.js',
     );
     expect(sha256(await readFile(originalDeltaRecordPath))).toBe(
       previous.previousDeltaRecordSha256,
     );
     expect(sha256(await readFile(previousDeltaRecordPath))).toBe(
-      delta.previousDeltaRecordSha256,
+      countryHomeDelta.previousDeltaRecordSha256,
     );
+    expect(sha256(countryHomeBytes)).toBe(delta.previousDeltaRecordSha256);
+    const originalPins = (
+      rows: { sourceRecord: string; path: string; before: unknown }[],
+    ) =>
+      rows.map(({ sourceRecord, path, before }) => ({
+        sourceRecord,
+        path,
+        before,
+      }));
+    expect(originalPins(delta.rows)).toEqual(
+      originalPins(countryHomeDelta.rows),
+    );
+    const changedPostimages = delta.rows
+      .filter(
+        (row, i) => row.after.sha256 !== countryHomeDelta.rows[i].after.sha256,
+      )
+      .map((row) => row.path);
+    expect(changedPostimages).toEqual([
+      'apps/world-web/src/world-preview/PublicWorldMap.tsx',
+      'apps/world-web/src/map-explorer/WorldExplorer.tsx',
+    ]);
     expect(sha256(recordBytes)).toBe(brandRecordSha256);
     expect(sha256(await readFile(countryRecordPath))).toBe(countryRecordSha256);
     const unchanged = record.adaptedSources.find(
@@ -201,6 +227,7 @@ describe('pinned public brand shell derivation', () => {
     'map-record',
     'delta-record',
     'previous-delta-record',
+    'country-home-delta-record',
     'original-delta-record',
   ] as const)(
     'fails before writing either page when the %s input differs',
@@ -221,11 +248,13 @@ describe('pinned public brand shell derivation', () => {
               ? countryRecordPath
               : kind === 'delta-record'
                 ? deltaRecordPath
-                : kind === 'previous-delta-record'
-                  ? previousDeltaRecordPath
-                  : kind === 'original-delta-record'
-                    ? originalDeltaRecordPath
-                    : `apps/world-web/dist/${record.immutablePageInputs[1].path}`;
+                : kind === 'country-home-delta-record'
+                  ? countryHomeDeltaRecordPath
+                  : kind === 'previous-delta-record'
+                    ? previousDeltaRecordPath
+                    : kind === 'original-delta-record'
+                      ? originalDeltaRecordPath
+                      : `apps/world-web/dist/${record.immutablePageInputs[1].path}`;
       await writeFile(path.join(root, changed), 'changed');
       await expect(publishBrandShell(root)).rejects.toThrow(
         kind === 'asset'
@@ -236,11 +265,15 @@ describe('pinned public brand shell derivation', () => {
               ? 'COUNTRY_CONTEXT_RECORD_HASH_MISMATCH'
               : kind === 'delta-record'
                 ? 'BRAND_SOURCE_DELTA_RECORD_HASH_MISMATCH'
-                : kind === 'previous-delta-record'
-                  ? 'BRAND_PREVIOUS_SOURCE_DELTA_HASH_MISMATCH'
-                  : kind === 'original-delta-record'
-                    ? 'BRAND_ORIGINAL_SOURCE_DELTA_HASH_MISMATCH'
-                    : 'BRAND_BUILD_INPUT_NOT_SOURCE',
+                : kind === 'country-home-delta-record'
+                  ? 'BRAND_COUNTRY_HOME_SOURCE_DELTA_HASH_MISMATCH'
+                  : kind === 'country-home-delta-record'
+                    ? 'BRAND_COUNTRY_HOME_SOURCE_DELTA_HASH_MISMATCH'
+                    : kind === 'previous-delta-record'
+                      ? 'BRAND_PREVIOUS_SOURCE_DELTA_HASH_MISMATCH'
+                      : kind === 'original-delta-record'
+                        ? 'BRAND_ORIGINAL_SOURCE_DELTA_HASH_MISMATCH'
+                        : 'BRAND_BUILD_INPUT_NOT_SOURCE',
       );
       expect(await readFile(first)).toEqual(before);
     },
