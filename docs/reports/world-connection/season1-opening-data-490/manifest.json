@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "season1-opening-data-register-v1",
+  "scope": "NON_RUNTIME_SCENARIO_DATA_REGISTER",
+  "sourcePackage": "BALANCED_2026_09_28_V1",
+  "sourceCommit": "4831f00cb0006141f19d28a1e8b51dd0dbabbefd",
+  "selectedSeedFingerprint": "sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a",
+  "countryCount": 70,
+  "categoriesPerCountry": 7,
+  "recordCount": 490,
+  "formallyAuthorizedRecords": 0,
+  "productionAdmission": "NOT_ESTABLISHED",
+  "sources": {
+    "countries": {
+      "path": "artifacts/world-balanced-candidate-v1/data/countries.json",
+      "sha256": "5d493e93dfab1425731191ba7491cce47949d176e4769b33fdca48d2d31dba89"
+    },
+    "entities": {
+      "path": "artifacts/world-balanced-candidate-v1/data/entities.json",
+      "sha256": "d53e64a28110ea3615d42be03fc740a2fe72b55e6aeb5d4a584f5d2c117a6593"
+    },
+    "facilities": {
+      "path": "artifacts/world-balanced-candidate-v1/data/facilities.json",
+      "sha256": "049e39330646048b95636d3a075fc1423ee62762999184a2326df161a198b485"
+    },
+    "deposits": {
+      "path": "artifacts/world-balanced-candidate-v1/data/deposits.json",
+      "sha256": "62076847d10529da672de8a97607dd98387be459cf6fd617c24d33f29875f516"
+    },
+    "license-proposals": {
+      "path": "artifacts/world-balanced-candidate-v1/data/license-proposals.json",
+      "sha256": "f9a09308b8fcf10f58bc8484beab78b005fa9ee06e02a895fcd81f885597f323"
+    },
+    "water-allocations": {
+      "path": "artifacts/world-balanced-candidate-v1/data/water-allocations.json",
+      "sha256": "53b4d7cd0425f6a0789cad2e1bcd0800420a5010f38307e895742df1c0567841"
+    },
+    "power": {
+      "path": "artifacts/world-balanced-candidate-v1/data/power.json",
+      "sha256": "81e910b36558260e0372f6b00474147e431ed502387b78bfdcc0d8dd2f26713e"
+    },
+    "employment": {
+      "path": "artifacts/world-balanced-candidate-v1/data/employment.json",
+      "sha256": "f5e5f79d9d0453f291c05840ee468fa71b7e021e29a79766cc75530a1986155f"
+    },
+    "population-services": {
+      "path": "artifacts/world-balanced-candidate-v1/data/population-services.json",
+      "sha256": "86e828a421346aecaa31c95a7805289a022c80df93399545aeea39f6ce361615"
+    }
+  },
+  "dataSha256": "16dc2c038340fe959727758d2ecca8add768aff7e9d937d8293b2bee480a61ad",
+  "categoryCounts": {
+    "countryAllocationAndSeats": 70,
+    "facilityOperations": 70,
+    "mineralExtraction": 70,
+    "waterRights": 70,
+    "gridAndPower": 70,
+    "employmentAndWages": 70,
+    "publicServiceAssets": 70
+  }
+}
