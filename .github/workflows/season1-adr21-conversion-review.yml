@@ -1,0 +1,33 @@
+name: Season 1 simulation conversion review
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/season1-adr21-conversion-review.yml'
+      - 'docs/architecture/decisions/ADR-21.md'
+      - 'docs/reports/world-connection/season1-adr21-conversion/**'
+      - 'docs/reports/world-connection/season1-opening-data-490/**'
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: docs/reports/world-connection/season1-adr21-conversion
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Replay the 490 records and exercise rejection cases
+        run: python3 -B -m unittest -v
+      - name: Upload the replayed package for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-season1-adr21-conversion-${{ github.event.pull_request.head.sha }}
+          path: docs/reports/world-connection/season1-adr21-conversion/review-package/
+          if-no-files-found: error
