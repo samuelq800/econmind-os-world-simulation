@@ -8,6 +8,11 @@ on:
       - 'docs/architecture/decisions/ADR-21.md'
       - 'docs/reports/world-connection/season1-adr21-conversion/**'
       - 'docs/reports/world-connection/season1-opening-data-490/**'
+      - 'apps/world-worker/src/admission/official-opening-admission-publication.ts'
+      - 'apps/world-worker/src/admission/official-opening-server-publication-composition.ts'
+      - 'apps/world-worker/src/admission/season1-opening-simulation-import.ts'
+      - 'database/proposals/season1-opening-simulation-source.sql'
+      - 'tools/office-connection/check-season1-opening-simulation-import.mjs'
 
 permissions:
   contents: read
@@ -30,4 +35,72 @@ jobs:
         with:
           name: world-season1-adr21-conversion-${{ github.event.pull_request.head.sha }}
           path: docs/reports/world-connection/season1-adr21-conversion/review-package/
+          if-no-files-found: error
+
+  import-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_DB: econmind_v09_simulation_import
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d econmind_v09_simulation_import"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          path: frozen-h0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Compile the exact Worker under review
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+      - name: Materialize the previously accepted opening seed for the fixture
+        working-directory: frozen-h0
+        run: |
+          test "$(git rev-parse HEAD)" = 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          pnpm install --frozen-lockfile
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          mkdir "$RUNNER_TEMP/h0-input"
+          node --max-old-space-size=5500 tools/office-connection/postwar-gcu-opening.mjs \
+            --world WORLD_POSTWAR_GCU_OPENING_20261029_V1 --seed SEED_POSTWAR_GCU_OPENING_20261029_V1 \
+            --value-date 2026-10-29 --out "$RUNNER_TEMP/h0-input/parent" > "$RUNNER_TEMP/h0-parent.log"
+          printf '%s  %s\n' ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f "$RUNNER_TEMP/h0-input/parent/final-seed.json" | sha256sum -c
+          node --max-old-space-size=5500 tools/office-connection/postwar-rehearsal-child-source.mjs \
+            --parent "$RUNNER_TEMP/h0-input/parent/final-seed.json" --out "$RUNNER_TEMP/h0-input/child" \
+            --candidate-only > "$RUNNER_TEMP/h0-child.log"
+      - name: Exercise the private entry and independent reader on real PostgreSQL
+        env:
+          ECONMIND_ENV: ci
+          V09_TEST_DATABASE_FINGERPRINT: world-v2-v09-test-ci
+          V09_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/econmind_v09_simulation_import
+        run: |
+          set -o pipefail
+          node --max-old-space-size=4600 tools/office-connection/check-season1-opening-simulation-import.mjs \
+            "$RUNNER_TEMP/h0-input/child/candidate-seed.json" | tee "$RUNNER_TEMP/season1-import-receipt.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: world-season1-adr21-native-import-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/season1-import-receipt.json
           if-no-files-found: error

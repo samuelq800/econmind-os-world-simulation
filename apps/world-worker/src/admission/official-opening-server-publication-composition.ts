@@ -7,6 +7,7 @@ import type { SqlDatabase, SqlExecutor } from '../persistence/sql-database.js';
 import { OfficialOpeningBundleLoader } from '../preparation/official-opening-bundle-loader.js';
 import { PrivateOpeningAdmissionAuthority } from './private-opening-admission-authority.js';
 import { OfficialOpeningAdmissionPublicationService } from './official-opening-admission-publication.js';
+import { createSeason1SimulationImport } from './season1-opening-simulation-import.js';
 
 import {
   createIsolatedOpeningChildRegistration,
@@ -15,6 +16,11 @@ import {
 
 export function createOfficialOpeningServerPublicationComposition(input: {
   readonly isolatedChildReview?: IsolatedChildReviewConfiguration;
+  readonly season1Simulation?: Readonly<{
+    releaseManifest: string;
+    conversionManifest: string;
+    simulationJsonl: string;
+  }>;
   readonly database: SqlDatabase;
   readonly publisherRole: string;
   readonly sourceDatabase: SqlDatabase;
@@ -108,8 +114,22 @@ export function createOfficialOpeningServerPublicationComposition(input: {
       nowReal,
       officialKeys: input.trustedKeys,
     });
+  const simulation =
+    input.season1Simulation &&
+    createSeason1SimulationImport({
+      ...input.season1Simulation,
+      publisher: publisherDatabase,
+      reader: source.database,
+      trustedKeys: input.trustedKeys,
+    });
   return Object.freeze({
     ...(registration ? { registerIsolatedOpeningChild: registration } : {}),
+    ...(simulation
+      ? {
+          importSeason1Simulation: simulation.importSource,
+          readSeason1Simulation: simulation.readback,
+        }
+      : {}),
     publish: (
       request: Readonly<{ worldId: string; authorizationReference: string }>,
     ) => service.publish(request),
