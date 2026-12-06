@@ -6,23 +6,23 @@
 
 ## Frozen inputs
 
-| Input | Identifier |
-|---|---|
-| Source scenario | `BALANCED_2026_09_28_V1` |
-| World | `WORLD_POSTWAR_GCU_OPENING_20261029_V1` |
-| Seed | `SEED_POSTWAR_GCU_OPENING_20261029_V1` |
-| Exporter source commit | [`4831f00cb0006141f19d28a1e8b51dd0dbabbefd`](https://github.com/samuelq800/econmind-os-world-simulation/commit/4831f00cb0006141f19d28a1e8b51dd0dbabbefd) |
-| Opening parent fingerprint | `sha256:cfc55796562b44bd616f33082cbbafd9dbd43d58733a24ac550339cbc8376274` |
-| Housing/rent child fingerprint | `sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a` |
+| Input                          | Identifier                                                                                                                                               |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source scenario                | `BALANCED_2026_09_28_V1`                                                                                                                                 |
+| World                          | `WORLD_POSTWAR_GCU_OPENING_20261029_V1`                                                                                                                  |
+| Seed                           | `SEED_POSTWAR_GCU_OPENING_20261029_V1`                                                                                                                   |
+| Exporter source commit         | [`4831f00cb0006141f19d28a1e8b51dd0dbabbefd`](https://github.com/samuelq800/econmind-os-world-simulation/commit/4831f00cb0006141f19d28a1e8b51dd0dbabbefd) |
+| Opening parent fingerprint     | `sha256:cfc55796562b44bd616f33082cbbafd9dbd43d58733a24ac550339cbc8376274`                                                                                |
+| Housing/rent child fingerprint | `sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a`                                                                                |
 
 These identifiers describe the tested input. They do not bind it to a currently admitted production world or instance.
 
 ## Reproducible evidence
 
-| Check | Observed result |
-|---|---|
-| [Official image loader](https://github.com/samuelq800/econmind-os-world-simulation/actions/runs/47340285850/job/145066060662) | PASS; 70 unique country receipts loaded under the pinned input; known bad hash rejected. |
-| [Disposable PostgreSQL](https://github.com/samuelq800/econmind-os-world-simulation/actions/runs/47350263946/job/145100506737) | PASS; 23 pinned migration inputs verified; H0 counters unchanged, including zero commands, pending commands, and final receipts. |
+| Check                                                                                                                                                    | Observed result                                                                                                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Official image loader](https://github.com/samuelq800/econmind-os-world-simulation/actions/runs/47340285850/job/145066060662)                            | PASS; 70 unique country receipts loaded under the pinned input; known bad hash rejected.                                                                                                                                                                                     |
+| [Disposable PostgreSQL](https://github.com/samuelq800/econmind-os-world-simulation/actions/runs/47350263946/job/145100506737)                            | PASS; 23 pinned migration inputs verified; H0 counters unchanged, including zero commands, pending commands, and final receipts.                                                                                                                                             |
 | [Official registered host, HTTPS and cold restart](https://github.com/samuelq800/econmind-os-world-simulation/actions/runs/47383181468/job/145216435062) | PASS; six restricted database identities validated over TLS; anonymous request rejected; a C10 Industry **test** seat read the same opening inventory and source pointer over HTTPS before and after a cold restart, matching independent read-only SQL. H0 did not advance. |
 
 The HTTPS check exercised C10 only, not Rhea and not all 70 player seats. The 70 receipts concern input and opening data consistency. They do not certify operating rights, live service delivery, or country admission.

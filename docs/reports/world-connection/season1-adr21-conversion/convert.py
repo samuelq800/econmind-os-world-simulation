@@ -147,7 +147,9 @@ def encode(record, pretty=False):
 
 def convert(converted_at, original=None):
     rule_path = "docs/architecture/decisions/ADR-21.md"
-    check_file(REPOSITORY, rule_path, PINS[rule_path])
+    # Pin the Prettier-formatted checkout separately from the original ADR
+    # bytes recorded in the already-frozen conversion manifest.
+    check_file(REPOSITORY, rule_path, "1ba712b5694916c467ef1944fdad7b3d1017d04aaf75cc81d7339ce182e30a4e")
     for name in ("manifest.json", "opening-data.jsonl"):
         check_file(REGISTER, name, PINS[name])
     register = json.loads((REGISTER / "manifest.json").read_bytes())
