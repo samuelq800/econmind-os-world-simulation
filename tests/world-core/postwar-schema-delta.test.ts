@@ -4,6 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
+import { validateMigrationManifest } from '../../scripts/migration-policy.mjs';
 import {
   classifyDeltaTransaction,
   createUnapprovedSchemaDeltaPlan,
@@ -417,6 +418,49 @@ describe('unapproved postwar schema delta package boundary', () => {
         result.sourceEnvelope,
       );
     }
+  });
+  it('keeps the Season 1 simulation source outside the registered migration chain', async () => {
+    const proposalPath =
+      'database/proposals/season1-opening-simulation-source.sql';
+    const proposalBytes = await readFile(
+      new URL(`../../${proposalPath}`, import.meta.url),
+    );
+    const manifest = JSON.parse(
+      await readFile(
+        new URL('../../database/migrations/manifest.json', import.meta.url),
+        'utf8',
+      ),
+    );
+    expect(
+      manifest.migrations.some(
+        (migration: { path: string; sha256: string }) =>
+          migration.path === proposalPath ||
+          migration.sha256 === sha(proposalBytes),
+      ),
+    ).toBe(false);
+    const registration = {
+      ...manifest.migrations[0],
+      migration_id: '0024_world_v2_season1_simulation_source',
+      path: proposalPath,
+      sha256: sha(proposalBytes),
+    };
+    const validation = validateMigrationManifest(
+      { ...manifest, migrations: [registration] },
+      new Map([[proposalPath, proposalBytes]]),
+      new Map([
+        [
+          `${registration.artifact_source_commit}:${proposalPath}`,
+          {
+            commitExists: true,
+            pathExists: true,
+            bytes: proposalBytes,
+          },
+        ],
+      ]),
+    );
+    expect(validation.violations).toEqual([
+      'UNAUTHORIZED_MIGRATION_PATH:0024_world_v2_season1_simulation_source',
+    ]);
   });
   it('has no CLI execution/deployment mode and rejects relative paths before reading companion tools', async () => {
     const script = new URL(
