@@ -25,6 +25,15 @@ on:
           - world-v2-api-reader-readback-audit-postgres
           - world-v2-api-reader-readback-audit
           - world-v2-api-reader-role
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/world-specialist-checks.yml
+      - docs/governance/**
+      - tools/validate_r2_governance.py
+      - tools/verify-forward-correction-review.mjs
+      - tests/architecture/p0-forward-correction.test.ts
+      - tests/architecture/v01-governance.test.ts
   push:
     branches:
       - codex/e-world-v2-release-handoff
@@ -43,6 +52,34 @@ permissions:
   contents: read
 
 jobs:
+  p0-governance-evidence:
+    if: github.event_name == 'pull_request'
+    name: P0 governance evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - name: Check the exact candidate and governance invariants
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          python3 -B tools/validate_r2_governance.py
+      - name: Exercise native review evidence cases
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec vitest run tests/architecture/p0-forward-correction.test.ts tests/architecture/v01-governance.test.ts
+
   select-suite:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
