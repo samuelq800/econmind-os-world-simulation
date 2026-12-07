@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Verify the candidate's release inventory from immutable World Git objects only."""
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+ORIGINAL = "86d258f14aa0da1b6c1237ebcc19f2ac926902ef"
+REVIEWED = "2ffc365c161f0f30dd832b056ed1431ce10adf83"
+PREFIX = "docs/reports/world-connection/"
+DRAFT = PREFIX + "season1-forward-release/"
+MANIFEST = DRAFT + "inventory.json"
+REVIEW_SCOPE = DRAFT + "scope-draft.json"
+CONVERSION = PREFIX + "season1-adr21-conversion/review-package/"
+RAW = PREFIX + "season1-opening-data-490/opening-data.jsonl"
+OUTPUT = CONVERSION + "season1-production-simulation.jsonl"
+SQL = [
+    "database/proposals/runtime-read-binding-storage.sql",
+    "database/proposals/runtime-admission-publication.sql",
+    "database/proposals/season1-opening-simulation-source.sql",
+]
+CATEGORIES = (
+    "countryAllocationAndSeats",
+    "facilityOperations",
+    "mineralExtraction",
+    "waterRights",
+    "gridAndPower",
+    "employmentAndWages",
+    "publicServiceAssets",
+)
+OBJECTS = (
+    "apps/world-api",
+    "apps/world-worker",
+    "packages/core",
+    "database/migrations",
+    "config",
+    "artifacts/world-balanced-candidate-v1",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    ".node-version",
+)
+WORLD = {
+    "season": 1,
+    "worldId": "WORLD_POSTWAR_GCU_OPENING_20261029_V1",
+    "seedId": "SEED_POSTWAR_GCU_OPENING_20261029_V1",
+    "seedFingerprint": "sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a",
+}
+ACCESS = re.compile(
+    r"^[ \t]*(?:(?:grant|revoke)\s|(?:create|alter|drop)\s+(?:role|policy)\s|"
+    r"alter\s+(?:table|function)\s+[^;]+?\b(?:owner\s+to|row\s+level\s+security)\b)[^;]*;",
+    re.IGNORECASE | re.MULTILINE,
+)
+FUNCTION_CONTEXT = re.compile(
+    r"^create(?: or replace)? function [\s\S]*?\bas\s+\$\$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+class InventoryError(Exception):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise InventoryError(reason)
+
+
+def git(*args):
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", "-C", str(ROOT), *args],
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def git_id(revision, path):
+    return git("rev-parse", f"{revision}:{path}").decode().strip()
+
+
+def at(revision, path):
+    return git("show", f"{revision}:{path}")
+
+
+def sha256(blob):
+    return hashlib.sha256(blob).hexdigest()
+
+
+def identical(revision, path):
+    identity = git_id(ORIGINAL, path)
+    require(git_id(revision, path) == identity, f"frozen Git object changed: {path}")
+    return identity
+
+
+def historical_paths():
+    return sorted(
+        value.decode()
+        for value in git("diff", "--no-renames", "--name-only", "-z", ORIGINAL + "^1", ORIGINAL).split(b"\0")
+        if value
+    )
+
+
+def data_evidence(revision):
+    inputs = [
+        (RAW, "16dc2c038340fe959727758d2ecca8add768aff7e9d937d8293b2bee480a61ad"),
+        (CONVERSION + "conversion-manifest.json", "06dbb3b13868528689be1a1918b68fd5f51eacb85697c204cfbb9eea522219b4"),
+        (OUTPUT, "8c2e002caeab7a59c866e653f29be039bbbd78e2b6f9911658db82c9c39c86ee"),
+    ]
+    for path, checksum in inputs:
+        require(sha256(at(revision, path)) == checksum, f"opening data digest changed: {path}")
+    conversion = json.loads(at(revision, inputs[1][0]))
+    require(conversion["scope"] == WORLD, "wrong World, Seed or fingerprint")
+    raw = [json.loads(line) for line in at(revision, RAW).splitlines()]
+    blob = at(revision, OUTPUT)
+    require(blob.endswith(b"\n") and b"\r" not in blob, "noncanonical JSONL line endings")
+    lines = blob[:-1].split(b"\n")
+    converted = [json.loads(line) for line in lines]
+    keys = [f"COUNTRY_{number:02}:{category}" for number in range(1, 71) for category in CATEGORIES]
+    for records in (raw, converted):
+        require([row["recordId"] for row in records] == keys, "exact 70 x 7 key set or order changed")
+        require(
+            all(row["formalAuthorization"]["status"] == "待补" for row in records),
+            "historical authorization changed",
+        )
+    for original, output in zip(raw, converted, strict=True):
+        require({key: value for key, value in output.items() if key != "conversion"} == original,
+                "conversion changed a frozen source record")
+    readback = sha256(json.dumps(
+        [[row["recordId"], sha256(line)] for row, line in zip(converted, lines, strict=True)],
+        separators=(",", ":"),
+    ).encode())
+    require(readback == "9695b3d0f3952081b128bddf48bdeff19588e63ea0376e1a07d542646854dd08",
+            "independent readback expectation changed")
+    return {
+        "inputs": [{"path": path, "sha256": checksum} for path, checksum in inputs],
+        "keyCount": len(keys),
+        "countryCount": 70,
+        "categories": CATEGORIES,
+        "sourceRowsStillPending": len(keys),
+        "expectedIndependentKeyHashSha256": readback,
+    }
+
+
+def sql_evidence(revision):
+    steps, bodies = [], []
+    for path in SQL:
+        identical(revision, path)
+        source = at(revision, path)
+        wrapper = re.fullmatch(rb"((?:--[^\n]*\n)*)begin;\n([\s\S]*)commit;\n", source)
+        body = wrapper[1] + wrapper[2] if wrapper else source
+        require(bool(wrapper) == (path != SQL[0]), f"unexpected transaction boundary: {path}")
+        bodies.append(body)
+        text = source.decode()
+        statements = sorted(
+            [(match.start(), match.group().strip()) for match in ACCESS.finditer(text)]
+            + [(match.start(), match.group().strip()) for match in FUNCTION_CONTEXT.finditer(text)
+               if "security definer" in match.group().lower()]
+        )
+        steps.append({
+            "path": path,
+            "sourceSha256": sha256(source),
+            "transactionBodySha256": sha256(body),
+            "permissionStatements": [statement for _, statement in statements],
+        })
+    transaction = sha256(b"\n".join(bodies))
+    require(transaction == "85cca4791069bd8280c2fa5f9d2bd0a86adcd19c36eff6dce98db58f9f56f04b",
+            "ordered SQL transaction changed")
+    return {
+        "migrationBaselineSha256": sha256(at(revision, "database/migrations/manifest.json")),
+        "orderedTransactionSha256": transaction,
+        "orderedProposals": steps,
+        "permissionScope": "STATIC_PROPOSAL_DELTA_FROM_BASELINE; COMPLETE_SQL_PINNED; LIVE_CATALOG_UNKNOWN",
+    }
+
+
+def inventory(revision):
+    require(re.fullmatch("[a-f0-9]{40}", revision), "provide the full candidate commit")
+    frozen_tree = git("rev-parse", ORIGINAL + "^{tree}").decode().strip()
+    require(frozen_tree == git("rev-parse", REVIEWED + "^{tree}").decode().strip(), "historical trees differ")
+    git("merge-base", "--is-ancestor", ORIGINAL, revision)
+    return {
+        "schema": "WORLD_SEASON1_FORWARD_RELEASE_INVENTORY-1",
+        "status": "CANDIDATE_ONLY_AWAITING_GOVERNANCE_AND_RELEASE_APPROVAL",
+        "request": "https://github.com/samuelq800/econmind-os-world-simulation/issues/224",
+        "scope": {**WORLD, "operation": "IMPORT_SEASON1_SIMULATION_SOURCE_ONLY",
+                  "admitsWorld": False, "opensSeats": False, "acceptsCommands": False, "startsClock": False},
+        "historicalChange": {
+            "pull": 222, "reviewedHead": REVIEWED, "originalMerge": ORIGINAL, "gitTree": frozen_tree,
+            "mergedAt": "2026-12-07T00:01:01Z",
+            "lateApproval": {"id": 6214043761, "commit": REVIEWED, "submittedAt": "2026-12-07T00:01:28Z"},
+            "canQualifyOriginalMerge": False,
+            "paths": [{"path": path, "gitObject": identical(revision, path),
+                       "sha256": sha256(at(revision, path))} for path in historical_paths()],
+        },
+        "completeInheritedSourceAndBuildObjects": {
+            path: identical(revision, path) for path in OBJECTS
+        },
+        "data": data_evidence(revision),
+        "database": sql_evidence(revision),
+        "priorEvidence": {
+            "reviewedCandidateChecks": "https://github.com/samuelq800/econmind-os-world-simulation/actions/runs/47663524759",
+            "disposableExactH0Import": "https://github.com/samuelq800/econmind-os/pull/163",
+            "scope": "EQUAL_PINNED_INPUTS_ONLY; PRODUCTION_INSTALLATION_AND_READBACK_UNVERIFIED",
+        },
+        "registration": {"worldReview": None, "productionTargetH0": None, "issuer": None,
+                         "installer": None, "publisher": None, "independentReader": None},
+    }
+
+
+def check_review_scope(revision, report, manifest_bytes):
+    scope = json.loads(at(revision, REVIEW_SCOPE))
+    history = report["historicalChange"]
+    review = history["lateApproval"]
+    require(
+        scope["schema_version"] == "P0_FORWARD_CORRECTION-1"
+        and scope["original_pull_request"] == history["pull"]
+        and scope["original_merge_commit"] == history["originalMerge"]
+        and scope["original_merged_at"] == history["mergedAt"]
+        and scope["historical_late_approvals"] == [
+            [review["id"], review["commit"], review["submittedAt"]]
+        ],
+        "draft scope changed the historical review record",
+    )
+    reference = f"{MANIFEST} sha256:{sha256(manifest_bytes)}"
+    for section in ("implementation", "sql", "data_digests", "permission_diff"):
+        require(reference in scope[section], f"draft scope does not bind inventory for {section}")
+    require("P0 governance evidence" in scope["required_checks"], "missing governance check in draft scope")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("revision", help="full immutable World Git commit")
+    parser.add_argument("--print-draft", action="store_true", help="print proposed inventory; diagnostic only")
+    args = parser.parse_args()
+    try:
+        report = inventory(args.revision)
+        serialized = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode()
+        if args.print_draft:
+            sys.stdout.buffer.write(serialized)
+        else:
+            committed_manifest = at(args.revision, MANIFEST)
+            require(
+                json.loads(committed_manifest) == json.loads(serialized),
+                "candidate inventory differs from frozen evidence",
+            )
+            check_review_scope(args.revision, report, committed_manifest)
+            print(json.dumps({
+                "status": "VERIFIED_CANDIDATE_INVENTORY_ONLY",
+                "candidate": args.revision,
+                "manifestSha256": sha256(committed_manifest),
+                "historicalPaths": len(report["historicalChange"]["paths"]),
+                "records": report["data"]["keyCount"],
+                "permissionStatements": sum(len(step["permissionStatements"])
+                                            for step in report["database"]["orderedProposals"]),
+                "expectedIndependentKeyHashSha256": report["data"]["expectedIndependentKeyHashSha256"],
+                "productionAuthorized": False,
+            }))
+    except (InventoryError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(f"World forward release inventory rejected: {error}")
+
+
+if __name__ == "__main__":
+    main()
