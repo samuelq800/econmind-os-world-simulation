@@ -1,0 +1,30 @@
+{
+  "schema_version": "P0_FORWARD_CORRECTION-1",
+  "original_pull_request": 222,
+  "original_merge_commit": "86d258f14aa0da1b6c1237ebcc19f2ac926902ef",
+  "original_merged_at": "2026-12-07T00:01:01Z",
+  "historical_late_approvals": [
+    [
+      6214043761,
+      "2ffc365c161f0f30dd832b056ed1431ce10adf83",
+      "2026-12-07T00:01:28Z"
+    ]
+  ],
+  "implementation": [
+    "docs/reports/world-connection/season1-forward-release/inventory.json sha256:dedab581f49eace1628008beb592b61e1940b4dce751ba88f022090178a472ca",
+    "Complete Worker, API and Core trees; all 15 paths inherited from the original PR; the new immutable forward release inventory verifier."
+  ],
+  "sql": [
+    "docs/reports/world-connection/season1-forward-release/inventory.json sha256:dedab581f49eace1628008beb592b61e1940b4dce751ba88f022090178a472ca",
+    "All three ordered proposals, the transaction-body digest, the 23-migration baseline manifest and its complete Git tree."
+  ],
+  "data_digests": [
+    "docs/reports/world-connection/season1-forward-release/inventory.json sha256:dedab581f49eace1628008beb592b61e1940b4dce751ba88f022090178a472ca",
+    "Frozen 490-record source and converted JSONL, conversion manifest, exact seed and full 490-key independent readback expectation."
+  ],
+  "permission_diff": [
+    "docs/reports/world-connection/season1-forward-release/inventory.json sha256:dedab581f49eace1628008beb592b61e1940b4dce751ba88f022090178a472ca",
+    "ACL, ownership, RLS, role and SECURITY DEFINER declarations from the three pinned SQL proposals. Live identity and catalog evidence remains required."
+  ],
+  "required_checks": ["P0 governance evidence"]
+}
