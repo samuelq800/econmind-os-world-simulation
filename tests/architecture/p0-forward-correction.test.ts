@@ -91,6 +91,34 @@ function fixture() {
   };
 }
 
+function openFixture() {
+  const evidence = fixture();
+  const sha = '6'.repeat(40);
+  const base = 'f'.repeat(40);
+  Object.assign(evidence.pull, {
+    state: 'open',
+    merged: false,
+    merged_at: null,
+    mergeable: true,
+    merge_commit_sha: sha,
+  });
+  Object.assign(evidence.pull.head, { repo: { id: 1360383200 } });
+  Object.assign(evidence.pull.base, { sha: base });
+  return {
+    ...evidence,
+    openPreview: {
+      main: { name: 'main', commit: { sha: base } },
+      previewRef: { ref: 'refs/pull/2/merge', object: { sha } },
+      preview: {
+        sha,
+        parents: [{ sha: base }, { sha: evidence.candidate }],
+        tree: { sha: evidence.candidateTree },
+      },
+      reviewedTree: evidence.candidateTree,
+    },
+  };
+}
+
 describe('P0 forward correction native evidence', () => {
   it('matches a separate timely nomination, exact review, scope and passing checks without granting a release', () => {
     const evidence = fixture();
@@ -103,14 +131,73 @@ describe('P0 forward correction native evidence', () => {
   });
 
   it('checks the open exact candidate before the normal merge procedure', () => {
-    const evidence = fixture();
-    Object.assign(evidence.pull, {
-      state: 'open',
-      merged: false,
-      merged_at: null,
+    const evidence = openFixture();
+    expect(verifyForwardCorrectionReview(evidence)).toMatchObject({
+      baseSha: evidence.pull.base.sha,
+      previewSha: evidence.openPreview.preview.sha,
+      treeSha: evidence.candidateTree,
+      productionAuthorized: false,
     });
-    expect(verifyForwardCorrectionReview(evidence).productionAuthorized).toBe(
-      false,
+  });
+
+  it.each([
+    [
+      'no verified preview',
+      (e) => {
+        delete e.openPreview;
+      },
+    ],
+    [
+      'main has moved',
+      (e) => {
+        e.openPreview.main.commit.sha = '0'.repeat(40);
+      },
+    ],
+    [
+      'the preview tree differs from the reviewed tree',
+      (e) => {
+        e.openPreview.preview.tree.sha = '0'.repeat(40);
+      },
+    ],
+  ])('the manual pre-merge verifier rejects %s', (_name, change) => {
+    const evidence = openFixture();
+    change(evidence);
+    expect(() => verifyForwardCorrectionReview(evidence)).toThrow(
+      'FORWARD_CORRECTION_PREVIEW_NOT_EXACT',
+    );
+  });
+
+  it('preserves the absent #226 approval separately from the reviewed successor', () => {
+    const evidence = openFixture();
+    const scope = JSON.parse(evidence.scopeBytes);
+    // Public historical pins and synthetic candidate approval / preview.
+    Object.assign(scope, {
+      original_pull_request: 226,
+      original_merge_commit: '676b61543c266f0eb5bb2d0c10690c7f8d4172bf',
+      original_merged_at: '2026-12-07T13:21:45Z',
+      historical_late_approvals: [],
+    });
+    Object.assign(evidence.history, {
+      number: scope.original_pull_request,
+      head: { sha: 'dba8f101f437b79c43f26d21bf6d3222ad87da28' },
+      merge_commit_sha: scope.original_merge_commit,
+      merged_at: scope.original_merged_at,
+    });
+    evidence.scopeBytes = JSON.stringify(scope);
+    const digest = createHash('sha256')
+      .update(evidence.scopeBytes)
+      .digest('hex');
+    evidence.reviews[0].body = `Forward-Correction-Scope-SHA256: ${digest}`;
+    evidence.historicalReviews = [];
+    expect(verifyForwardCorrectionReview(evidence).scopeSha256).toBe(digest);
+    evidence.historicalReviews.push({
+      id: 666,
+      state: 'APPROVED',
+      commit_id: evidence.history.head.sha,
+      submitted_at: '2026-12-07T13:21:44Z',
+    });
+    expect(() => verifyForwardCorrectionReview(evidence)).toThrow(
+      'FORWARD_CORRECTION_SCOPE_OR_HISTORY_UNVERIFIED',
     );
   });
 
@@ -253,28 +340,10 @@ describe('P0 forward correction native evidence', () => {
 
 describe('trusted pre-merge status plan', () => {
   function planFixture() {
-    const evidence = fixture();
-    const sha = '6'.repeat(40);
-    const base = 'f'.repeat(40);
-    Object.assign(evidence.pull, {
-      state: 'open',
-      merged: false,
-      merged_at: null,
-      mergeable: true,
-      merge_commit_sha: sha,
-    });
-    Object.assign(evidence.pull.head, { repo: { id: 1360383200 } });
-    Object.assign(evidence.pull.base, { sha: base });
+    const { openPreview, ...evidence } = openFixture();
     return {
       evidence,
-      main: { name: 'main', commit: { sha: base } },
-      previewRef: { ref: 'refs/pull/2/merge', object: { sha } },
-      preview: {
-        sha,
-        parents: [{ sha: base }, { sha: evidence.candidate }],
-        tree: { sha: evidence.candidateTree },
-      },
-      reviewedTree: evidence.candidateTree,
+      ...openPreview,
       openPulls: [evidence.pull],
       mandatoryChecks: ['scope', 'native-postgres'],
       trustedSubmission: {
