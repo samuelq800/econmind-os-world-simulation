@@ -82,6 +82,23 @@
       "cannot_authorize_merge": true
     }
   },
+  "forward_correction": {
+    "applies_to": "P0 merges that lacked a valid independent approval before merge",
+    "procedure": "docs/governance/P0_FORWARD_CORRECTION.md",
+    "preserve_original_merge_and_review_history": true,
+    "can_validate_original_merge": false,
+    "requires_new_immutable_candidate": true,
+    "required_review_scope": [
+      "implementation",
+      "sql",
+      "data_digests",
+      "permission_diff"
+    ],
+    "requires_all_applicable_mandatory_checks_before_review": true,
+    "requires_qualified_independent_approval_before_merge": true,
+    "higher_authority_controls": true,
+    "authorizes_production": false
+  },
   "scoped_continuation_records": [
     "docs/governance/WORLD_CORE_V06_CONTINUATION_POLICY.json",
     "docs/governance/WORLD_CORE_V07_CONTINUATION_POLICY.json",
