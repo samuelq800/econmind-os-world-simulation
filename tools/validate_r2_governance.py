@@ -224,6 +224,22 @@ def validate(root: Path) -> dict[str, Any]:
             == {"P2", "P3"},
             "owner fast-track must be limited to P2/P3",
         )
+        correction = review_policy.get("forward_correction")
+        require(
+            isinstance(correction, dict)
+            and correction.get("preserve_original_merge_and_review_history") is True
+            and correction.get("can_validate_original_merge") is False
+            and correction.get("requires_new_immutable_candidate") is True
+            and correction.get("required_review_scope")
+            == ["implementation", "sql", "data_digests", "permission_diff"]
+            and correction.get("requires_all_applicable_mandatory_checks_before_review") is True
+            and correction.get("requires_qualified_independent_approval_before_merge") is True
+            and correction.get("higher_authority_controls") is True
+            and correction.get("authorizes_production") is False
+            and correction.get("procedure") == "docs/governance/P0_FORWARD_CORRECTION.md",
+            "P0 forward correction must preserve history, review the full scope and preserve production gates",
+        )
+        file(correction["procedure"])
         continuation_method = review_policy["verification_methods"].get(
             "OWNER_AUTHORIZED_PACKAGE_CONTINUATION"
         )
