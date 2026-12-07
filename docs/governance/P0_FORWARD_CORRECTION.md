@@ -59,8 +59,12 @@ is emitted.
 
 The command checks repository identity, exact commit, native review,
 chronology, scope digest, historical merge dates and late approval records,
-and completion of the named GitHub checks. After merge it also checks the
-reviewed tree and main ancestry. The reviewer remains responsible for
+and completion of the named GitHub checks. Before merge it requires the live
+preview to have current main and the reviewed head as its two parents, and the
+preview tree to match the reviewed head tree. Record the returned scope, base,
+head, preview and tree with the review. Run the command again if the preview or
+base changes. After merge the command checks the reviewed tree and main
+ancestry. The reviewer remains responsible for
 confirming substantive completeness of the affected scope, that the checks
 cover the mandatory boundary, and any supporting evidence outside GitHub.
 An evidence match alone does not change repo status or establish production
