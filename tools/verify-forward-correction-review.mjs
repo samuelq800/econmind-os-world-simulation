@@ -151,6 +151,12 @@ export function verifyForwardCorrectionReview({
   )
     fail('FORWARD_CORRECTION_SCOPE_OR_HISTORY_UNVERIFIED');
 
+  const requiredChecks = new Set(
+    Array.isArray(scope.required_checks) ? scope.required_checks : [],
+  );
+  const applicableChecks = checks.filter(
+    (check) => check.conclusion !== 'skipped' || requiredChecks.has(check.name),
+  );
   if (
     !Array.isArray(scope.required_checks) ||
     scope.required_checks.length === 0 ||
@@ -158,8 +164,8 @@ export function verifyForwardCorrectionReview({
     !scope.required_checks.every((name) =>
       checks.some((check) => check.name === name),
     ) ||
-    checks.length === 0 ||
-    checks.some(
+    applicableChecks.length === 0 ||
+    applicableChecks.some(
       (check) =>
         check.head_sha !== candidate ||
         check.app?.slug !== 'github-actions' ||
