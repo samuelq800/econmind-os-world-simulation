@@ -28,6 +28,10 @@ import type { SqlDatabase, SqlExecutor } from '../persistence/sql-database.js';
 import { PostgresTransactionError } from '../persistence/postgres-sql-database.js';
 import type { ImmutableOpeningAdmissionReference } from '../persistence/runtime-read-binding-store.js';
 import {
+  readSeason1SimulationFrom,
+  SEASON1_SIMULATION_WORLD,
+} from './season1-opening-simulation-import.js';
+import {
   PrivateOpeningAdmissionAuthority,
   isPrivateOpeningAdmissionAuthority,
   resolvePrivateOpeningPublicationAuthorization,
@@ -558,6 +562,19 @@ export class OfficialOpeningAdmissionPublicationService {
       matchesAuthorization(stored, claims);
       if (canonicalSerialize(stored) !== canonicalSerialize(candidate))
         fail('OPENING_BINDING_MISMATCH');
+      if (claims.worldId === SEASON1_SIMULATION_WORLD) {
+        try {
+          const simulation = await readSeason1SimulationFrom(source);
+          if (
+            simulation.worldVersion !== head.world_version ||
+            simulation.eventSequence !== head.event_sequence
+          )
+            fail('OPENING_BINDING_MISMATCH');
+        } catch (error) {
+          if (error instanceof OpeningAdmissionPublicationError) throw error;
+          fail('OPENING_SOURCE_UNAVAILABLE');
+        }
+      }
       const lineage = await this.#lineage.rebuildReadOnlyFrom(
         source,
         claims.worldId,
