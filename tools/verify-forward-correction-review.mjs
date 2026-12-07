@@ -186,7 +186,7 @@ export function verifyForwardCorrectionReview({
   };
 }
 
-function api(route, entries) {
+export function readWorldGithub(route, entries) {
   const args = [
     'api',
     '--hostname',
@@ -217,12 +217,14 @@ function api(route, entries) {
   }
 }
 
-function main([pullInput, candidate, reviewInput, reviewerInput, ...extra]) {
-  const number = Number(pullInput);
-  const reviewId = Number(reviewInput);
-  const expectedReviewer = Number(reviewerInput);
+export function readForwardCorrectionEvidence(
+  number,
+  candidate,
+  reviewId,
+  expectedReviewer,
+) {
+  const api = readWorldGithub;
   if (
-    extra.length ||
     !id(number) ||
     !id(reviewId) ||
     !id(expectedReviewer) ||
@@ -249,7 +251,7 @@ function main([pullInput, candidate, reviewInput, reviewerInput, ...extra]) {
   const merge = pull.merge_commit_sha;
   if (pull.merged && !commit.test(merge ?? ''))
     fail('FORWARD_CORRECTION_MERGE_NOT_EXACT');
-  const result = verifyForwardCorrectionReview({
+  return {
     pull,
     candidate,
     reviewId,
@@ -272,7 +274,20 @@ function main([pullInput, candidate, reviewInput, reviewerInput, ...extra]) {
       ? api(`git/commits/${candidate}`).tree?.sha
       : null,
     mergeOnMain: pull.merged ? api(`compare/${merge}...main`) : null,
-  });
+  };
+}
+
+function main([number, candidate, reviewId, expectedReviewer, ...extra]) {
+  if (extra.length)
+    fail('FORWARD_CORRECTION_USAGE_PR_COMMIT_REVIEW_ID_REVIEWER_ID');
+  const result = verifyForwardCorrectionReview(
+    readForwardCorrectionEvidence(
+      Number(number),
+      candidate,
+      Number(reviewId),
+      Number(expectedReviewer),
+    ),
+  );
   process.stdout.write(JSON.stringify(result) + '\n');
 }
 
