@@ -62,3 +62,19 @@ suites as skipped; those jobs are outside this release scope.
 The unchanged trusted-country runtime sources are covered by the recorded
 same-byte #222 checks and the pinned complete source objects. Reuse here
 does not qualify the prior merge or replace a declared check on the new PR.
+
+## Correction after World #225
+
+The new review scope uses the actual #225 merge as its immediate predecessor
+and preserves both native review records in [the frozen history](review-history-225.json).
+The #225 approval preceded the merge, so it is not a late approval. Its body
+was empty and carried no scope digest. The older #222 approval remains
+recorded with its actual late timestamp. Neither history is reclassified.
+
+A successor's numbered scope is derived from the original locked inputs and
+the frozen evidence for both incidents. The native review verifier is the
+pre-merge gate under the current procedure. The prospective status planner
+only reads evidence and reports a plan, so it is outside the list of checks
+that must finish before the approval. An installed trusted status publisher
+and a matching branch rule would be separate changes. No production
+registration or protection is enabled by this amendment.

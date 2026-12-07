@@ -83,7 +83,7 @@ jobs:
     runs-on: macos-latest
     # Full serial check plus startup regression exceeds 60m on hosted macOS.
     # Match official-and-native-postgres; retain every check and test limit.
-    timeout-minutes: 70
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
         with:
