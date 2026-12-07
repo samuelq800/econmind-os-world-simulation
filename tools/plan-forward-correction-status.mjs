@@ -4,12 +4,12 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  matchesForwardCorrectionPreview,
   readForwardCorrectionEvidence,
   readWorldGithub,
   verifyForwardCorrectionReview,
 } from './verify-forward-correction-review.mjs';
 
-const sha = /^[a-f0-9]{40}$/u;
 const repositoryId = 1360383200;
 const context = 'EconMind World / P0 scope approval';
 const season1MandatoryChecks = [
@@ -51,20 +51,9 @@ export function planForwardCorrectionStatus({
     'FORWARD_STATUS_HEAD_NOT_UNIQUE',
   );
 
+  const openPreview = { main, previewRef, preview, reviewedTree };
   requireEvidence(
-    main?.name === 'main' &&
-      sha.test(main.commit?.sha ?? '') &&
-      pull.base?.sha === main.commit.sha &&
-      pull.mergeable === true &&
-      previewRef?.ref === `refs/pull/${pull.number}/merge` &&
-      sha.test(previewRef.object?.sha ?? '') &&
-      previewRef.object.sha === pull.merge_commit_sha &&
-      preview?.sha === previewRef.object.sha &&
-      preview.parents?.length === 2 &&
-      preview.parents[0].sha === pull.base.sha &&
-      preview.parents[1].sha === candidate &&
-      sha.test(reviewedTree ?? '') &&
-      preview.tree?.sha === reviewedTree,
+    matchesForwardCorrectionPreview(pull, candidate, openPreview),
     'FORWARD_STATUS_PREVIEW_NOT_EXACT',
   );
 
@@ -76,7 +65,7 @@ export function planForwardCorrectionStatus({
       mandatoryChecks.every((name) => scope.required_checks.includes(name)),
     'FORWARD_STATUS_MANDATORY_CHECK_MISSING',
   );
-  const verified = verifyForwardCorrectionReview(evidence);
+  const verified = verifyForwardCorrectionReview({ ...evidence, openPreview });
   const review = evidence.reviews.find(({ id }) => id === verified.reviewId);
   const bodySha256 = createHash('sha256')
     .update(review.body, 'utf8')
@@ -126,17 +115,9 @@ function main([pull, head, review, reviewer, ...extra]) {
     'FORWARD_STATUS_OPEN_REVIEW_REQUIRED',
   );
   const api = readWorldGithub;
-  const previewRef = api(`git/ref/pull/${evidence.pull.number}/merge`);
-  requireEvidence(
-    sha.test(previewRef?.object?.sha ?? ''),
-    'FORWARD_STATUS_PREVIEW_NOT_EXACT',
-  );
   const result = planForwardCorrectionStatus({
     evidence,
-    main: api('branches/main'),
-    previewRef,
-    preview: api(`git/commits/${previewRef.object.sha}`),
-    reviewedTree: api(`git/commits/${head}`).tree?.sha,
+    ...evidence.openPreview,
     openPulls: api('pulls?state=open&base=main&per_page=100', '.[]'),
     mandatoryChecks: season1MandatoryChecks,
     // Direct REST can diagnose the evidence but cannot attest the original

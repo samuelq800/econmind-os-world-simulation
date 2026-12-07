@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url';
 
 const repo = 'repos/samuelq800/econmind-os-world-simulation';
 const repoId = 1360383200;
+const season1UnreviewedHead = 'dba8f101f437b79c43f26d21bf6d3222ad87da28';
+const season1UnreviewedMerge = '676b61543c266f0eb5bb2d0c10690c7f8d4172bf';
 const commit = /^[a-f0-9]{40}$/u;
 const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u;
 const id = (value) => Number.isSafeInteger(value) && value > 0;
@@ -55,6 +57,29 @@ function verifyNativeReview({ pull, reviews, reviewId, candidate }) {
   return review;
 }
 
+export function matchesForwardCorrectionPreview(
+  pull,
+  candidate,
+  { main, previewRef, preview, reviewedTree } = {},
+) {
+  return (
+    pull.head?.repo?.id === repoId &&
+    main?.name === 'main' &&
+    commit.test(main.commit?.sha ?? '') &&
+    pull.base?.sha === main.commit.sha &&
+    pull.mergeable === true &&
+    previewRef?.ref === `refs/pull/${pull.number}/merge` &&
+    commit.test(previewRef.object?.sha ?? '') &&
+    previewRef.object.sha === pull.merge_commit_sha &&
+    preview?.sha === previewRef.object.sha &&
+    preview.parents?.length === 2 &&
+    preview.parents[0].sha === pull.base.sha &&
+    preview.parents[1].sha === candidate &&
+    commit.test(reviewedTree ?? '') &&
+    preview.tree?.sha === reviewedTree
+  );
+}
+
 export function verifyForwardCorrectionReview({
   pull,
   candidate,
@@ -70,8 +95,14 @@ export function verifyForwardCorrectionReview({
   mergedTree,
   candidateTree,
   mergeOnMain,
+  openPreview,
 }) {
   const review = verifyNativeReview({ pull, reviews, reviewId, candidate });
+  if (
+    !pull.merged &&
+    !matchesForwardCorrectionPreview(pull, candidate, openPreview)
+  )
+    fail('FORWARD_CORRECTION_PREVIEW_NOT_EXACT');
   if (
     pull.merged &&
     (!commit.test(pull.merge_commit_sha ?? '') ||
@@ -133,6 +164,10 @@ export function verifyForwardCorrectionReview({
     JSON.stringify(scope.historical_late_approvals) !==
       JSON.stringify(archivedReviews) ||
     history.head?.sha === candidate ||
+    (scope.original_pull_request === 226 &&
+      (history.head?.sha !== season1UnreviewedHead ||
+        history.merge_commit_sha !== season1UnreviewedMerge ||
+        historicalReviews.length !== 0)) ||
     !Number.isFinite(time(history.merged_at)) ||
     !groups.every(
       (key) =>
@@ -182,6 +217,13 @@ export function verifyForwardCorrectionReview({
     reviewId,
     reviewer,
     scopeSha256,
+    ...(pull.merged
+      ? { mergeSha: pull.merge_commit_sha, treeSha: mergedTree }
+      : {
+          baseSha: pull.base.sha,
+          previewSha: openPreview.preview.sha,
+          treeSha: openPreview.reviewedTree,
+        }),
     productionAuthorized: false,
   };
 }
@@ -251,7 +293,7 @@ export function readForwardCorrectionEvidence(
   const merge = pull.merge_commit_sha;
   if (pull.merged && !commit.test(merge ?? ''))
     fail('FORWARD_CORRECTION_MERGE_NOT_EXACT');
-  return {
+  const evidence = {
     pull,
     candidate,
     reviewId,
@@ -275,6 +317,28 @@ export function readForwardCorrectionEvidence(
       : null,
     mergeOnMain: pull.merged ? api(`compare/${merge}...main`) : null,
   };
+  if (pull.merged) return evidence;
+  const previewRef = api(`git/ref/pull/${number}/merge`);
+  if (!commit.test(previewRef?.object?.sha ?? ''))
+    fail('FORWARD_CORRECTION_PREVIEW_NOT_EXACT');
+  const openPreview = {
+    previewRef,
+    preview: api(`git/commits/${previewRef.object.sha}`),
+    reviewedTree: api(`git/commits/${candidate}`).tree?.sha,
+    main: api('branches/main'),
+  };
+  const current = api(route);
+  if (
+    current.state !== 'open' ||
+    current.merged !== false ||
+    current.draft !== false ||
+    current.head?.sha !== candidate ||
+    current.base?.sha !== pull.base.sha ||
+    current.merge_commit_sha !== merge ||
+    current.mergeable !== true
+  )
+    fail('FORWARD_CORRECTION_PREVIEW_NOT_EXACT');
+  return { ...evidence, openPreview };
 }
 
 function main([number, candidate, reviewId, expectedReviewer, ...extra]) {

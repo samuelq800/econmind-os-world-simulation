@@ -22,6 +22,11 @@ PREDECESSOR_SCOPE_225 = "docs/governance/forward-corrections/225.json"
 PREDECESSOR_SCOPE_SHA256 = "cb63c64954acb08b24a52cfedc67e1dfd540db32d37dd7b4c3b456c78790e0e7"
 REVIEW_HISTORY = DRAFT + "review-history-225.json"
 REVIEW_HISTORY_SHA256 = "54021efe5a378845b700695c40cb3db196c91c28b4cf6ee5258f3d24795c36b1"
+PREDECESSOR_226 = "676b61543c266f0eb5bb2d0c10690c7f8d4172bf"
+PREDECESSOR_SCOPE_226 = "docs/governance/forward-corrections/226.json"
+PREDECESSOR_SCOPE_226_SHA256 = "666d7f090ef65128c8de80a79108caa9e661dfc8bf9b2968ecc4cdd07990be91"
+REVIEW_HISTORY_226 = DRAFT + "review-history-226.json"
+REVIEW_HISTORY_226_SHA256 = "de884c62ec3a519d6463be4c95a9f1d005ba1397cfbcc1af121c9f295254ffea"
 CANDIDATE_CI = ".github/workflows/season1-adr21-conversion-review.yml"
 CANDIDATE_CI_SHA256 = "42ec6f9da2715528ab6af422a61b5eae5e58ed3b6f4b9593b6db48e773d3d623"
 CONVERSION = PREFIX + "season1-adr21-conversion/review-package/"
@@ -252,6 +257,22 @@ def successor_scope(legacy):
     return scope
 
 
+def preview_correction_scope(previous):
+    return {
+        **previous,
+        "original_pull_request": 226,
+        "original_merge_commit": PREDECESSOR_226,
+        "original_merged_at": "2026-12-07T13:21:45Z",
+        "historical_late_approvals": [],
+        "implementation": [
+            *previous["implementation"],
+            f"{PREDECESSOR_SCOPE_226} sha256:{PREDECESSOR_SCOPE_226_SHA256}",
+            f"{REVIEW_HISTORY_226} sha256:{REVIEW_HISTORY_226_SHA256}",
+            "The native verifier now requires the current same-tree merge preview for an open PR and independently rejects any replacement review history for #226.",
+        ],
+    }
+
+
 def check_review_scope(revision, report, manifest_bytes, review_pr):
     scope = json.loads(at(revision, REVIEW_SCOPE))
     history = report["historicalChange"]
@@ -281,6 +302,14 @@ def check_review_scope(revision, report, manifest_bytes, review_pr):
                 "preserved #225 or #222 evidence changed",
             )
             scope = successor_scope(scope)
+        if review_pr > 226:
+            git("merge-base", "--is-ancestor", PREDECESSOR_226, revision)
+            require(
+                sha256(at(revision, PREDECESSOR_SCOPE_226)) == PREDECESSOR_SCOPE_226_SHA256
+                and sha256(at(revision, REVIEW_HISTORY_226)) == REVIEW_HISTORY_226_SHA256,
+                "preserved #226 scope or evidence changed",
+            )
+            scope = preview_correction_scope(scope)
         numbered_scope = f"docs/governance/forward-corrections/{review_pr}.json"
         require(
             json.loads(at(revision, numbered_scope)) == scope,
