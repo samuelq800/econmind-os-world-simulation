@@ -17,6 +17,11 @@ PREFIX = "docs/reports/world-connection/"
 DRAFT = PREFIX + "season1-forward-release/"
 MANIFEST = DRAFT + "inventory.json"
 REVIEW_SCOPE = DRAFT + "scope-draft.json"
+PREDECESSOR_225 = "cae769364a71825c339b165550cdbfa5d69ea2bf"
+PREDECESSOR_SCOPE_225 = "docs/governance/forward-corrections/225.json"
+PREDECESSOR_SCOPE_SHA256 = "cb63c64954acb08b24a52cfedc67e1dfd540db32d37dd7b4c3b456c78790e0e7"
+REVIEW_HISTORY = DRAFT + "review-history-225.json"
+REVIEW_HISTORY_SHA256 = "54021efe5a378845b700695c40cb3db196c91c28b4cf6ee5258f3d24795c36b1"
 CANDIDATE_CI = ".github/workflows/season1-adr21-conversion-review.yml"
 CANDIDATE_CI_SHA256 = "42ec6f9da2715528ab6af422a61b5eae5e58ed3b6f4b9593b6db48e773d3d623"
 CONVERSION = PREFIX + "season1-adr21-conversion/review-package/"
@@ -230,15 +235,25 @@ def inventory(revision):
     }
 
 
+def successor_scope(legacy):
+    scope = {
+        **legacy,
+        "original_pull_request": 225,
+        "original_merge_commit": PREDECESSOR_225,
+        "original_merged_at": "2026-12-07T11:58:30Z",
+        "historical_late_approvals": [],
+    }
+    scope["implementation"] = [
+        *legacy["implementation"],
+        f"{REVIEW_HISTORY} sha256:{REVIEW_HISTORY_SHA256}",
+        "Read-only pre-merge verifier and tests for exact reviewed scope, original submitted review, preview tree, mandatory checks and both predecessor incidents.",
+        "Full V09 job runs the same tests and upload steps with a 90-minute job budget.",
+    ]
+    return scope
+
+
 def check_review_scope(revision, report, manifest_bytes, review_pr):
     scope = json.loads(at(revision, REVIEW_SCOPE))
-    if review_pr is not None:
-        require(review_pr > 0 and review_pr != 222, "invalid successor pull request number")
-        numbered_scope = f"docs/governance/forward-corrections/{review_pr}.json"
-        require(
-            json.loads(at(revision, numbered_scope)) == scope,
-            "the numbered review scope differs from the verified draft",
-        )
     history = report["historicalChange"]
     review = history["lateApproval"]
     require(
@@ -255,6 +270,22 @@ def check_review_scope(revision, report, manifest_bytes, review_pr):
     for section in ("implementation", "sql", "data_digests", "permission_diff"):
         require(reference in scope[section], f"draft scope does not bind inventory for {section}")
     require("P0 governance evidence" in scope["required_checks"], "missing governance check in draft scope")
+
+    if review_pr is not None:
+        require(review_pr >= 225, "invalid successor pull request number")
+        if review_pr > 225:
+            git("merge-base", "--is-ancestor", PREDECESSOR_225, revision)
+            require(
+                sha256(at(revision, PREDECESSOR_SCOPE_225)) == PREDECESSOR_SCOPE_SHA256
+                and sha256(at(revision, REVIEW_HISTORY)) == REVIEW_HISTORY_SHA256,
+                "preserved #225 or #222 evidence changed",
+            )
+            scope = successor_scope(scope)
+        numbered_scope = f"docs/governance/forward-corrections/{review_pr}.json"
+        require(
+            json.loads(at(revision, numbered_scope)) == scope,
+            "the numbered review scope differs from the verified draft",
+        )
 
 
 def main():

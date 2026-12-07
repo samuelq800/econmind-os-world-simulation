@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { planForwardCorrectionStatus } from '../../tools/plan-forward-correction-status.mjs';
 import { verifyForwardCorrectionReview } from '../../tools/verify-forward-correction-review.mjs';
 
 function fixture() {
@@ -247,5 +248,138 @@ describe('P0 forward correction native evidence', () => {
     const evidence = fixture();
     alter(evidence);
     expect(() => verifyForwardCorrectionReview(evidence)).toThrow(code);
+  });
+});
+
+describe('trusted pre-merge status plan', () => {
+  function planFixture() {
+    const evidence = fixture();
+    const sha = '6'.repeat(40);
+    const base = 'f'.repeat(40);
+    Object.assign(evidence.pull, {
+      state: 'open',
+      merged: false,
+      merged_at: null,
+      mergeable: true,
+      merge_commit_sha: sha,
+    });
+    Object.assign(evidence.pull.head, { repo: { id: 1360383200 } });
+    Object.assign(evidence.pull.base, { sha: base });
+    return {
+      evidence,
+      main: { name: 'main', commit: { sha: base } },
+      previewRef: { ref: 'refs/pull/2/merge', object: { sha } },
+      preview: {
+        sha,
+        parents: [{ sha: base }, { sha: evidence.candidate }],
+        tree: { sha: evidence.candidateTree },
+      },
+      reviewedTree: evidence.candidateTree,
+      openPulls: [evidence.pull],
+      mandatoryChecks: ['scope', 'native-postgres'],
+      trustedSubmission: {
+        event: 'pull_request_review.submitted',
+        repositoryId: 1360383200,
+        pullRequest: evidence.pull.number,
+        reviewId: evidence.reviewId,
+        reviewer: evidence.expectedReviewer,
+        headSha: evidence.candidate,
+        state: 'approved',
+        submittedAt: evidence.reviews[0].submitted_at,
+        bodySha256: createHash('sha256')
+          .update(evidence.reviews[0].body)
+          .digest('hex'),
+      },
+    };
+  }
+
+  it('only proposes a status for the current same-tree preview', () => {
+    const input = planFixture();
+    expect(planForwardCorrectionStatus(input)).toMatchObject({
+      mode: 'DRY_RUN_NO_STATUS_PUBLISHED',
+      proposedStatus: {
+        sha: input.preview.sha,
+        context: 'EconMind World / P0 scope approval',
+        state: 'success',
+      },
+      productionAuthorized: false,
+    });
+  });
+
+  it.each([
+    [
+      'empty approval body',
+      'FORWARD_CORRECTION_SCOPE_OR_HISTORY_UNVERIFIED',
+      (f) => {
+        f.evidence.reviews[0].body = '';
+      },
+    ],
+    [
+      'review body edited after the captured submission',
+      'FORWARD_STATUS_SUBMISSION_UNVERIFIED',
+      (f) => {
+        f.evidence.reviews[0].body += '\nEdited after approval';
+      },
+    ],
+    [
+      'REST-only memo claiming an approval without a submitted event',
+      'FORWARD_STATUS_SUBMISSION_UNVERIFIED',
+      (f) => {
+        f.trustedSubmission.event = 'pull_request_review.edited';
+      },
+    ],
+    [
+      'dismissed approval',
+      'FORWARD_CORRECTION_REVIEW_MISMATCH',
+      (f) => {
+        f.evidence.reviews[0].state = 'DISMISSED';
+      },
+    ],
+    [
+      'rerun after approval',
+      'FORWARD_CORRECTION_CHECKS_UNVERIFIED',
+      (f) => {
+        f.evidence.checks[0].completed_at = '2026-12-06T01:04:00Z';
+      },
+    ],
+    [
+      'missing mandatory check declaration',
+      'FORWARD_STATUS_MANDATORY_CHECK_MISSING',
+      (f) => {
+        f.mandatoryChecks.push('required-suite');
+      },
+    ],
+    [
+      'duplicate head',
+      'FORWARD_STATUS_HEAD_NOT_UNIQUE',
+      (f) => {
+        f.openPulls.push({ ...f.evidence.pull, number: 3 });
+      },
+    ],
+    [
+      'changed base',
+      'FORWARD_STATUS_PREVIEW_NOT_EXACT',
+      (f) => {
+        f.main.commit.sha = '4'.repeat(40);
+      },
+    ],
+    [
+      'different preview tree',
+      'FORWARD_STATUS_PREVIEW_NOT_EXACT',
+      (f) => {
+        f.preview.tree.sha = '4'.repeat(40);
+      },
+    ],
+    [
+      'already merged PR',
+      'FORWARD_STATUS_OPEN_REVIEW_REQUIRED',
+      (f) => {
+        f.evidence.pull.merged = true;
+      },
+    ],
+  ])('refuses %s', (_name, reason, mutate) => {
+    const input = planFixture();
+    mutate(input);
+    expect(() => planForwardCorrectionStatus(input)).toThrow(reason);
   });
 });

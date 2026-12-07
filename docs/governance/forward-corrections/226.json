@@ -1,0 +1,36 @@
+{
+  "schema_version": "P0_FORWARD_CORRECTION-1",
+  "original_pull_request": 225,
+  "original_merge_commit": "cae769364a71825c339b165550cdbfa5d69ea2bf",
+  "original_merged_at": "2026-12-07T11:58:30Z",
+  "historical_late_approvals": [],
+  "implementation": [
+    "docs/reports/world-connection/season1-forward-release/inventory.json sha256:ac9d17a5ac559ce5e8c90fe73a4989da1d2aedb0caf0e5dca9055f0fd05c7726",
+    "Complete Worker, API and Core trees; all 15 paths inherited from the original PR; the exact CI extension and the new immutable forward release inventory verifier.",
+    "docs/reports/world-connection/season1-forward-release/review-history-225.json sha256:54021efe5a378845b700695c40cb3db196c91c28b4cf6ee5258f3d24795c36b1",
+    "Read-only pre-merge verifier and tests for exact reviewed scope, original submitted review, preview tree, mandatory checks and both predecessor incidents.",
+    "Full V09 job runs the same tests and upload steps with a 90-minute job budget."
+  ],
+  "sql": [
+    "docs/reports/world-connection/season1-forward-release/inventory.json sha256:ac9d17a5ac559ce5e8c90fe73a4989da1d2aedb0caf0e5dca9055f0fd05c7726",
+    "All three ordered proposals, the transaction-body digest, the 23-migration baseline manifest and its complete Git tree."
+  ],
+  "data_digests": [
+    "docs/reports/world-connection/season1-forward-release/inventory.json sha256:ac9d17a5ac559ce5e8c90fe73a4989da1d2aedb0caf0e5dca9055f0fd05c7726",
+    "Frozen 490-record source and converted JSONL, conversion manifest, exact seed and full 490-key independent readback expectation."
+  ],
+  "permission_diff": [
+    "docs/reports/world-connection/season1-forward-release/inventory.json sha256:ac9d17a5ac559ce5e8c90fe73a4989da1d2aedb0caf0e5dca9055f0fd05c7726",
+    "ACL, ownership, RLS, role and SECURITY DEFINER declarations from the three pinned SQL proposals. Live identity and catalog evidence remains required."
+  ],
+  "required_checks": [
+    "P0 governance evidence",
+    "Season 1 forward release inventory",
+    "replay",
+    "import-readback",
+    "contracts-and-clients",
+    "registered-node-image",
+    "Disposable PostgreSQL V09/V10 evidence",
+    "Isolated official pnpm check"
+  ]
+}
