@@ -113,6 +113,22 @@ describe('P0 forward correction native evidence', () => {
     );
   });
 
+  it('retains every declared check and disregards unselected specialist suites', () => {
+    const evidence = fixture();
+    evidence.checks.push({
+      ...evidence.checks[0],
+      name: 'unselected specialist',
+      conclusion: 'skipped',
+    });
+    expect(verifyForwardCorrectionReview(evidence).status).toBe(
+      'NATIVE_REVIEW_EVIDENCE_MATCHED',
+    );
+    evidence.checks[0].conclusion = 'skipped';
+    expect(() => verifyForwardCorrectionReview(evidence)).toThrow(
+      'FORWARD_CORRECTION_CHECKS_UNVERIFIED',
+    );
+  });
+
   it.each([
     [
       'a late approval',

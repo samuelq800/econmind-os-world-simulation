@@ -7,6 +7,9 @@ on:
       - '.github/workflows/season1-adr21-conversion-review.yml'
       - 'docs/architecture/decisions/ADR-21.md'
       - 'docs/reports/world-connection/season1-adr21-conversion/**'
+      - 'docs/reports/world-connection/season1-forward-release/**'
+      - 'docs/governance/forward-corrections/**'
+      - 'tools/office-connection/verify-season1-forward-release.py'
       - 'docs/reports/world-connection/season1-opening-data-490/**'
       - 'apps/world-worker/src/admission/official-opening-admission-publication.ts'
       - 'apps/world-worker/src/admission/official-opening-server-publication-composition.ts'
@@ -18,6 +21,28 @@ permissions:
   contents: read
 
 jobs:
+  forward-release-inventory:
+    name: Season 1 forward release inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the numbered scope and exact committed candidate
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --quiet "$BASE...$CANDIDATE" -- docs/reports/world-connection/season1-forward-release; then
+            printf '%s\n' 'No Season 1 forward release candidate in this pull request.'
+            exit 0
+          fi
+          python3 -B tools/office-connection/verify-season1-forward-release.py "$CANDIDATE" --review-pr "$PR_NUMBER"
+
   replay:
     runs-on: ubuntu-latest
     timeout-minutes: 5

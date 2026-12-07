@@ -48,3 +48,17 @@ needs a new, exact, independently reviewed release candidate with passing
 applicable checks before merge. OS #163 review and exact protected
 registration, the real target/H0 readback, enrolled release identities and
 a trusted import-only authorization remain separate prerequisites.
+
+## Checks for the numbered scope
+
+The successor scope declares the eight jobs from the specialist governance,
+Season 1 conversion, Office connection and V09 workflows. The committed
+inventory is checked in the new Season 1 job using the actual pull-request
+number. It therefore fails when the numbered scope is missing or differs
+from the frozen draft. The read-only review verifier rejects a skipped
+required job. The specialist workflow also reports intentionally unselected
+suites as skipped; those jobs are outside this release scope.
+
+The unchanged trusted-country runtime sources are covered by the recorded
+same-byte #222 checks and the pinned complete source objects. Reuse here
+does not qualify the prior merge or replace a declared check on the new PR.

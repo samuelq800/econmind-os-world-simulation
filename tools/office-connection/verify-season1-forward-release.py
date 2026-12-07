@@ -17,6 +17,8 @@ PREFIX = "docs/reports/world-connection/"
 DRAFT = PREFIX + "season1-forward-release/"
 MANIFEST = DRAFT + "inventory.json"
 REVIEW_SCOPE = DRAFT + "scope-draft.json"
+CANDIDATE_CI = ".github/workflows/season1-adr21-conversion-review.yml"
+CANDIDATE_CI_SHA256 = "42ec6f9da2715528ab6af422a61b5eae5e58ed3b6f4b9593b6db48e773d3d623"
 CONVERSION = PREFIX + "season1-adr21-conversion/review-package/"
 RAW = PREFIX + "season1-opening-data-490/opening-data.jsonl"
 OUTPUT = CONVERSION + "season1-production-simulation.jsonl"
@@ -183,6 +185,10 @@ def inventory(revision):
     frozen_tree = git("rev-parse", ORIGINAL + "^{tree}").decode().strip()
     require(frozen_tree == git("rev-parse", REVIEWED + "^{tree}").decode().strip(), "historical trees differ")
     git("merge-base", "--is-ancestor", ORIGINAL, revision)
+    require(
+        sha256(at(revision, CANDIDATE_CI)) == CANDIDATE_CI_SHA256,
+        "the exact reviewed-workflow addition changed",
+    )
     return {
         "schema": "WORLD_SEASON1_FORWARD_RELEASE_INVENTORY-1",
         "status": "CANDIDATE_ONLY_AWAITING_GOVERNANCE_AND_RELEASE_APPROVAL",
@@ -194,8 +200,20 @@ def inventory(revision):
             "mergedAt": "2026-12-07T00:01:01Z",
             "lateApproval": {"id": 6214043761, "commit": REVIEWED, "submittedAt": "2026-12-07T00:01:28Z"},
             "canQualifyOriginalMerge": False,
-            "paths": [{"path": path, "gitObject": identical(revision, path),
-                       "sha256": sha256(at(revision, path))} for path in historical_paths()],
+            "paths": [
+                {
+                    "path": path,
+                    "gitObject": git_id(ORIGINAL, path) if path == CANDIDATE_CI else identical(revision, path),
+                    "sha256": sha256(at(ORIGINAL, path)),
+                }
+                for path in historical_paths()
+            ],
+        },
+        "candidateCiChange": {
+            "path": CANDIDATE_CI,
+            "gitObject": git_id(revision, CANDIDATE_CI),
+            "sha256": CANDIDATE_CI_SHA256,
+            "purpose": "RUN_EXISTING_REPLAY_AND_IMPORT_JOBS_AND_VERIFY_NUMBERED_FORWARD_SCOPE",
         },
         "completeInheritedSourceAndBuildObjects": {
             path: identical(revision, path) for path in OBJECTS
@@ -212,8 +230,15 @@ def inventory(revision):
     }
 
 
-def check_review_scope(revision, report, manifest_bytes):
+def check_review_scope(revision, report, manifest_bytes, review_pr):
     scope = json.loads(at(revision, REVIEW_SCOPE))
+    if review_pr is not None:
+        require(review_pr > 0 and review_pr != 222, "invalid successor pull request number")
+        numbered_scope = f"docs/governance/forward-corrections/{review_pr}.json"
+        require(
+            json.loads(at(revision, numbered_scope)) == scope,
+            "the numbered review scope differs from the verified draft",
+        )
     history = report["historicalChange"]
     review = history["lateApproval"]
     require(
@@ -236,6 +261,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("revision", help="full immutable World Git commit")
     parser.add_argument("--print-draft", action="store_true", help="print proposed inventory; diagnostic only")
+    parser.add_argument("--review-pr", type=int, help="require the exact numbered review scope")
     args = parser.parse_args()
     try:
         report = inventory(args.revision)
@@ -248,7 +274,7 @@ def main():
                 json.loads(committed_manifest) == json.loads(serialized),
                 "candidate inventory differs from frozen evidence",
             )
-            check_review_scope(args.revision, report, committed_manifest)
+            check_review_scope(args.revision, report, committed_manifest, args.review_pr)
             print(json.dumps({
                 "status": "VERIFIED_CANDIDATE_INVENTORY_ONLY",
                 "candidate": args.revision,

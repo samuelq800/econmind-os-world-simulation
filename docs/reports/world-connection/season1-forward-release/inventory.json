@@ -103,6 +103,12 @@
       }
     ]
   },
+  "candidateCiChange": {
+    "path": ".github/workflows/season1-adr21-conversion-review.yml",
+    "gitObject": "f12b87fbd11990b70bae8a214ecf19f71da2fdb8",
+    "sha256": "42ec6f9da2715528ab6af422a61b5eae5e58ed3b6f4b9593b6db48e773d3d623",
+    "purpose": "RUN_EXISTING_REPLAY_AND_IMPORT_JOBS_AND_VERIFY_NUMBERED_FORWARD_SCOPE"
+  },
   "completeInheritedSourceAndBuildObjects": {
     "apps/world-api": "b9cfeb06fa406a600c90909b7a92959bd95c1d13",
     "apps/world-worker": "62ae0457c40fabcf97a6565d5acace3140b351cd",
