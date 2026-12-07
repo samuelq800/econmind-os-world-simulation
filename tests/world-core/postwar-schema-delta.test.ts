@@ -102,6 +102,7 @@ const EXPECTED_NON_CLOCK_PROPOSALS = Object.freeze([
   'postwar-social-startup-seed-header.sql',
   'runtime-admission-publication.sql',
   'runtime-read-binding-storage.sql',
+  'season1-opening-simulation-receipt.sql',
   'season1-opening-simulation-source.sql',
   'social-intake-authorization.sql',
   'social-operating-custody.sql',
@@ -403,7 +404,7 @@ describe('unapproved postwar schema delta package boundary', () => {
       )
       .sort();
     expect(selected).toEqual([...EXPECTED_NON_CLOCK_PROPOSALS].sort());
-    expect(selected).toHaveLength(95);
+    expect(selected).toHaveLength(96);
     for (const name of [
       ...EXCLUDED_CLOCK_PROPOSALS,
       ...COMPANION_SEASON_PROPOSALS,
@@ -419,9 +420,11 @@ describe('unapproved postwar schema delta package boundary', () => {
       );
     }
   });
-  it('keeps the Season 1 simulation source outside the registered migration chain', async () => {
-    const proposalPath =
-      'database/proposals/season1-opening-simulation-source.sql';
+  it.each([
+    'season1-opening-simulation-source.sql',
+    'season1-opening-simulation-receipt.sql',
+  ])('keeps %s outside the registered migration chain', async (proposal) => {
+    const proposalPath = `database/proposals/${proposal}`;
     const proposalBytes = await readFile(
       new URL(`../../${proposalPath}`, import.meta.url),
     );
