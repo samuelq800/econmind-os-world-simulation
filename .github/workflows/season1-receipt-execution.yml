@@ -1,0 +1,101 @@
+name: Season 1 protected receipt review
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/season1-receipt-execution.yml'
+      - 'docs/reports/world-connection/season1-forward-release/receipt-release-inventory.json'
+      - 'database/proposals/season1-opening-simulation-receipt.sql'
+      - 'apps/world-worker/src/admission/season1-opening-simulation-import.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  receipt-execution:
+    name: Season 1 protected receipt execution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: world
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: samuelq800/econmind-os
+          ref: d51ac58c5d78cd729883c3322660f03f6317c3e2
+          path: os
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          path: frozen-h0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+          package_json_file: world/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: world/.node-version
+      - name: Build the candidate Worker
+        working-directory: world
+        env:
+          WORLD_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$WORLD_HEAD"
+          pnpm install --frozen-lockfile
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+      - name: Reconstruct the locked opening seed
+        working-directory: frozen-h0
+        run: |
+          test "$(git rev-parse HEAD)" = 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          pnpm install --frozen-lockfile
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          mkdir "$RUNNER_TEMP/h0-input"
+          node --max-old-space-size=5500 tools/office-connection/postwar-gcu-opening.mjs \
+            --world WORLD_POSTWAR_GCU_OPENING_20261029_V1 --seed SEED_POSTWAR_GCU_OPENING_20261029_V1 \
+            --value-date 2026-10-29 --out "$RUNNER_TEMP/h0-input/parent" > "$RUNNER_TEMP/h0-parent.log"
+          printf '%s  %s\n' ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f "$RUNNER_TEMP/h0-input/parent/final-seed.json" | sha256sum -c
+          node --max-old-space-size=5500 tools/office-connection/postwar-rehearsal-child-source.mjs \
+            --parent "$RUNNER_TEMP/h0-input/parent/final-seed.json" --out "$RUNNER_TEMP/h0-input/child" \
+            --candidate-only > "$RUNNER_TEMP/h0-child.log"
+          printf '%s  %s\n' 835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f "$RUNNER_TEMP/h0-input/child/candidate-seed.json" | sha256sum -c
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: os/.node-version
+      - name: Verify fresh and legacy receipts through the protected entry point
+        env:
+          WORLD_V2_RELEASE_SOURCE_ROOT: ${{ github.workspace }}/world
+          SEASON1_FIXTURE_REVISION: ${{ github.event.pull_request.head.sha }}
+          SEASON1_FIXTURE_SEED: ${{ runner.temp }}/h0-input/child/candidate-seed.json
+        run: |
+          set -euo pipefail
+          test "$(git -C os rev-parse HEAD)" = d51ac58c5d78cd729883c3322660f03f6317c3e2
+          image=postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+          docker pull "$image"
+          mkdir "$RUNNER_TEMP/season1-receipts"
+          for mode in fresh legacy; do
+            (
+              export SEASON1_FIXTURE_MODE="$mode"
+              export SEASON1_FIXTURE_CONTAINER="econmind-os-490-entry-$mode-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+              docker run --pull never --rm -d --name "$SEASON1_FIXTURE_CONTAINER" \
+                --label purpose=econmind-490-disposable --env POSTGRES_HOST_AUTH_METHOD=trust \
+                -p 127.0.0.1::5432 "$image" >/dev/null
+              trap 'docker stop "$SEASON1_FIXTURE_CONTAINER" >/dev/null' EXIT
+              docker exec "$SEASON1_FIXTURE_CONTAINER" bash -c \
+                'for attempt in {1..30}; do pg_isready -h 127.0.0.1 >/dev/null && exit 0; sleep 1; done; exit 1'
+              node --max-old-space-size=4600 os/scripts/test-world-v2-season1-490-execution.mjs \
+                | tee "$RUNNER_TEMP/season1-receipts/$mode.json"
+            )
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: world-season1-protected-receipts-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/season1-receipts/*.json
+          if-no-files-found: error
