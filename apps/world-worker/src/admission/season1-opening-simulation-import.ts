@@ -167,7 +167,7 @@ export async function readSeason1SimulationFrom(
  * The transport never retries an uncertain commit. Use the independent reader.
  */
 export function createSeason1SimulationImport(input: {
-  readonly publisher: SqlDatabase;
+  readonly publisher?: SqlDatabase;
   readonly reader: SqlDatabase;
   readonly trustedKeys: ReadonlyMap<
     string,
@@ -188,6 +188,7 @@ export function createSeason1SimulationImport(input: {
 
   return Object.freeze({
     async importSource(reference: string) {
+      if (!publisher) throw Error('SEASON1_SIMULATION_PUBLISHER_UNAVAILABLE');
       if (!referencePattern.test(reference))
         throw Error('SEASON1_SIMULATION_REFERENCE_INVALID');
       return publisher.transaction(async (tx) => {
