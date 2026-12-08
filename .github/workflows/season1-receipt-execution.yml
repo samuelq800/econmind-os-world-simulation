@@ -47,6 +47,10 @@ jobs:
           WORLD_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$WORLD_HEAD"
+          remote=https://github.com/samuelq800/econmind-os-world-simulation
+          checkout_origin=$(git remote get-url origin)
+          test "$checkout_origin" = "$remote" || test "$checkout_origin" = "$remote.git"
+          git remote set-url origin "$remote.git"
           pnpm install --frozen-lockfile
           pnpm --filter @econmind/core build
           pnpm --filter @econmind/world-worker build

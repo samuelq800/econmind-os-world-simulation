@@ -261,7 +261,7 @@
     "receiptCheck": {
       "name": "Season 1 protected receipt execution",
       "workflow": ".github/workflows/season1-receipt-execution.yml",
-      "workflowSha256": "7d971a541016dd175821ce8000a1e19fe39dd846bef66ecfc1a611a8ee770bbb",
+      "workflowSha256": "e3928459a6ec58113fba95ec75f81ed532dc1511e296d0ad728a8f305b76dc1b",
       "requiredOnFinalHeadBeforeReview": true
     }
   },

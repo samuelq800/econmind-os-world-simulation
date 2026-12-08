@@ -22,22 +22,22 @@
     "docs/governance/forward-corrections/229.json sha256:7fb7aed6fcaa7ab90312993d44acdf162919432086ac461985f4ba63b16242b2",
     "docs/reports/world-connection/season1-forward-release/review-history-229.json sha256:c83fc35cce8809709e2059ecfde914db961740c8213e926561328ff787b616b9",
     "Restore #222 as the canonical data provenance accepted by OS; retain the later invalid releases as immutable review history and permit the repository owner to act as the independent reviewer of this Season 1 successor.",
-    "docs/reports/world-connection/season1-forward-release/receipt-release-inventory.json sha256:ea55d7e6a07dedc7a3050bebe690b14014b936e96f0b957307c8b343d891b3de",
+    "docs/reports/world-connection/season1-forward-release/receipt-release-inventory.json sha256:8bf948d7102060472159061e67087e1efdb728dfa27d3d6868c7b2f0a2583e41",
     "Receipt transport for the database batch ID, first write timestamp, idempotent retry, and read-only legacy receipt. Applies only to the World and OS implementation bytes in the receipt inventory.",
     "docs/architecture/decisions/ADR-21-season1-approval-addendum.md sha256:0639785889548d3bb3d166a85a6ab0587a7d357c49fac115aea35ee99dfeaf7e",
     "The ADR-21 addendum is incorporated as project authority. Existing independent native review and protected production authorization still apply; this candidate implements no alternative approval channel.",
-    ".github/workflows/season1-receipt-execution.yml sha256:7d971a541016dd175821ce8000a1e19fe39dd846bef66ecfc1a611a8ee770bbb"
+    ".github/workflows/season1-receipt-execution.yml sha256:e3928459a6ec58113fba95ec75f81ed532dc1511e296d0ad728a8f305b76dc1b"
   ],
   "sql": [
-    "docs/reports/world-connection/season1-forward-release/receipt-release-inventory.json sha256:ea55d7e6a07dedc7a3050bebe690b14014b936e96f0b957307c8b343d891b3de",
+    "docs/reports/world-connection/season1-forward-release/receipt-release-inventory.json sha256:8bf948d7102060472159061e67087e1efdb728dfa27d3d6868c7b2f0a2583e41",
     "Exactly four ordered proposals over the 23-entry World baseline. Fresh install uses all four; the upgrade path appends only the fourth after matching the exact registered legacy three-proposal ledger."
   ],
   "data_digests": [
-    "docs/reports/world-connection/season1-forward-release/receipt-release-inventory.json sha256:ea55d7e6a07dedc7a3050bebe690b14014b936e96f0b957307c8b343d891b3de",
+    "docs/reports/world-connection/season1-forward-release/receipt-release-inventory.json sha256:8bf948d7102060472159061e67087e1efdb728dfa27d3d6868c7b2f0a2583e41",
     "The original and converted 490 rows, historical pending fields, conversion manifest, and exact 490-key/hash readback digest remain fixed."
   ],
   "permission_diff": [
-    "docs/reports/world-connection/season1-forward-release/receipt-release-inventory.json sha256:ea55d7e6a07dedc7a3050bebe690b14014b936e96f0b957307c8b343d891b3de",
+    "docs/reports/world-connection/season1-forward-release/receipt-release-inventory.json sha256:8bf948d7102060472159061e67087e1efdb728dfa27d3d6868c7b2f0a2583e41",
     "All static ACL, ownership, RLS, and definer statements for the four proposals, plus the signed broker transaction granting only the independent reader EXECUTE without grant option. The exact ACL is rechecked during install, retry and independent audit. Live identity and ACL evidence remains required."
   ],
   "required_checks": [
