@@ -1,0 +1,14 @@
+{
+  "pullRequest": 229,
+  "reviewedHead": "8f50e8697acfa235d5284048313f9efa2a229f7b",
+  "mergeCommit": "a928581cf08d5d25acf2cf2a8247a0d7d825960f",
+  "mergedAt": "2026-12-07T23:48:16Z",
+  "review": {
+    "state": "APPROVED",
+    "submittedAt": "2026-12-07T23:48:03Z",
+    "reviewer": "Lagesan",
+    "body": ""
+  },
+  "qualified": false,
+  "reason": "MISSING_APPROVAL_SCOPE_SHA256"
+}

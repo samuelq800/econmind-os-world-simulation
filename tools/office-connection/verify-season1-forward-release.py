@@ -29,6 +29,11 @@ REVIEW_HISTORY_226 = DRAFT + "review-history-226.json"
 REVIEW_HISTORY_226_SHA256 = "de884c62ec3a519d6463be4c95a9f1d005ba1397cfbcc1af121c9f295254ffea"
 CANDIDATE_CI = ".github/workflows/season1-adr21-conversion-review.yml"
 CANDIDATE_CI_SHA256 = "42ec6f9da2715528ab6af422a61b5eae5e58ed3b6f4b9593b6db48e773d3d623"
+PREDECESSOR_229 = "a928581cf08d5d25acf2cf2a8247a0d7d825960f"
+PREDECESSOR_SCOPE_229 = "docs/governance/forward-corrections/229.json"
+PREDECESSOR_SCOPE_229_SHA256 = "7fb7aed6fcaa7ab90312993d44acdf162919432086ac461985f4ba63b16242b2"
+REVIEW_HISTORY_229 = "docs/reports/world-connection/season1-forward-release/review-history-229.json"
+REVIEW_HISTORY_229_SHA256 = "c83fc35cce8809709e2059ecfde914db961740c8213e926561328ff787b616b9"
 CONVERSION = PREFIX + "season1-adr21-conversion/review-package/"
 RAW = PREFIX + "season1-opening-data-490/opening-data.jsonl"
 OUTPUT = CONVERSION + "season1-production-simulation.jsonl"
@@ -310,6 +315,23 @@ def check_review_scope(revision, report, manifest_bytes, review_pr):
                 "preserved #226 scope or evidence changed",
             )
             scope = preview_correction_scope(scope)
+        if review_pr >= 230:
+            git("merge-base", "--is-ancestor", PREDECESSOR_229, revision)
+            require(
+                sha256(at(revision, PREDECESSOR_SCOPE_229)) == PREDECESSOR_SCOPE_229_SHA256
+                and sha256(at(revision, REVIEW_HISTORY_229)) == REVIEW_HISTORY_229_SHA256,
+                "preserved #229 scope or evidence changed",
+            )
+            legacy = json.loads(at(revision, REVIEW_SCOPE))
+            scope = {
+                **legacy,
+                "implementation": [
+                    *scope["implementation"],
+                    f"{PREDECESSOR_SCOPE_229} sha256:{PREDECESSOR_SCOPE_229_SHA256}",
+                    f"{REVIEW_HISTORY_229} sha256:{REVIEW_HISTORY_229_SHA256}",
+                    "Restore #222 as the canonical data provenance accepted by OS; retain the later invalid releases as immutable review history and permit the repository owner to act as the independent reviewer of this Season 1 successor.",
+                ],
+            }
         numbered_scope = f"docs/governance/forward-corrections/{review_pr}.json"
         require(
             json.loads(at(revision, numbered_scope)) == scope,
