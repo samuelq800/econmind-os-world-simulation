@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/**
+      - docs/governance/forward-corrections/**
       - database/migrations/**
       - package.json
       - pnpm-lock.yaml

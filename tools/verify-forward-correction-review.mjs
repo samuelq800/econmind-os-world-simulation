@@ -114,6 +114,15 @@ export function verifyForwardCorrectionReview({
     fail('FORWARD_CORRECTION_MERGE_NOT_EXACT');
   const reviewer = review.user.id;
   const owner = pull.base.repo.owner?.id;
+  const scope = JSON.parse(scopeBytes);
+  // ADR-21 names the owner as an approver without self-nomination.
+  // verifyNativeReview still rejects a PR author reviewing their own PR.
+  const ownerHasSeason1Authority =
+    pull.number >= 230 &&
+    scope.original_pull_request === 222 &&
+    owner === 258837680 &&
+    reviewer === owner &&
+    review.user?.login === 'samuelq800';
   const nomination = timeline
     .filter(
       (event) =>
@@ -125,14 +134,14 @@ export function verifyForwardCorrectionReview({
   if (
     !id(owner) ||
     reviewer !== expectedReviewer ||
-    nomination?.event !== 'review_requested' ||
-    nomination.actor?.id !== owner ||
+    (!ownerHasSeason1Authority &&
+      (nomination?.event !== 'review_requested' ||
+        nomination.actor?.id !== owner)) ||
     permission?.user?.id !== reviewer ||
     !['admin', 'maintain', 'write'].includes(permission.permission)
   )
     fail('FORWARD_CORRECTION_REVIEWER_NOT_QUALIFIED');
 
-  const scope = JSON.parse(scopeBytes);
   const scopeSha256 = digest(scopeBytes);
   const groups = ['implementation', 'sql', 'data_digests', 'permission_diff'];
   const allowedFields = [
