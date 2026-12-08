@@ -1,0 +1,268 @@
+{
+  "schema": "WORLD_SEASON1_RECEIPT_REVIEW_LOCK-1",
+  "state": "DRAFT_SCOPE_INPUT_NOT_RELEASE_AUTHORIZATION",
+  "scope": {
+    "worldId": "WORLD_POSTWAR_GCU_OPENING_20261029_V1",
+    "seedId": "SEED_POSTWAR_GCU_OPENING_20261029_V1",
+    "seedFingerprint": "sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a",
+    "operation": "IMPORT_SEASON1_SIMULATION_SOURCE_ONLY",
+    "worldAdmission": false,
+    "seats": false,
+    "commands": false,
+    "clock": false
+  },
+  "world": {
+    "parentCandidate": "7c1cecc705eb4318e5fe6d48be09fe455b0898df",
+    "priorThreeSqlScopeSha256": "045eaa71d636b1a2b1bc6e71bb8dc18dfd124521d39e36864db95f2e93bfbf49",
+    "reviewSourceCommit": "7e93fbb97ff70c34853400004a4f0cf53314d85e",
+    "receiptDiff": [
+      {
+        "path": "apps/world-worker/src/admission/season1-opening-simulation-import.ts",
+        "sha256": "9a2226c5dd1787b25e9ad4238738968cfed6635fb3d6db478fdf44ff8b1f980d"
+      },
+      {
+        "path": "database/proposals/season1-opening-simulation-receipt.sql",
+        "sha256": "9d324f142d3b0f7abc2583162c758af033ddee858950d3cc777699179862fc6e"
+      },
+      {
+        "path": "tests/world-core/postwar-schema-delta.test.ts",
+        "sha256": "a8c2be376ef346f2f41be6b7e7d859d0e50513fb879cfa963af6f5aa1e51c293"
+      }
+    ],
+    "runtimeAndBuildGitObjects": {
+      "apps/world-api": "b9cfeb06fa406a600c90909b7a92959bd95c1d13",
+      "apps/world-worker": "23845acc8c3cb14351d2034d8cc2b50ac3bca03d",
+      "packages/core": "88d5287b3e6e7eb4284be60008ed1cd5c899d81a",
+      "database/migrations": "97cd00dea1a9e9ff600278fb2c41fa67a037c667",
+      "config": "74790ccba6dd92682d4f1545f2271f3466116e25",
+      "artifacts/world-balanced-candidate-v1": "b9603fcaf07619d4b0173710c36c0ed49963e974",
+      "package.json": "1a4753391fe2274ce866f4cb6d55db108da44946",
+      "pnpm-lock.yaml": "f94c0df4f2bf591ae6ca91b3b8f4975cc02ec649",
+      "pnpm-workspace.yaml": "fec104bcb6874f41fdbf2ddb43b370314f9e4372",
+      ".node-version": "b7179aed06e82122334777a7363cab0bc0a92e18"
+    }
+  },
+  "os": {
+    "parentCandidate": "52822ef64916760b631a9cc1bc34fed2d2fe64bc",
+    "reviewSourceCommit": "d51ac58c5d78cd729883c3322660f03f6317c3e2",
+    "receiptDiff": [
+      {
+        "path": "scripts/run-world-v2-season1-490.mjs",
+        "sha256": "ddc3e8cc95e643200a6c85b3fd68819d4fd6974e355832ef0f7eb55b0eddc3ab"
+      },
+      {
+        "path": "scripts/season1-490-install-broker.mjs",
+        "sha256": "75bfd39392738af4188c857a08fedf3c126b00162588587e3b3f13396fbe8f8f"
+      },
+      {
+        "path": "scripts/test-world-v2-season1-490-execution.mjs",
+        "sha256": "99427ccd8ab6dfe39cd42463ff00f1ebf9d4302640b0e366d6dcf723eb30de35"
+      },
+      {
+        "path": "scripts/world-v2-season1-490-install-review.mjs",
+        "sha256": "7c4c7b18f282038d63dd0fe0416d2b87faae2e92eb49f81dc4b44b73ca97421e"
+      }
+    ],
+    "signedReleaseWorkflow": ".github/workflows/release-world-v2-schema.yml",
+    "workflowSha256": "1749c73bbbe5643dc0d4e28230fc3eafe8ce5646994470ea403c269f0d0e67f0",
+    "forwardVerifierSha256": "118ae0eee192249d812d24ab5a46565a5b63e5d307993cde37dfaf8beea1615a",
+    "productionRegistration": null
+  },
+  "data": {
+    "countries": 70,
+    "categoriesPerCountry": 7,
+    "records": 490,
+    "paths": {
+      "docs/reports/world-connection/season1-opening-data-490/opening-data.jsonl": "16dc2c038340fe959727758d2ecca8add768aff7e9d937d8293b2bee480a61ad",
+      "docs/reports/world-connection/season1-adr21-conversion/review-package/conversion-manifest.json": "06dbb3b13868528689be1a1918b68fd5f51eacb85697c204cfbb9eea522219b4",
+      "docs/reports/world-connection/season1-adr21-conversion/review-package/season1-production-simulation.jsonl": "8c2e002caeab7a59c866e653f29be039bbbd78e2b6f9911658db82c9c39c86ee"
+    },
+    "expectedReadbackSha256": "9695b3d0f3952081b128bddf48bdeff19588e63ea0376e1a07d542646854dd08"
+  },
+  "database": {
+    "baselineCount": 23,
+    "baselineManifestSha256": "e675bd8bd18ba6c51aeffa674320dba3ac79299b7e12eeef834fe28547f9025e",
+    "orderedSql": [
+      {
+        "id": "runtime-read-binding-storage",
+        "path": "database/proposals/runtime-read-binding-storage.sql",
+        "sourceSha256": "8bb715881ebbe78336d11460306421b136f215f451c0253817b14d3916e7c0fe",
+        "bodySha256": "8bb715881ebbe78336d11460306421b136f215f451c0253817b14d3916e7c0fe",
+        "dependencies": [],
+        "baselineDependencies": [
+          "0002_world_v2_command_event_ledger",
+          "0011_world_v2_current_commit_authorization",
+          "0016_world_v2_opening_seed"
+        ],
+        "sourceTransactionWrapper": false,
+        "releaseOrder": 24,
+        "permissionStatements": [
+          "alter table world_v2.runtime_read_seat enable row level security;",
+          "alter table world_v2.runtime_read_seat force row level security;",
+          "alter table world_v2.runtime_opening_admission enable row level security;",
+          "alter table world_v2.runtime_opening_admission force row level security;",
+          "revoke all on world_v2.runtime_read_seat, world_v2.runtime_opening_admission from public;",
+          "revoke all on function world_v2.validate_runtime_read_seat_insert() from public;",
+          "revoke all on function world_v2.guard_runtime_opening_admission_publication() from public;",
+          "create policy runtime_read_seat_current_subject_select on world_v2.runtime_read_seat for select to public using ( current_user not in ('anon','authenticated','service_role','world_v2_api_reader','world_v2_api_login') and auth_subject::text = current_setting('request.jwt.claim.sub', true) and exists (select 1 from world_v2.current_commit_authorization a where a.world_id = runtime_read_seat.world_id and a.auth_subject = runtime_read_seat.auth_subject and a.country_id = runtime_read_seat.country_id and a.office_id = runtime_read_seat.office_id and a.team_id = runtime_read_seat.team_id and a.authorization_version = runtime_read_seat.authorization_revision and a.active) and not exists (select 1 from world_v2.current_commit_authorization a where a.world_id = runtime_read_seat.world_id and a.auth_subject = runtime_read_seat.auth_subject and a.active and (a.country_id is distinct from runtime_read_seat.country_id or a.team_id is distinct from runtime_read_seat.team_id or a.authorization_version is distinct from runtime_read_seat.authorization_revision)) );",
+          "create policy runtime_read_seat_current_assignment_insert on world_v2.runtime_read_seat for insert to public with check ( current_user not in ('anon','authenticated','service_role','world_v2_api_reader','world_v2_api_login') and exists (select 1 from world_v2.current_commit_authorization a where a.world_id = runtime_read_seat.world_id and a.auth_subject = runtime_read_seat.auth_subject and a.country_id = runtime_read_seat.country_id and a.office_id = runtime_read_seat.office_id and a.team_id = runtime_read_seat.team_id and a.authorization_version = runtime_read_seat.authorization_revision and a.active) );",
+          "create policy runtime_opening_admission_current_subject_select on world_v2.runtime_opening_admission for select to public using ( current_user not in ('anon','authenticated','service_role','world_v2_api_reader','world_v2_api_login') and exists (select 1 from world_v2.runtime_read_seat s where s.world_id = runtime_opening_admission.world_id and s.auth_subject::text = current_setting('request.jwt.claim.sub', true)) );"
+        ]
+      },
+      {
+        "id": "runtime-admission-publication",
+        "path": "database/proposals/runtime-admission-publication.sql",
+        "sourceSha256": "d4b927c8562175a625c9548cc519608a1038c4d08377d95debb95d1906cf0ced",
+        "bodySha256": "0a82a9aa7e8659910f96ca73321f75133534f76c0ac4a7b4637b5df349c30eb0",
+        "dependencies": ["runtime-read-binding-storage"],
+        "baselineDependencies": ["0002_world_v2_command_event_ledger"],
+        "sourceTransactionWrapper": true,
+        "releaseOrder": 25,
+        "permissionStatements": [
+          "create role world_v2_admission_owner nologin nosuperuser nobypassrls nocreatedb nocreaterole noreplication;",
+          "create role world_v2_admission_release nologin nosuperuser nobypassrls nocreatedb nocreaterole noreplication;",
+          "grant usage, create on schema world_v2 to world_v2_admission_owner;",
+          "grant usage on schema world_v2 to world_v2_admission_release;",
+          "alter table world_v2.runtime_admission_publication_permit owner to world_v2_admission_owner;",
+          "alter table world_v2.runtime_admission_publication_revocation owner to world_v2_admission_owner;",
+          "revoke all on world_v2.runtime_admission_publication_permit, world_v2.runtime_admission_publication_revocation from public;",
+          "grant insert on world_v2.runtime_admission_publication_permit, world_v2.runtime_admission_publication_revocation to world_v2_admission_release;",
+          "create function world_v2.validate_runtime_admission_revocation() returns trigger language plpgsql security definer set search_path = pg_catalog as $$",
+          "alter function world_v2.validate_runtime_admission_revocation() owner to world_v2_admission_owner;",
+          "create function world_v2.runtime_admission_permit_for_caller(p_reference text, p_authorization_sha256 text, p_source_sha256 text) returns world_v2.runtime_admission_publication_permit language plpgsql security definer set search_path = pg_catalog as $$",
+          "alter function world_v2.runtime_admission_permit_for_caller(text,text,text) owner to world_v2_admission_owner;",
+          "create function world_v2.read_runtime_admission_publication_authorization(p_reference text) returns table(canonical_authorization text, signature_base64url text) language plpgsql security definer set search_path = pg_catalog as $$",
+          "alter function world_v2.read_runtime_admission_publication_authorization(text) owner to world_v2_admission_owner;",
+          "create function world_v2.lock_runtime_admission_publication(p_reference text, p_authorization_sha256 text, p_source_sha256 text) returns table(world_version text, event_sequence text) language plpgsql security definer set search_path = pg_catalog as $$",
+          "alter function world_v2.lock_runtime_admission_publication(text,text,text) owner to world_v2_admission_owner;",
+          "alter function world_v2.guard_runtime_opening_admission_publication() owner to world_v2_admission_owner;",
+          "create function world_v2.publish_runtime_admission_publication(p_reference text, p_authorization_sha256 text, p_source_sha256 text) returns void language plpgsql security definer set search_path = pg_catalog as $$",
+          "alter function world_v2.publish_runtime_admission_publication(text,text,text) owner to world_v2_admission_owner;",
+          "create function world_v2.read_runtime_admission_publication(p_reference text, p_authorization_sha256 text, p_source_sha256 text) returns table(admission_ref text,world_id text,seed_id text,seed_fingerprint text,model_version text,replay_binding text,admitted_at_real text) language plpgsql security definer set search_path = pg_catalog as $$",
+          "alter function world_v2.read_runtime_admission_publication(text,text,text) owner to world_v2_admission_owner;",
+          "grant select on world_v2.world_head,world_v2.opening_seed,world_v2.authoritative_event, world_v2.inventory_posting,world_v2.financial_posting_batch,world_v2.runtime_opening_admission to world_v2_admission_owner;",
+          "create policy admission_owner_seed_read on world_v2.opening_seed for select to world_v2_admission_owner using (true);",
+          "create policy admission_owner_read on world_v2.runtime_opening_admission for select to world_v2_admission_owner using (true);",
+          "grant update(world_version) on world_v2.world_head to world_v2_admission_owner;",
+          "grant insert on world_v2.runtime_opening_admission to world_v2_admission_owner;",
+          "create policy admission_owner_exact_insert on world_v2.runtime_opening_admission for insert to world_v2_admission_owner with check (true);",
+          "revoke all on function world_v2.validate_runtime_admission_permit(), world_v2.validate_runtime_admission_revocation(), world_v2.runtime_admission_permit_for_caller(text,text,text),world_v2.read_runtime_admission_publication_authorization(text), world_v2.lock_runtime_admission_publication(text,text,text),world_v2.publish_runtime_admission_publication(text,text,text), world_v2.read_runtime_admission_publication(text,text,text), world_v2.guard_runtime_opening_admission_publication() from public;",
+          "revoke create on schema world_v2 from world_v2_admission_owner;"
+        ]
+      },
+      {
+        "id": "season1-opening-simulation-source",
+        "path": "database/proposals/season1-opening-simulation-source.sql",
+        "sourceSha256": "2b7b53b8438e07319f2318389aec76a6b9bbf72f09891aa48e956a3202477288",
+        "bodySha256": "a4e59f8ea5b403e55b51a35218d524de3e8a610a33093d6dd18b608353e8954c",
+        "dependencies": [
+          "runtime-read-binding-storage",
+          "runtime-admission-publication"
+        ],
+        "baselineDependencies": ["0016_world_v2_opening_seed"],
+        "sourceTransactionWrapper": true,
+        "releaseOrder": 26,
+        "permissionStatements": [
+          "alter table world_v2.season1_simulation_permit owner to world_v2_admission_owner;",
+          "alter table world_v2.opening_seed_simulation_source owner to world_v2_admission_owner;",
+          "alter table world_v2.season1_simulation_permit enable row level security;",
+          "alter table world_v2.season1_simulation_permit force row level security;",
+          "alter table world_v2.opening_seed_simulation_source enable row level security;",
+          "alter table world_v2.opening_seed_simulation_source force row level security;",
+          "revoke all on world_v2.season1_simulation_permit, world_v2.opening_seed_simulation_source from public;",
+          "grant select(reference, revoked_at), insert(reference, canonical_authorization, signature_base64url), update(revoked_at) on world_v2.season1_simulation_permit to world_v2_admission_release;",
+          "create policy simulation_definer_registry on world_v2.season1_simulation_permit to world_v2_admission_owner using (true) with check (true);",
+          "create policy simulation_registrar_lookup on world_v2.season1_simulation_permit for select to world_v2_admission_release using (true);",
+          "create policy simulation_registrar_append on world_v2.season1_simulation_permit for insert to world_v2_admission_release with check (revoked_at is null);",
+          "create policy simulation_registrar_revoke on world_v2.season1_simulation_permit for update to world_v2_admission_release using (revoked_at is null) with check (revoked_at is not null);",
+          "create policy simulation_definer_read on world_v2.opening_seed_simulation_source for select to world_v2_admission_owner using (true);",
+          "create policy simulation_definer_insert on world_v2.opening_seed_simulation_source for insert to world_v2_admission_owner with check (true);",
+          "create function world_v2.season1_simulation_permit_for_caller(p_reference text) returns world_v2.season1_simulation_permit language plpgsql security definer set search_path = pg_catalog as $$",
+          "create function world_v2.read_season1_simulation_permit(p_reference text) returns table (canonical_authorization text, signature_base64url text) language sql security definer set search_path = pg_catalog as $$",
+          "create function world_v2.import_season1_simulation_source(p_reference text, p_authorization_sha256 text, p_rows text) returns text language plpgsql security definer set search_path = pg_catalog as $$",
+          "create function world_v2.read_season1_simulation_source(p_world text) returns table (release_manifest_sha256 text, target_sha256 text, conversion_manifest_sha256 text, data_sha256 text, seed_fingerprint text, world_version text, event_sequence text, admitted boolean, records jsonb) language plpgsql security definer set search_path = pg_catalog as $$",
+          "create function world_v2.require_season1_simulation_for_admission() returns trigger language plpgsql security definer set search_path = pg_catalog as $$",
+          "alter function world_v2.require_season1_simulation_for_admission() owner to world_v2_admission_owner;",
+          "revoke all on function world_v2.require_season1_simulation_for_admission() from public;",
+          "alter function world_v2.read_season1_simulation_source(text) owner to world_v2_admission_owner;",
+          "alter function world_v2.read_season1_simulation_permit(text) owner to world_v2_admission_owner;",
+          "alter function world_v2.import_season1_simulation_source(text,text,text) owner to world_v2_admission_owner;",
+          "alter function world_v2.season1_simulation_permit_for_caller(text) owner to world_v2_admission_owner;",
+          "revoke all on function world_v2.read_season1_simulation_source(text), world_v2.read_season1_simulation_permit(text), world_v2.import_season1_simulation_source(text,text,text), world_v2.season1_simulation_permit_for_caller(text), world_v2.season1_simulation_target_sha256(), world_v2.season1_simulation_caller_allowed(text) from public;",
+          "grant execute on function world_v2.season1_simulation_target_sha256(), world_v2.season1_simulation_caller_allowed(text) to world_v2_admission_owner;"
+        ]
+      },
+      {
+        "id": "season1-opening-simulation-receipt",
+        "path": "database/proposals/season1-opening-simulation-receipt.sql",
+        "sourceSha256": "9d324f142d3b0f7abc2583162c758af033ddee858950d3cc777699179862fc6e",
+        "bodySha256": "061f49c82dfc127a39aa3f1dce8967025677eaeafc593b1e2e2e72b9fc4176b6",
+        "dependencies": ["season1-opening-simulation-source"],
+        "baselineDependencies": ["0016_world_v2_opening_seed"],
+        "sourceTransactionWrapper": true,
+        "releaseOrder": 27,
+        "permissionStatements": [
+          "create function world_v2.read_season1_simulation_receipt(p_world text) returns table (release_manifest_sha256 text, target_sha256 text, conversion_manifest_sha256 text, data_sha256 text, seed_fingerprint text, world_version text, event_sequence text, admitted boolean, records jsonb, batch_id text, written_at text) language sql security definer set search_path = pg_catalog as $$",
+          "alter function world_v2.read_season1_simulation_receipt(text) owner to world_v2_admission_owner;",
+          "revoke all on function world_v2.read_season1_simulation_receipt(text) from public;"
+        ]
+      }
+    ],
+    "freshTransactionSha256": "0e9d5ad13808cd31c8b52a5de9b023cd1bc4cad6af71458b48ce78ecd5ec6b6e",
+    "existingExactThreeSqlReceiptUpgradeSha256": "061f49c82dfc127a39aa3f1dce8967025677eaeafc593b1e2e2e72b9fc4176b6",
+    "reviewSourceCandidateSha256": "7bc2442b166144a1be74c20865982f79abf90156c6626d0fd013412299e6cf61"
+  },
+  "access": {
+    "receiptOwner": "world_v2_admission_owner",
+    "publicExecute": false,
+    "receiptReaderEnrollment": "SIGNED_INSTALL_BROKER_GRANT_SAME_TRANSACTION",
+    "exactReaderExecute": "world_v2.read_season1_simulation_receipt(text)",
+    "grantOption": false,
+    "exactAclPrincipals": ["FUNCTION_OWNER", "SIGNED_INDEPENDENT_READER"],
+    "deniedRuntimeRoles": [
+      "PUBLIC",
+      "ORDINARY_PLAYER",
+      "PUBLISHER",
+      "INSTALLER"
+    ],
+    "authorizationAndProof": "READER_IDENTITY_AND_BROKER_DIGEST_BOUND_BY_SIGNED_OPERATION; EXACT_ACL_VERIFIED_DURING_INSTALL_RETRY_AND_INDEPENDENT_AUDIT",
+    "permitAndImport": "EXISTING_SEPARATELY_ENROLLED_PUBLISHER_ONLY",
+    "inspector": "INDEPENDENT_READ_ONLY_IDENTITY_WITHOUT_WRITE_OR_ADMIN",
+    "productionAclEvidence": null
+  },
+  "verification": {
+    "isolatedReceiptChecks": {
+      "fresh": "284e390c4558ab6e5c10f45c634b6715378668426a3c55faf4de74a3b3f45aea",
+      "legacy": "17b38b87d6ee73359c7361b117f791982d1e801a7cdfa073c1572f9b45158b96"
+    },
+    "existingWorldCheckNames": [
+      "P0 governance evidence",
+      "Season 1 forward release inventory",
+      "replay",
+      "import-readback",
+      "contracts-and-clients",
+      "registered-node-image",
+      "Disposable PostgreSQL V09/V10 evidence",
+      "Isolated official pnpm check"
+    ],
+    "receiptCheck": {
+      "name": "Season 1 protected receipt execution",
+      "workflow": ".github/workflows/season1-receipt-execution.yml",
+      "workflowSha256": "e3928459a6ec58113fba95ec75f81ed532dc1511e296d0ad728a8f305b76dc1b",
+      "requiredOnFinalHeadBeforeReview": true
+    }
+  },
+  "binding": {
+    "worldPullRequest": null,
+    "reviewedHead": null,
+    "exactScopeSha256": null,
+    "nativeReview": null,
+    "worldMerge": null,
+    "osRelease": null,
+    "signedInstall": null,
+    "signedImport": null,
+    "targetH0": null,
+    "roleBindings": null,
+    "independentProductionReceipt": null
+  }
+}

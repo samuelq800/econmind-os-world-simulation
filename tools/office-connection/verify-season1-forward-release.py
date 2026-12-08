@@ -17,6 +17,17 @@ PREFIX = "docs/reports/world-connection/"
 DRAFT = PREFIX + "season1-forward-release/"
 MANIFEST = DRAFT + "inventory.json"
 REVIEW_SCOPE = DRAFT + "scope-draft.json"
+RECEIPT_MANIFEST = DRAFT + "receipt-release-inventory.json"
+RECEIPT_MANIFEST_SHA256 = "909d5be7ae91790250f9e3d2ccf9663bfe1c50b57069e0ed8aa989992d6f8ab1"
+RECEIPT_SCOPE_SHA256 = "25a5a6817bcc077bf10c8a07684bfb5e3fa3f18839b1cabd6d09aa82563301eb"
+RECEIPT_REVIEW_PR = 232
+RECEIPT_CHECK = "Season 1 protected receipt execution"
+RECEIPT_WORKFLOW = ".github/workflows/season1-receipt-execution.yml"
+THREE_SQL_HEAD = "7c1cecc705eb4318e5fe6d48be09fe455b0898df"
+THREE_SQL_SCOPE = "docs/governance/forward-corrections/230.json"
+RECEIPT_GOVERNANCE_BASE = "b577013b13febc180b0ddcac0852f52a3ead2b0e"
+RECEIPT_ADDENDUM = "docs/architecture/decisions/ADR-21-season1-approval-addendum.md"
+RECEIPT_ADDENDUM_SHA256 = "0639785889548d3bb3d166a85a6ab0587a7d357c49fac115aea35ee99dfeaf7e"
 PREDECESSOR_225 = "cae769364a71825c339b165550cdbfa5d69ea2bf"
 PREDECESSOR_SCOPE_225 = "docs/governance/forward-corrections/225.json"
 PREDECESSOR_SCOPE_SHA256 = "cb63c64954acb08b24a52cfedc67e1dfd540db32d37dd7b4c3b456c78790e0e7"
@@ -29,6 +40,11 @@ REVIEW_HISTORY_226 = DRAFT + "review-history-226.json"
 REVIEW_HISTORY_226_SHA256 = "de884c62ec3a519d6463be4c95a9f1d005ba1397cfbcc1af121c9f295254ffea"
 CANDIDATE_CI = ".github/workflows/season1-adr21-conversion-review.yml"
 CANDIDATE_CI_SHA256 = "42ec6f9da2715528ab6af422a61b5eae5e58ed3b6f4b9593b6db48e773d3d623"
+PREDECESSOR_229 = "a928581cf08d5d25acf2cf2a8247a0d7d825960f"
+PREDECESSOR_SCOPE_229 = "docs/governance/forward-corrections/229.json"
+PREDECESSOR_SCOPE_229_SHA256 = "7fb7aed6fcaa7ab90312993d44acdf162919432086ac461985f4ba63b16242b2"
+REVIEW_HISTORY_229 = "docs/reports/world-connection/season1-forward-release/review-history-229.json"
+REVIEW_HISTORY_229_SHA256 = "c83fc35cce8809709e2059ecfde914db961740c8213e926561328ff787b616b9"
 CONVERSION = PREFIX + "season1-adr21-conversion/review-package/"
 RAW = PREFIX + "season1-opening-data-490/opening-data.jsonl"
 OUTPUT = CONVERSION + "season1-production-simulation.jsonl"
@@ -37,6 +53,8 @@ SQL = [
     "database/proposals/runtime-admission-publication.sql",
     "database/proposals/season1-opening-simulation-source.sql",
 ]
+RECEIPT_SQL = "database/proposals/season1-opening-simulation-receipt.sql"
+RECEIPT_SQL_SHA256 = "9d324f142d3b0f7abc2583162c758af033ddee858950d3cc777699179862fc6e"
 CATEGORIES = (
     "countryAllocationAndSeats",
     "facilityOperations",
@@ -158,11 +176,14 @@ def data_evidence(revision):
     }
 
 
-def sql_evidence(revision):
+def sql_evidence(revision, *, receipt=False):
     steps, bodies = [], []
-    for path in SQL:
-        identical(revision, path)
+    for path in [*SQL, RECEIPT_SQL] if receipt else SQL:
         source = at(revision, path)
+        if path == RECEIPT_SQL:
+            require(sha256(source) == RECEIPT_SQL_SHA256, "receipt SQL changed")
+        else:
+            identical(revision, path)
         wrapper = re.fullmatch(rb"((?:--[^\n]*\n)*)begin;\n([\s\S]*)commit;\n", source)
         body = wrapper[1] + wrapper[2] if wrapper else source
         require(bool(wrapper) == (path != SQL[0]), f"unexpected transaction boundary: {path}")
@@ -180,7 +201,11 @@ def sql_evidence(revision):
             "permissionStatements": [statement for _, statement in statements],
         })
     transaction = sha256(b"\n".join(bodies))
-    require(transaction == "85cca4791069bd8280c2fa5f9d2bd0a86adcd19c36eff6dce98db58f9f56f04b",
+    expected = (
+        "0e9d5ad13808cd31c8b52a5de9b023cd1bc4cad6af71458b48ce78ecd5ec6b6e"
+        if receipt else "85cca4791069bd8280c2fa5f9d2bd0a86adcd19c36eff6dce98db58f9f56f04b"
+    )
+    require(transaction == expected,
             "ordered SQL transaction changed")
     return {
         "migrationBaselineSha256": sha256(at(revision, "database/migrations/manifest.json")),
@@ -310,6 +335,23 @@ def check_review_scope(revision, report, manifest_bytes, review_pr):
                 "preserved #226 scope or evidence changed",
             )
             scope = preview_correction_scope(scope)
+        if review_pr >= 230:
+            git("merge-base", "--is-ancestor", PREDECESSOR_229, revision)
+            require(
+                sha256(at(revision, PREDECESSOR_SCOPE_229)) == PREDECESSOR_SCOPE_229_SHA256
+                and sha256(at(revision, REVIEW_HISTORY_229)) == REVIEW_HISTORY_229_SHA256,
+                "preserved #229 scope or evidence changed",
+            )
+            legacy = json.loads(at(revision, REVIEW_SCOPE))
+            scope = {
+                **legacy,
+                "implementation": [
+                    *scope["implementation"],
+                    f"{PREDECESSOR_SCOPE_229} sha256:{PREDECESSOR_SCOPE_229_SHA256}",
+                    f"{REVIEW_HISTORY_229} sha256:{REVIEW_HISTORY_229_SHA256}",
+                    "Restore #222 as the canonical data provenance accepted by OS; retain the later invalid releases as immutable review history and permit the repository owner to act as the independent reviewer of this Season 1 successor.",
+                ],
+            }
         numbered_scope = f"docs/governance/forward-corrections/{review_pr}.json"
         require(
             json.loads(at(revision, numbered_scope)) == scope,
@@ -317,13 +359,110 @@ def check_review_scope(revision, report, manifest_bytes, review_pr):
         )
 
 
+def verify_receipt_inventory(revision, review_pr=None):
+    require(re.fullmatch("[a-f0-9]{40}", revision), "provide the full candidate commit")
+    require(review_pr is None or review_pr == RECEIPT_REVIEW_PR, "the receipt scope is bound to PR #232")
+    git("merge-base", "--is-ancestor", RECEIPT_GOVERNANCE_BASE, revision)
+    require(sha256(at(revision, RECEIPT_ADDENDUM)) == RECEIPT_ADDENDUM_SHA256,
+            "the merged ADR-21 addendum changed")
+    manifest_bytes = at(revision, RECEIPT_MANIFEST)
+    require(sha256(manifest_bytes) == RECEIPT_MANIFEST_SHA256, "receipt review lock changed")
+    manifest = json.loads(manifest_bytes)
+    receipt_check = manifest["verification"]["receiptCheck"]
+    require(receipt_check["workflow"] == RECEIPT_WORKFLOW
+            and receipt_check["name"] == RECEIPT_CHECK
+            and sha256(at(revision, RECEIPT_WORKFLOW)) == receipt_check["workflowSha256"],
+            "protected receipt workflow changed")
+
+    # Preserve the old release record and verify its original scope on the old head.
+    git("merge-base", "--is-ancestor", THREE_SQL_HEAD, revision)
+    original_report = inventory(THREE_SQL_HEAD)
+    original_manifest = at(THREE_SQL_HEAD, MANIFEST)
+    require(json.loads(original_manifest) == json.loads(json.dumps(original_report)),
+            "original three-SQL inventory diverged")
+    check_review_scope(THREE_SQL_HEAD, original_report, original_manifest, 230)
+    original_scope = at(THREE_SQL_HEAD, THREE_SQL_SCOPE)
+    require(sha256(original_scope) == manifest["world"]["priorThreeSqlScopeSha256"],
+            "original three-SQL scope differs from the lock")
+    for path in (MANIFEST, REVIEW_SCOPE, THREE_SQL_SCOPE, REVIEW_HISTORY, REVIEW_HISTORY_226,
+                 REVIEW_HISTORY_229, PREDECESSOR_SCOPE_225, PREDECESSOR_SCOPE_226,
+                 PREDECESSOR_SCOPE_229, CANDIDATE_CI):
+        require(git_id(revision, path) == git_id(THREE_SQL_HEAD, path), f"preserved evidence changed: {path}")
+
+    locked_objects = manifest["world"]["runtimeAndBuildGitObjects"]
+    require(set(locked_objects) == set(OBJECTS), "missing runtime or build object")
+    for path, identity in locked_objects.items():
+        require(git_id(revision, path) == identity, f"receipt runtime or build object changed: {path}")
+    receipt_diff = manifest["world"]["receiptDiff"]
+    for entry in receipt_diff:
+        require(sha256(at(revision, entry["path"])) == entry["sha256"],
+                f"reviewed receipt file changed: {entry['path']}")
+    receipt_paths = {entry["path"] for entry in receipt_diff}
+    for path in historical_paths():
+        if path not in receipt_paths:
+            require(git_id(revision, path) == git_id(THREE_SQL_HEAD, path), f"original implementation changed: {path}")
+
+    data = data_evidence(revision)
+    require(data["expectedIndependentKeyHashSha256"] == manifest["data"]["expectedReadbackSha256"],
+            "receipt readback keys changed")
+    database = sql_evidence(revision, receipt=True)
+    require(database["migrationBaselineSha256"] == manifest["database"]["baselineManifestSha256"]
+            and database["orderedTransactionSha256"] == manifest["database"]["freshTransactionSha256"],
+            "receipt migration baseline or transaction changed")
+    for order, (step, locked) in enumerate(zip(database["orderedProposals"],
+                                               manifest["database"]["orderedSql"], strict=True), 24):
+        require(locked["releaseOrder"] == order
+                and all(step[field] == locked[field] for field in ("path", "sourceSha256"))
+                and step["transactionBodySha256"] == locked["bodySha256"]
+                and [" ".join(line.split()) for line in step["permissionStatements"]] == locked["permissionStatements"],
+                f"receipt migration or static permission scope changed at order {order}")
+
+    scope_sha = None
+    if review_pr is not None:
+        scope_bytes = at(revision, f"docs/governance/forward-corrections/{review_pr}.json")
+        scope = json.loads(scope_bytes)
+        original = json.loads(original_scope)
+        receipt_sections = ("implementation", "sql", "data_digests", "permission_diff")
+        preserve = original.keys() - {*receipt_sections, "required_checks"}
+        require(scope.keys() == original.keys() and all(scope[key] == original[key] for key in preserve),
+                "numbered receipt scope changes original provenance")
+        reference = f"{RECEIPT_MANIFEST} sha256:{RECEIPT_MANIFEST_SHA256}"
+        require(all(isinstance(scope[group], list) and reference in scope[group] for group in receipt_sections)
+                and scope["implementation"][:len(original["implementation"])] == original["implementation"],
+                "numbered receipt scope omits its lock or original implementation evidence")
+        require(scope["required_checks"] == [*original["required_checks"], RECEIPT_CHECK],
+                "numbered receipt scope omits applicable checks")
+        scope_sha = sha256(scope_bytes)
+        require(scope_sha == RECEIPT_SCOPE_SHA256, "numbered receipt scope bytes changed")
+
+    return {
+        "status": "VERIFIED_NUMBERED_RECEIPT_INVENTORY_ONLY" if review_pr else "VERIFIED_LOCAL_RECEIPT_PREVIEW_ONLY",
+        "candidate": revision,
+        "manifestSha256": RECEIPT_MANIFEST_SHA256,
+        "numberedScopeSha256": scope_sha,
+        "records": data["keyCount"],
+        "orderedSql": len(database["orderedProposals"]),
+        "permissionStatements": sum(len(step["permissionStatements"]) for step in database["orderedProposals"]),
+        "expectedIndependentKeyHashSha256": data["expectedIndependentKeyHashSha256"],
+        "requiredReceiptCheck": RECEIPT_CHECK,
+        "productionAuthorized": False,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("revision", help="full immutable World Git commit")
     parser.add_argument("--print-draft", action="store_true", help="print proposed inventory; diagnostic only")
-    parser.add_argument("--review-pr", type=int, help="require the exact numbered review scope")
+    review = parser.add_mutually_exclusive_group()
+    review.add_argument("--review-pr", type=int, help="require the exact numbered review scope")
+    review.add_argument("--receipt-preview", action="store_true", help="validate receipt inputs without a numbered scope")
     args = parser.parse_args()
     try:
+        if args.receipt_preview or (args.review_pr is not None and args.review_pr > 230
+                                    and git("ls-tree", args.revision, "--", RECEIPT_MANIFEST)):
+            require(not args.print_draft, "receipt inventory is already frozen")
+            print(json.dumps(verify_receipt_inventory(args.revision, args.review_pr)))
+            return
         report = inventory(args.revision)
         serialized = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode()
         if args.print_draft:

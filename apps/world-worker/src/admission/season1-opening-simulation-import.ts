@@ -100,9 +100,14 @@ function releaseBinding(bytes: string) {
   };
 }
 
-export async function readSeason1SimulationFrom(snapshot: SqlExecutor) {
+export async function readSeason1SimulationFrom(
+  snapshot: SqlExecutor,
+  expectedBatchId?: string,
+) {
   const { rows } = await snapshot.query(
-    'select * from world_v2.read_season1_simulation_source($1)',
+    expectedBatchId === undefined
+      ? 'select * from world_v2.read_season1_simulation_source($1)'
+      : 'select * from world_v2.read_season1_simulation_receipt($1)',
     [SEASON1_SIMULATION_WORLD],
   );
   const row = rows[0];
@@ -133,6 +138,17 @@ export async function readSeason1SimulationFrom(snapshot: SqlExecutor) {
     )
   )
     throw Error('SEASON1_SIMULATION_INDEPENDENT_READBACK_INCOMPLETE');
+  const writtenAt = row.written_at;
+  if (
+    expectedBatchId !== undefined &&
+    (!referencePattern.test(expectedBatchId) ||
+      row.batch_id !== expectedBatchId ||
+      (writtenAt !== null &&
+        (typeof writtenAt !== 'string' ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u.test(writtenAt) ||
+          !Number.isFinite(Date.parse(writtenAt)))))
+  )
+    throw Error('SEASON1_SIMULATION_INDEPENDENT_BATCH_RECEIPT_MISMATCH');
   return {
     releaseManifestSha256: row.release_manifest_sha256,
     targetSha256: row.target_sha256,
@@ -140,6 +156,9 @@ export async function readSeason1SimulationFrom(snapshot: SqlExecutor) {
     eventSequence: row.event_sequence,
     admitted: row.admitted,
     records: row.records as readonly (readonly [string, string])[],
+    ...(expectedBatchId === undefined
+      ? {}
+      : { batchId: expectedBatchId, writtenAt: writtenAt as string | null }),
   };
 }
 
@@ -148,7 +167,7 @@ export async function readSeason1SimulationFrom(snapshot: SqlExecutor) {
  * The transport never retries an uncertain commit. Use the independent reader.
  */
 export function createSeason1SimulationImport(input: {
-  readonly publisher: SqlDatabase;
+  readonly publisher?: SqlDatabase;
   readonly reader: SqlDatabase;
   readonly trustedKeys: ReadonlyMap<
     string,
@@ -169,6 +188,7 @@ export function createSeason1SimulationImport(input: {
 
   return Object.freeze({
     async importSource(reference: string) {
+      if (!publisher) throw Error('SEASON1_SIMULATION_PUBLISHER_UNAVAILABLE');
       if (!referencePattern.test(reference))
         throw Error('SEASON1_SIMULATION_REFERENCE_INVALID');
       return publisher.transaction(async (tx) => {
@@ -237,12 +257,12 @@ export function createSeason1SimulationImport(input: {
       });
     },
 
-    async readback() {
+    async readback(expectedBatchId?: string) {
       return reader.transaction(async (tx) => {
         await tx.query(
           'set transaction isolation level repeatable read read only',
         );
-        const result = await readSeason1SimulationFrom(tx);
+        const result = await readSeason1SimulationFrom(tx, expectedBatchId);
         if (
           result.releaseManifestSha256 !== binding.releaseManifestSha256 ||
           result.targetSha256 !== binding.targetSha256 ||
