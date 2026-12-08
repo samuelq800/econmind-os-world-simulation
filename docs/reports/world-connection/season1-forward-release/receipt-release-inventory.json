@@ -114,12 +114,8 @@
         "path": "database/proposals/runtime-admission-publication.sql",
         "sourceSha256": "d4b927c8562175a625c9548cc519608a1038c4d08377d95debb95d1906cf0ced",
         "bodySha256": "0a82a9aa7e8659910f96ca73321f75133534f76c0ac4a7b4637b5df349c30eb0",
-        "dependencies": [
-          "runtime-read-binding-storage"
-        ],
-        "baselineDependencies": [
-          "0002_world_v2_command_event_ledger"
-        ],
+        "dependencies": ["runtime-read-binding-storage"],
+        "baselineDependencies": ["0002_world_v2_command_event_ledger"],
         "sourceTransactionWrapper": true,
         "releaseOrder": 25,
         "permissionStatements": [
@@ -163,9 +159,7 @@
           "runtime-read-binding-storage",
           "runtime-admission-publication"
         ],
-        "baselineDependencies": [
-          "0016_world_v2_opening_seed"
-        ],
+        "baselineDependencies": ["0016_world_v2_opening_seed"],
         "sourceTransactionWrapper": true,
         "releaseOrder": 26,
         "permissionStatements": [
@@ -203,12 +197,8 @@
         "path": "database/proposals/season1-opening-simulation-receipt.sql",
         "sourceSha256": "9d324f142d3b0f7abc2583162c758af033ddee858950d3cc777699179862fc6e",
         "bodySha256": "061f49c82dfc127a39aa3f1dce8967025677eaeafc593b1e2e2e72b9fc4176b6",
-        "dependencies": [
-          "season1-opening-simulation-source"
-        ],
-        "baselineDependencies": [
-          "0016_world_v2_opening_seed"
-        ],
+        "dependencies": ["season1-opening-simulation-source"],
+        "baselineDependencies": ["0016_world_v2_opening_seed"],
         "sourceTransactionWrapper": true,
         "releaseOrder": 27,
         "permissionStatements": [
@@ -228,10 +218,7 @@
     "receiptReaderEnrollment": "SIGNED_INSTALL_BROKER_GRANT_SAME_TRANSACTION",
     "exactReaderExecute": "world_v2.read_season1_simulation_receipt(text)",
     "grantOption": false,
-    "exactAclPrincipals": [
-      "FUNCTION_OWNER",
-      "SIGNED_INDEPENDENT_READER"
-    ],
+    "exactAclPrincipals": ["FUNCTION_OWNER", "SIGNED_INDEPENDENT_READER"],
     "deniedRuntimeRoles": [
       "PUBLIC",
       "ORDINARY_PLAYER",
