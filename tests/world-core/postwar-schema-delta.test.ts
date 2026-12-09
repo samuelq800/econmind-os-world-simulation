@@ -102,6 +102,7 @@ const EXPECTED_NON_CLOCK_PROPOSALS = Object.freeze([
   'postwar-social-startup-seed-header.sql',
   'runtime-admission-publication.sql',
   'runtime-read-binding-storage.sql',
+  'season1-fixed-h0-initialization.sql',
   'season1-opening-simulation-receipt.sql',
   'season1-opening-simulation-source.sql',
   'social-intake-authorization.sql',
@@ -404,7 +405,7 @@ describe('unapproved postwar schema delta package boundary', () => {
       )
       .sort();
     expect(selected).toEqual([...EXPECTED_NON_CLOCK_PROPOSALS].sort());
-    expect(selected).toHaveLength(96);
+    expect(selected).toHaveLength(97);
     for (const name of [
       ...EXCLUDED_CLOCK_PROPOSALS,
       ...COMPANION_SEASON_PROPOSALS,
@@ -421,6 +422,7 @@ describe('unapproved postwar schema delta package boundary', () => {
     }
   });
   it.each([
+    'season1-fixed-h0-initialization.sql',
     'season1-opening-simulation-source.sql',
     'season1-opening-simulation-receipt.sql',
   ])('keeps %s outside the registered migration chain', async (proposal) => {
