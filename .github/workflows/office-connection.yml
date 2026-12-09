@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/office-connection.yml
+      - database/proposals/season1-490-forward/**
       - deploy/registered-node/**
       - pnpm-lock.yaml
       - apps/world-api/src/registered-main.ts
