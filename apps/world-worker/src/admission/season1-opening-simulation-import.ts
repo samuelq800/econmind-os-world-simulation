@@ -162,6 +162,106 @@ export async function readSeason1SimulationFrom(
   };
 }
 
+type TrustedPermitKeys = ReadonlyMap<
+  string,
+  Readonly<{ ownerIdentity: string; publicKey: KeyObject }>
+>;
+
+type SignedPermit = Readonly<{
+  canonical_authorization: string;
+  signature_base64url: string;
+}>;
+
+function verifyBoundPermit(
+  row: SignedPermit | undefined,
+  reference: string,
+  binding: ReturnType<typeof releaseBinding>,
+  trustedKeys: TrustedPermitKeys,
+) {
+  if (
+    !row ||
+    typeof row.canonical_authorization !== 'string' ||
+    typeof row.signature_base64url !== 'string' ||
+    Buffer.byteLength(row.canonical_authorization) > 16384
+  )
+    throw Error('SEASON1_SIMULATION_PERMIT_INVALID');
+  const bytes = row.canonical_authorization;
+  const claims = record(JSON.parse(bytes));
+  const signer =
+    typeof claims.keyId === 'string'
+      ? trustedKeys.get(claims.keyId)
+      : undefined;
+  const signature = Buffer.from(row.signature_base64url, 'base64url');
+  if (
+    canonicalSerialize(claims) !== bytes ||
+    Object.keys(claims).length !== 16 ||
+    claims.schemaVersion !== 'season1-simulation-import-authorization-v1' ||
+    claims.purpose !== importPurpose ||
+    claims.reference !== reference ||
+    claims.worldId !== SEASON1_SIMULATION_WORLD ||
+    claims.seedId !== seedId ||
+    claims.seedFingerprint !== seedFingerprint ||
+    claims.conversionManifestSha256 !== conversionSha ||
+    claims.dataSha256 !== dataSha ||
+    Object.entries(binding).some(([field, value]) => claims[field] !== value)
+  )
+    throw Error('SEASON1_SIMULATION_PERMIT_INVALID');
+  const issuedAt = openingPublicationTimestamp(claims.issuedAtReal);
+  const expiresAt = openingPublicationTimestamp(claims.expiresAtReal);
+  if (
+    issuedAt >= expiresAt ||
+    !signer ||
+    signer.ownerIdentity !== claims.ownerIdentity ||
+    signer.publicKey.type !== 'public' ||
+    signer.publicKey.asymmetricKeyType !== 'ed25519' ||
+    signature.length !== 64 ||
+    signature.toString('base64url') !== row.signature_base64url ||
+    !verify(
+      null,
+      Buffer.from(SEASON1_SIMULATION_IMPORT_SIGNATURE_DOMAIN + bytes),
+      signer.publicKey,
+      signature,
+    )
+  )
+    throw Error('SEASON1_SIMULATION_PERMIT_INVALID');
+  return {
+    reference,
+    releaseManifestSha256: binding.releaseManifestSha256,
+    targetSha256: binding.targetSha256,
+    canonicalAuthorizationSha256: hash(bytes),
+    issuedAt,
+    expiresAt,
+  };
+}
+
+/** Offline enrollment check for a protected host with an already approved
+ * release manifest and trusted issuer keys. The database still enforces its
+ * own wall-clock window and revocation under the write lock.
+ */
+export function verifySeason1SimulationPermitForEnrollment(input: {
+  readonly reference: string;
+  readonly releaseManifest: string;
+  readonly permit: SignedPermit;
+  readonly trustedKeys: TrustedPermitKeys;
+  readonly observedAt: string;
+}) {
+  if (
+    typeof input.reference !== 'string' ||
+    !referencePattern.test(input.reference)
+  )
+    throw Error('SEASON1_SIMULATION_REFERENCE_INVALID');
+  const result = verifyBoundPermit(
+    input.permit,
+    input.reference,
+    releaseBinding(input.releaseManifest),
+    input.trustedKeys,
+  );
+  const observedAt = openingPublicationTimestamp(input.observedAt);
+  if (observedAt < result.issuedAt || observedAt >= result.expiresAt)
+    throw Error('SEASON1_SIMULATION_PERMIT_OUTSIDE_WINDOW');
+  return result;
+}
+
 /** Constructed by the protected release host, never from HTTP or user input.
  * Database ACLs and the locked permit independently enforce the write boundary.
  * The transport never retries an uncertain commit. Use the independent reader.
@@ -169,10 +269,7 @@ export async function readSeason1SimulationFrom(
 export function createSeason1SimulationImport(input: {
   readonly publisher?: SqlDatabase;
   readonly reader: SqlDatabase;
-  readonly trustedKeys: ReadonlyMap<
-    string,
-    Readonly<{ ownerIdentity: string; publicKey: KeyObject }>
-  >;
+  readonly trustedKeys: TrustedPermitKeys;
   readonly releaseManifest: string;
   readonly conversionManifest: string;
   readonly simulationJsonl: string;
@@ -198,54 +295,17 @@ export function createSeason1SimulationImport(input: {
         }>('select * from world_v2.read_season1_simulation_permit($1)', [
           reference,
         ]);
-        const row = permit.rows[0];
-        if (
-          permit.rows.length !== 1 ||
-          !row ||
-          Buffer.byteLength(row.canonical_authorization) > 16384
-        )
+        if (permit.rows.length !== 1)
           throw Error('SEASON1_SIMULATION_PERMIT_INVALID');
-        const bytes = row.canonical_authorization;
-        const claims = record(JSON.parse(bytes));
-        const signer =
-          typeof claims.keyId === 'string'
-            ? trustedKeys.get(claims.keyId)
-            : undefined;
-        const signature = Buffer.from(row.signature_base64url, 'base64url');
-        if (
-          canonicalSerialize(claims) !== bytes ||
-          Object.keys(claims).length !== 16 ||
-          claims.schemaVersion !==
-            'season1-simulation-import-authorization-v1' ||
-          claims.purpose !== importPurpose ||
-          claims.reference !== reference ||
-          claims.worldId !== SEASON1_SIMULATION_WORLD ||
-          claims.seedId !== seedId ||
-          claims.seedFingerprint !== seedFingerprint ||
-          claims.conversionManifestSha256 !== conversionSha ||
-          claims.dataSha256 !== dataSha ||
-          Object.entries(binding).some(
-            ([field, value]) => claims[field] !== value,
-          ) ||
-          openingPublicationTimestamp(claims.issuedAtReal) >=
-            openingPublicationTimestamp(claims.expiresAtReal) ||
-          !signer ||
-          signer.ownerIdentity !== claims.ownerIdentity ||
-          signer.publicKey.type !== 'public' ||
-          signer.publicKey.asymmetricKeyType !== 'ed25519' ||
-          signature.length !== 64 ||
-          signature.toString('base64url') !== row.signature_base64url ||
-          !verify(
-            null,
-            Buffer.from(SEASON1_SIMULATION_IMPORT_SIGNATURE_DOMAIN + bytes),
-            signer.publicKey,
-            signature,
-          )
-        )
-          throw Error('SEASON1_SIMULATION_PERMIT_INVALID');
+        const { canonicalAuthorizationSha256 } = verifyBoundPermit(
+          permit.rows[0],
+          reference,
+          binding,
+          trustedKeys,
+        );
         const { rows } = await tx.query<{ disposition: string }>(
           'select world_v2.import_season1_simulation_source($1, $2, $3) as disposition',
-          [reference, hash(bytes), simulationJsonl],
+          [reference, canonicalAuthorizationSha256, simulationJsonl],
         );
         const result = rows[0]?.disposition;
         if (

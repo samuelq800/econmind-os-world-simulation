@@ -510,7 +510,8 @@ export class OfficialOpeningAdmissionPublicationService {
         await source.query<Row>(`select current_user as role_name, session_user as session_role,
         current_setting('role') as role_override,
         current_setting('transaction_read_only') as read_only,r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,r.rolreplication,
-        exists(select 1 from pg_roles p where p.rolname in ('anon','authenticated','service_role','postgres','supabase_admin','supabase_auth_admin','world_v2_admission_owner','world_v2_admission_release')
+        exists(select 1 from pg_roles p where p.rolname in ('anon','authenticated','service_role','postgres','supabase_admin','supabase_auth_admin','world_v2_admission_owner','world_v2_admission_release',
+          'world_v2_season1_490_owner','world_v2_season1_490_release','world_v2_season1_490_bootstrap')
           and pg_has_role(current_user,p.oid,'MEMBER')) as forbidden_member,
         (has_schema_privilege(current_user,'world_v2','CREATE') or exists(select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace
           where n.nspname='world_v2' and c.relkind in ('r','p') and

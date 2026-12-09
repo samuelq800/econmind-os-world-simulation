@@ -421,63 +421,72 @@ describe('unapproved postwar schema delta package boundary', () => {
       );
     }
   });
-  it('rejects the fixed H0 companion in the ordinary schema classifier', async () => {
+  it.each([
+    'season1-fixed-h0-initialization.sql',
+    'season1-490-forward/install.sql',
+  ])('rejects %s in the ordinary schema classifier', async (proposal) => {
     const bytes = await readFile(
-      new URL(
-        '../../database/proposals/season1-fixed-h0-initialization.sql',
-        import.meta.url,
-      ),
+      new URL(`../../database/proposals/${proposal}`, import.meta.url),
     );
     expect(() => classifyDeltaTransaction(bytes)).toThrow(
       'DESTRUCTIVE_CREDENTIAL_OR_NONTRANSACTIONAL_SQL_DENIED',
     );
   });
   it.each([
-    'season1-fixed-h0-initialization.sql',
-    'season1-opening-simulation-source.sql',
-    'season1-opening-simulation-receipt.sql',
-  ])('keeps %s outside the registered migration chain', async (proposal) => {
-    const proposalPath = `database/proposals/${proposal}`;
-    const proposalBytes = await readFile(
-      new URL(`../../${proposalPath}`, import.meta.url),
-    );
-    const manifest = JSON.parse(
-      await readFile(
-        new URL('../../database/migrations/manifest.json', import.meta.url),
-        'utf8',
-      ),
-    );
-    expect(
-      manifest.migrations.some(
-        (migration: { path: string; sha256: string }) =>
-          migration.path === proposalPath ||
-          migration.sha256 === sha(proposalBytes),
-      ),
-    ).toBe(false);
-    const registration = {
-      ...manifest.migrations[0],
-      migration_id: '0024_world_v2_season1_simulation_source',
-      path: proposalPath,
-      sha256: sha(proposalBytes),
-    };
-    const validation = validateMigrationManifest(
-      { ...manifest, migrations: [registration] },
-      new Map([[proposalPath, proposalBytes]]),
-      new Map([
-        [
-          `${registration.artifact_source_commit}:${proposalPath}`,
-          {
-            commitExists: true,
-            pathExists: true,
-            bytes: proposalBytes,
-          },
-        ],
-      ]),
-    );
-    expect(validation.violations).toEqual([
-      'UNAUTHORIZED_MIGRATION_PATH:0024_world_v2_season1_simulation_source',
-    ]);
-  });
+    ['season1-fixed-h0-initialization.sql', []],
+    ['season1-opening-simulation-source.sql', []],
+    ['season1-opening-simulation-receipt.sql', []],
+    [
+      'season1-490-forward/install.sql',
+      ['SHARED_SCHEMA_REFERENCE:0024_world_v2_season1_simulation_source'],
+    ],
+  ] as const)(
+    'keeps %s outside the registered migration chain',
+    async (proposal, extraViolations) => {
+      const proposalPath = `database/proposals/${proposal}`;
+      const proposalBytes = await readFile(
+        new URL(`../../${proposalPath}`, import.meta.url),
+      );
+      const manifest = JSON.parse(
+        await readFile(
+          new URL('../../database/migrations/manifest.json', import.meta.url),
+          'utf8',
+        ),
+      );
+      expect(manifest.migrations).toHaveLength(23);
+      expect(
+        manifest.migrations.some(
+          (migration: { path: string; sha256: string }) =>
+            migration.path === proposalPath ||
+            migration.sha256 === sha(proposalBytes),
+        ),
+      ).toBe(false);
+      const registration = {
+        ...manifest.migrations[0],
+        migration_id: '0024_world_v2_season1_simulation_source',
+        path: proposalPath,
+        sha256: sha(proposalBytes),
+      };
+      const validation = validateMigrationManifest(
+        { ...manifest, migrations: [registration] },
+        new Map([[proposalPath, proposalBytes]]),
+        new Map([
+          [
+            `${registration.artifact_source_commit}:${proposalPath}`,
+            {
+              commitExists: true,
+              pathExists: true,
+              bytes: proposalBytes,
+            },
+          ],
+        ]),
+      );
+      expect(validation.violations).toEqual([
+        'UNAUTHORIZED_MIGRATION_PATH:0024_world_v2_season1_simulation_source',
+        ...extraViolations,
+      ]);
+    },
+  );
   it('has no CLI execution/deployment mode and rejects relative paths before reading companion tools', async () => {
     const script = new URL(
       '../../tools/office-connection/postwar-schema-delta.mjs',
