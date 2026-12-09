@@ -54,7 +54,7 @@ const proposal = readFileSync(
 );
 assert.equal(
   hash(proposal),
-  'b0f01897d5227659bea1885ead049f77e7d18ea667484f37b8d326dc7865b08c',
+  'e92e1e00215d0470260fa53b7b460a655ee7503d2f7f72822ce421ebf2dda4e7',
 );
 const seedBytes = readFileSync(seedFile);
 assert.equal(
@@ -86,7 +86,8 @@ const pool = (user) =>
     ssl: false,
     max: 1,
   });
-const admin = pool('postgres');
+const admin = pool('h0_fixture_admin');
+const registrar = pool('postgres');
 const writer = pool('h0_fixture_writer');
 const reader = pool('h0_fixture_reader');
 const other = pool('h0_fixture_other');
@@ -136,7 +137,95 @@ try {
       ledger[index],
     );
   }
-  await admin.query(proposal.toString('utf8'));
+  // Build the frozen baseline with the fixture administrator. Give the actual
+  // provisioning session the narrowly relevant project-registrar capabilities.
+  await admin.query(`
+    create role postgres login createrole nosuperuser nobypassrls;
+    alter schema world_v2 owner to postgres;
+    alter table world_v2.world_head owner to postgres;
+    alter table world_v2.opening_seed owner to postgres;
+    grant select on world_v2.schema_release, world_v2.command_submission,
+      world_v2.authoritative_event, world_v2.world_writer_lease to postgres with grant option;
+    grant execute on function world_v2.reject_authoritative_history_mutation() to postgres;
+    revoke all on function pg_catalog.pg_control_system() from public;
+    grant execute on function pg_catalog.pg_control_system() to postgres`);
+  assert.deepEqual(
+    (
+      await registrar.query(`
+    select rolsuper as superuser, rolcreaterole as create_role,
+      has_function_privilege('pg_catalog.pg_control_system()', 'EXECUTE') as execute,
+      has_function_privilege('pg_catalog.pg_control_system()', 'EXECUTE WITH GRANT OPTION') as delegate
+    from pg_roles where rolname=current_user`)
+    ).rows[0],
+    { superuser: false, create_role: true, execute: true, delegate: false },
+  );
+  const ddl = proposal.toString('utf8');
+  assert(ddl.endsWith('commit;\n'));
+  const pending = async () =>
+    (
+      await admin.query(`
+    select to_regrole('world_v2_h0_bootstrap') is not null as bootstrap,
+      to_regrole('world_v2_season1_h0_owner') is not null as owner,
+      to_regclass('world_v2.season1_h0_ticket') is not null as ticket,
+      to_regprocedure('world_v2.season1_h0_target_sha256()') is not null as helper,
+      exists(select from pg_attribute where attrelid='world_v2.opening_seed'::regclass
+        and attname='season1_h0_manifest_sha256' and not attisdropped) as receipt_column`)
+    ).rows[0];
+  const original = await pending();
+  assert.deepEqual(original, {
+    bootstrap: false,
+    owner: false,
+    ticket: false,
+    helper: false,
+    receipt_column: false,
+  });
+  const fault = ddl.replace(
+    /commit;\n$/u,
+    () => "do $$ begin raise exception 'H0_OWNER_FIXTURE_ABORT'; end $$;\ncommit;\n",
+  );
+  await assert.rejects(registrar.query(fault), /H0_OWNER_FIXTURE_ABORT/u);
+  await registrar.query('rollback');
+  assert.deepEqual(await pending(), original);
+  await registrar.query(ddl);
+  assert.deepEqual(await pending(), {
+    bootstrap: false,
+    owner: true,
+    ticket: true,
+    helper: true,
+    receipt_column: true,
+  });
+  assert.deepEqual(
+    (
+      await admin.query(`
+    select current_database() = 'postgres' as database_matches,
+      not exists(select from pg_auth_members where roleid = 'world_v2_season1_h0_owner'::regrole
+        or member = 'world_v2_season1_h0_owner'::regrole) as no_members,
+      not has_schema_privilege('world_v2_season1_h0_owner','world_v2','CREATE') as no_schema_create,
+      relrowsecurity and relforcerowsecurity as force_rls
+    from pg_class where oid='world_v2.opening_seed'::regclass`)
+    ).rows[0],
+    {
+      database_matches: true,
+      no_members: true,
+      no_schema_create: true,
+      force_rls: true,
+    },
+  );
+  const installed = await pending();
+  const ownerId = (
+    await admin.query("select 'world_v2_season1_h0_owner'::regrole::oid as id")
+  ).rows[0].id;
+  await assert.rejects(registrar.query(ddl), { code: '42710' });
+  await registrar.query('rollback');
+  assert.deepEqual(await pending(), installed);
+  assert.equal(
+    (
+      await admin.query(
+        "select 'world_v2_season1_h0_owner'::regrole::oid as id",
+      )
+    ).rows[0].id,
+    ownerId,
+  );
   await admin.query(`
     create role h0_fixture_writer login;
     create role h0_fixture_reader login;
@@ -151,6 +240,20 @@ try {
       system_identifier::text, current_database(),
       (select oid::text from pg_database where datname = current_database())
     )::text, 'UTF8')), 'hex') as target from pg_control_system()`);
+  assert.equal(
+    (
+      await registrar.query(
+        'select world_v2.season1_h0_target_sha256() as digest',
+      )
+    ).rows[0].digest,
+    target,
+  );
+  for (const runtime of [writer, reader, other]) {
+    await assert.rejects(
+      runtime.query('select world_v2.season1_h0_target_sha256()'),
+      { code: '42501' },
+    );
+  }
   await assert.rejects(audit(reader, ticket, target), identityDenied);
   await admin.query(
     `
@@ -268,11 +371,25 @@ try {
     partialDenied,
   );
 
+  // A reserved-name collision must preserve the prior role. Docker discards it.
+  await admin.query('create role world_v2_h0_bootstrap nologin');
+  const reservedId = (
+    await admin.query("select 'world_v2_h0_bootstrap'::regrole::oid as id")
+  ).rows[0].id;
+  await assert.rejects(registrar.query(ddl), { code: '42710' });
+  await registrar.query('rollback');
+  assert.equal(
+    (await admin.query("select 'world_v2_h0_bootstrap'::regrole::oid as id"))
+      .rows[0].id,
+    reservedId,
+  );
   console.log(
-    'Fixed H0: exact 23-entry baseline, atomic initialization, rollback, read-only audit, retry, and 14 rejection cases passed.',
+    'Fixed H0: exact baseline, non-superuser provisioning, zero membership, unchanged target digest, atomic rollback, two preserved collision cases, independent readback and retry passed.',
   );
 } finally {
   await Promise.all(
-    [admin, writer, reader, other].map((connection) => connection.end()),
+    [admin, registrar, writer, reader, other].map((connection) =>
+      connection.end(),
+    ),
   );
 }

@@ -1,9 +1,26 @@
 -- Candidate only. Keep outside the 23-migration release ledger.
 begin;
+-- The single-transaction registrar must be the actual authorized login.
+do $registrar$
+begin
+  if current_user <> session_user or current_setting('role') <> 'none'
+     or not exists (select from pg_catalog.pg_roles where rolname = session_user and rolcreaterole)
+     or not pg_catalog.has_function_privilege('pg_catalog.pg_control_system()', 'EXECUTE')
+  then raise exception 'SEASON1_H0_REGISTRAR_UNVERIFIED'; end if;
+end
+$registrar$;
+
+-- Always CREATE so an already existing role aborts before any DROP is possible.
+set local createrole_self_grant = '';
+create role world_v2_h0_bootstrap nologin createrole nosuperuser nobypassrls
+  nocreatedb noreplication noinherit;
+grant world_v2_h0_bootstrap to session_user with set true, inherit false, admin false;
+set local role world_v2_h0_bootstrap;
 create role world_v2_season1_h0_owner nologin nosuperuser nobypassrls
   nocreatedb nocreaterole noreplication noinherit;
+grant world_v2_season1_h0_owner to session_user with set true, inherit false, admin false;
+reset role;
 grant usage, create on schema world_v2 to world_v2_season1_h0_owner;
-grant execute on function pg_catalog.pg_control_system() to world_v2_season1_h0_owner;
 grant select on world_v2.schema_release, world_v2.world_head, world_v2.opening_seed,
   world_v2.command_submission, world_v2.authoritative_event, world_v2.world_writer_lease
   to world_v2_season1_h0_owner;
@@ -75,10 +92,7 @@ begin
      or not exists (select from pg_roles r where r.rolname = session_user and r.rolcanlogin
        and not (r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication)
        and not exists(select from pg_auth_members m where m.member = r.oid or m.roleid = r.oid))
-     or p_target is distinct from (select encode(sha256(convert_to(jsonb_build_array(
-       system_identifier::text, current_database(),
-       (select oid::text from pg_database where datname=current_database()))::text,'UTF8')),'hex')
-       from pg_control_system() where not pg_is_in_recovery() and inet_server_addr() is not null)
+     or p_target is distinct from world_v2.season1_h0_target_sha256()
   then raise exception 'SEASON1_H0_IDENTITY_OR_TARGET_DENIED'; end if;
 
   select coalesce(jsonb_agg(jsonb_build_array(migration_id, artifact_sha256, source_repo_commit, release_order)
@@ -151,12 +165,73 @@ create function world_v2.audit_season1_h0(p_manifest text, p_target text)
 returns jsonb language sql security definer set search_path = pg_catalog as $$
   select world_v2.season1_h0_state(p_manifest,p_target,false)
 $$;
+revoke all on function world_v2.season1_h0_state(text,text,boolean),
+  world_v2.initialize_season1_h0(text,text,text),world_v2.audit_season1_h0(text,text) from public;
 alter function world_v2.season1_h0_state(text,text,boolean) owner to world_v2_season1_h0_owner;
 alter function world_v2.initialize_season1_h0(text,text,text) owner to world_v2_season1_h0_owner;
 alter function world_v2.audit_season1_h0(text,text) owner to world_v2_season1_h0_owner;
 revoke create on schema world_v2 from world_v2_season1_h0_owner;
-revoke all on function world_v2.season1_h0_state(text,text,boolean),
-  world_v2.initialize_season1_h0(text,text,text),world_v2.audit_season1_h0(text,text) from public;
+
+-- Remove the explicit SET edges as their original grantors. DROP also
+-- removes the implicit ADMIN edge between the fixed owner and its creator.
+set local role world_v2_h0_bootstrap;
+revoke world_v2_season1_h0_owner from session_user;
+reset role;
+revoke world_v2_h0_bootstrap from session_user;
+drop role world_v2_h0_bootstrap;
+
+do $owner$
+begin
+  if pg_catalog.to_regrole('world_v2_h0_bootstrap') is not null
+     or not exists (
+       select from pg_catalog.pg_roles as r
+       where rolname = 'world_v2_season1_h0_owner'
+         and not (r.rolcanlogin or r.rolsuper or r.rolbypassrls or r.rolcreaterole
+           or r.rolcreatedb or r.rolreplication or r.rolinherit)
+         and not pg_catalog.has_schema_privilege(r.oid, 'world_v2', 'CREATE')
+         and not exists (select from pg_catalog.pg_auth_members as m where m.member = r.oid or m.roleid = r.oid)
+     )
+  then raise exception 'SEASON1_H0_OWNER_BOUNDARY_UNVERIFIED'; end if;
+end
+$owner$;
+
+CREATE FUNCTION world_v2.season1_h0_target_sha256() RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $target$
+  SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    pg_catalog.jsonb_build_array(
+      system_identifier::text, pg_catalog.current_database(),
+      (SELECT oid::text FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database())
+    )::text, 'UTF8')), 'hex')
+  FROM pg_catalog.pg_control_system()
+  WHERE NOT pg_catalog.pg_is_in_recovery() AND pg_catalog.inet_server_addr() IS NOT NULL
+$target$;
+
+REVOKE ALL ON FUNCTION world_v2.season1_h0_target_sha256() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION world_v2.season1_h0_target_sha256() TO world_v2_season1_h0_owner;
+
+DO $verify$
+BEGIN
+  IF NOT EXISTS (
+    SELECT FROM pg_catalog.pg_proc AS p
+    JOIN pg_catalog.pg_roles AS grantee ON grantee.rolname = 'world_v2_season1_h0_owner'
+    WHERE p.oid = 'world_v2.season1_h0_target_sha256()'::pg_catalog.regprocedure
+      AND p.proowner = current_user::pg_catalog.regrole
+      AND NOT (grantee.rolcanlogin OR grantee.rolsuper OR grantee.rolbypassrls
+        OR grantee.rolcreaterole OR grantee.rolcreatedb OR grantee.rolreplication)
+      AND NOT EXISTS (
+        SELECT FROM pg_catalog.pg_auth_members AS m
+        WHERE m.member = grantee.oid OR m.roleid = grantee.oid
+      )
+      AND (SELECT count(*) = 2 AND count(*) FILTER (WHERE a.grantee = grantee.oid) = 1
+        AND bool_and(a.grantor = p.proowner AND a.privilege_type = 'EXECUTE'
+          AND (a.grantee = p.proowner OR (a.grantee = grantee.oid AND NOT a.is_grantable)))
+        FROM pg_catalog.aclexplode(p.proacl) AS a)
+  ) THEN
+    RAISE EXCEPTION 'SEASON1_H0_TARGET_HELPER_ACL_UNVERIFIED';
+  END IF;
+END
+$verify$;
+
 -- A reviewed separate enrollment assigns initialize EXECUTE to the writer and
 -- audit EXECUTE to the distinct reader. This candidate grants neither.
 commit;

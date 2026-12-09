@@ -68,6 +68,7 @@ jobs:
           container="world-fixed-h0-review-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           docker run --pull never --rm --detach --name "$container" \
             --label purpose=world-fixed-h0-review --env POSTGRES_HOST_AUTH_METHOD=trust \
+            --env POSTGRES_USER=h0_fixture_admin --env POSTGRES_DB=postgres \
             --publish 127.0.0.1::5432 "$image" >/dev/null
           trap 'docker stop "$container" >/dev/null' EXIT
           docker exec "$container" bash -c \
