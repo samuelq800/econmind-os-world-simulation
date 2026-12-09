@@ -1,0 +1,69 @@
+{
+  "schema_version": "P0_FORWARD_CORRECTION-1",
+  "original_pull_request": 222,
+  "original_merge_commit": "86d258f14aa0da1b6c1237ebcc19f2ac926902ef",
+  "original_merged_at": "2026-12-07T00:01:01Z",
+  "historical_late_approvals": [
+    [
+      6214043761,
+      "2ffc365c161f0f30dd832b056ed1431ce10adf83",
+      "2026-12-07T00:01:28Z"
+    ]
+  ],
+  "implementation": [
+    "Original #222 exact candidate 2ffc365c161f0f30dd832b056ed1431ce10adf83 was merged at 2026-12-07T00:01:01Z. Its one late native approval is retained as history only.",
+    "Predecessor #226 exact candidate dba8f101f437b79c43f26d21bf6d3222ad87da28 merged as 676b61543c266f0eb5bb2d0c10690c7f8d4172bf at 2026-12-07T13:21:45Z. Its native review list is empty.",
+    "This candidate follows the reviewed H0 main 24cf2055582955b52ccbd59c1cb65e6f12758008 and corrects forward installation compatibility. Review covers the full inherited Worker, API and Core boundary, fixed batch validation, protected import, idempotent retry, and independent receipt including batch identifier and database write time.",
+    "This World scope does not register a production identity or approve the separate OS execution and transport.",
+    "apps/world-worker/src/admission/official-opening-admission-publication.ts sha256:6646497eeb0c87ba262a60c21bcda8c002bc05c7f5a6f6758e2cf7354d1e84f1",
+    "apps/world-worker/src/admission/season1-opening-simulation-import.ts sha256:6e1944ea0601e50fefabbe8341797cce5f5cdbea669fc375375e3e00563dc819",
+    "tests/world-core/postwar-schema-delta.test.ts sha256:747f6c6e1bc558e38a9f423703994214df711c3a16835484e0b0397b62373fce",
+    "tests/world-core/season1-simulation-permit-enrollment.test.ts sha256:d575a2f11f2815b3e3f6e3334703f1481fce85565ccab56e49f935fa29e1c002",
+    "tests/support/season1-490-forward-postgres.mjs sha256:eb00cabc189c5bd21f8e926800935524a6c206b41ac23250a1aec382e829d6ac",
+    ".github/workflows/season1-490-forward-installation-review.yml sha256:9e2d362a7ddf6b04f9ad9ba65356b7233eb5b4df0435c7595a07172d845a93cf",
+    ".github/workflows/office-connection.yml sha256:bc7fdcf8c885a226bc00b41b709259ec36da85928ee9054cce02ebbc7cd2a0fa",
+    "docs/reports/world-connection/season1-forward-release/receipt-release-inventory.json sha256:909d5be7ae91790250f9e3d2ccf9663bfe1c50b57069e0ed8aa989992d6f8ab1",
+    "docs/reports/world-connection/season1-forward-release/review-history-225.json sha256:54021efe5a378845b700695c40cb3db196c91c28b4cf6ee5258f3d24795c36b1",
+    "docs/reports/world-connection/season1-forward-release/review-history-226.json sha256:de884c62ec3a519d6463be4c95a9f1d005ba1397cfbcc1af121c9f295254ffea",
+    "docs/reports/world-connection/season1-forward-release/review-history-229.json sha256:c83fc35cce8809709e2059ecfde914db961740c8213e926561328ff787b616b9"
+  ],
+  "sql": [
+    "The existing 23 migrations and four historical proposals retain their bytes and order. The H0 companion and forward installer are excluded from the ordinary migration chain. The forward installer applies its complete fixed transaction only via a separately approved protected registrar against an exact H0 and 23-entry baseline.",
+    "database/migrations/manifest.json sha256:e675bd8bd18ba6c51aeffa674320dba3ac79299b7e12eeef834fe28547f9025e",
+    "database/proposals/season1-fixed-h0-initialization.sql sha256:e92e1e00215d0470260fa53b7b460a655ee7503d2f7f72822ce421ebf2dda4e7",
+    "database/proposals/season1-490-forward/install.sql sha256:62cae5ba9c5506934737630755c9dc6bf5e378deb8f7d43a039c5f0a4a1521ff",
+    "database/proposals/season1-490-forward/manifest.json sha256:62b00f240eeff65d0be793f6a6e23d241eb22345fb90b6b9b7408861c328c36e",
+    "database/proposals/runtime-read-binding-storage.sql sha256:8bb715881ebbe78336d11460306421b136f215f451c0253817b14d3916e7c0fe",
+    "database/proposals/runtime-admission-publication.sql sha256:d4b927c8562175a625c9548cc519608a1038c4d08377d95debb95d1906cf0ced",
+    "database/proposals/season1-opening-simulation-source.sql sha256:2b7b53b8438e07319f2318389aec76a6b9bbf72f09891aa48e956a3202477288",
+    "database/proposals/season1-opening-simulation-receipt.sql sha256:9d324f142d3b0f7abc2583162c758af033ddee858950d3cc777699179862fc6e"
+  ],
+  "data_digests": [
+    "Only the frozen 70-country, seven-category package is eligible. All 490 original and converted keys, their row hashes and historical pending authorization are retained. No seed replacement, World admission, seat activation, or clock start is in scope.",
+    "Fixed World WORLD_POSTWAR_GCU_OPENING_20261029_V1 and seed SEED_POSTWAR_GCU_OPENING_20261029_V1 fingerprint sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a.",
+    "docs/reports/world-connection/season1-opening-data-490/manifest.json sha256:dddb1085a53bf0879f3db883153e51324cbc90f209820a70b788a8ded5aae2f6",
+    "docs/reports/world-connection/season1-adr21-conversion/review-package/season1-production-simulation.jsonl sha256:8c2e002caeab7a59c866e653f29be039bbbd78e2b6f9911658db82c9c39c86ee",
+    "docs/reports/world-connection/season1-adr21-conversion/review-package/conversion-manifest.json sha256:06dbb3b13868528689be1a1918b68fd5f51eacb85697c204cfbb9eea522219b4"
+  ],
+  "permission_diff": [
+    "Review the full ACL, ownership, RLS and SECURITY DEFINER changes in the fixed forward SQL, including existing legacy roles and objects, the new NOLOGIN memberless owner and release roles, the disposable transaction creator and its cleanup, and the exact fixed target fingerprint function.",
+    "Review the H0 receipt as a hard precondition, wrong-H0 atomic rollback, and the export of only signed permit validation to the private worker. Runtime publishers and independent readers remain distinct. Runtime roles do not gain administrative login, role membership, base-table DML or a generic query route.",
+    "The protected registrar and independent reader must be separately identified and bound to the fixed installation and actual target. This scope supplies neither a live credential nor a production authorization.",
+    "database/proposals/season1-490-forward/install.sql sha256:62cae5ba9c5506934737630755c9dc6bf5e378deb8f7d43a039c5f0a4a1521ff",
+    "tests/support/season1-490-forward-postgres.mjs sha256:eb00cabc189c5bd21f8e926800935524a6c206b41ac23250a1aec382e829d6ac"
+  ],
+  "required_checks": [
+    "P0 governance evidence",
+    "Season 1 forward release inventory",
+    "replay",
+    "import-readback",
+    "contracts-and-clients",
+    "registered-node-image",
+    "Disposable PostgreSQL V09/V10 evidence",
+    "Isolated official pnpm check",
+    "Season 1 protected receipt execution",
+    "Fixed H0 disposable PostgreSQL",
+    "trusted-country-runtime",
+    "Season 1 forward install disposable PostgreSQL"
+  ]
+}

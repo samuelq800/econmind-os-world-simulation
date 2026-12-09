@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "season1-490-forward-world-v1",
+  "originalProposals": [
+    {
+      "path": "database/proposals/runtime-read-binding-storage.sql",
+      "sha256": "8bb715881ebbe78336d11460306421b136f215f451c0253817b14d3916e7c0fe"
+    },
+    {
+      "path": "database/proposals/runtime-admission-publication.sql",
+      "sha256": "d4b927c8562175a625c9548cc519608a1038c4d08377d95debb95d1906cf0ced"
+    },
+    {
+      "path": "database/proposals/season1-opening-simulation-source.sql",
+      "sha256": "2b7b53b8438e07319f2318389aec76a6b9bbf72f09891aa48e956a3202477288"
+    },
+    {
+      "path": "database/proposals/season1-opening-simulation-receipt.sql",
+      "sha256": "9d324f142d3b0f7abc2583162c758af033ddee858950d3cc777699179862fc6e"
+    }
+  ],
+  "program": "database/proposals/season1-490-forward/install.sql",
+  "programSha256": "62cae5ba9c5506934737630755c9dc6bf5e378deb8f7d43a039c5f0a4a1521ff"
+}
