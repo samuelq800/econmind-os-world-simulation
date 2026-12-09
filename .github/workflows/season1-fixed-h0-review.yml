@@ -7,6 +7,8 @@ on:
       - '.github/workflows/season1-fixed-h0-review.yml'
       - 'database/proposals/season1-fixed-h0-initialization.sql'
       - 'database/proposals/season1-fixed-h0-enrollment-companion.sql'
+      - 'database/proposals/season1-h0-observer/install.sql'
+      - 'tests/support/season1-fixed-h0-observer-fixture.mjs'
       - 'scripts/season1-fixed-h0-enrollment.mjs'
       - 'tests/support/season1-fixed-h0-companion-fixture.mjs'
       - 'tools/office-connection/postwar-schema-delta.mjs'
