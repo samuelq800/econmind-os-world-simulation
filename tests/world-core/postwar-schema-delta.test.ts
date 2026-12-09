@@ -26,6 +26,7 @@ const EXCLUDED_CLOCK_PROPOSALS = Object.freeze([
 const COMPANION_SEASON_PROPOSALS = Object.freeze([
   'season1-country-navigation-registration.sql',
   'season1-country-preference-guards.sql',
+  'season1-fixed-h0-initialization.sql',
 ]);
 const EXPECTED_NON_CLOCK_PROPOSALS = Object.freeze([
   'canonical-json-scalar-fast-path.sql',
@@ -102,7 +103,6 @@ const EXPECTED_NON_CLOCK_PROPOSALS = Object.freeze([
   'postwar-social-startup-seed-header.sql',
   'runtime-admission-publication.sql',
   'runtime-read-binding-storage.sql',
-  'season1-fixed-h0-initialization.sql',
   'season1-opening-simulation-receipt.sql',
   'season1-opening-simulation-source.sql',
   'social-intake-authorization.sql',
@@ -405,7 +405,7 @@ describe('unapproved postwar schema delta package boundary', () => {
       )
       .sort();
     expect(selected).toEqual([...EXPECTED_NON_CLOCK_PROPOSALS].sort());
-    expect(selected).toHaveLength(97);
+    expect(selected).toHaveLength(96);
     for (const name of [
       ...EXCLUDED_CLOCK_PROPOSALS,
       ...COMPANION_SEASON_PROPOSALS,
@@ -420,6 +420,17 @@ describe('unapproved postwar schema delta package boundary', () => {
         result.sourceEnvelope,
       );
     }
+  });
+  it('rejects the fixed H0 companion in the ordinary schema classifier', async () => {
+    const bytes = await readFile(
+      new URL(
+        '../../database/proposals/season1-fixed-h0-initialization.sql',
+        import.meta.url,
+      ),
+    );
+    expect(() => classifyDeltaTransaction(bytes)).toThrow(
+      'DESTRUCTIVE_CREDENTIAL_OR_NONTRANSACTIONAL_SQL_DENIED',
+    );
   });
   it.each([
     'season1-fixed-h0-initialization.sql',
