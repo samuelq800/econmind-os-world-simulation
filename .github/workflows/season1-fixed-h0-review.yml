@@ -6,6 +6,10 @@ on:
     paths:
       - '.github/workflows/season1-fixed-h0-review.yml'
       - 'database/proposals/season1-fixed-h0-initialization.sql'
+      - 'database/proposals/season1-fixed-h0-enrollment-companion.sql'
+      - 'scripts/season1-fixed-h0-enrollment.mjs'
+      - 'tests/support/season1-fixed-h0-companion-fixture.mjs'
+      - 'tools/office-connection/postwar-schema-delta.mjs'
       - 'tests/support/season1-fixed-h0-postgres.mjs'
       - 'tests/world-core/postwar-schema-delta.test.ts'
 
@@ -57,7 +61,7 @@ jobs:
             --candidate-only > "$input/child.log"
           printf '%s  %s\n' 835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f \
             "$input/child/candidate-seed.json" | sha256sum --check --status
-      - name: Exercise the candidate H0 routines on fresh PostgreSQL
+      - name: Exercise the signed companion and the fixed H0 routines on fresh PostgreSQL
         env:
           CANDIDATE_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -74,4 +78,4 @@ jobs:
           docker exec "$container" bash -c \
             'for attempt in {1..30}; do pg_isready -h 127.0.0.1 >/dev/null && exit 0; sleep 1; done; exit 1'
           node --max-old-space-size=4800 candidate/tests/support/season1-fixed-h0-postgres.mjs \
-            candidate frozen-h0 "$RUNNER_TEMP/fixed-h0-input/child/candidate-seed.json" "$container"
+            candidate frozen-h0 "$RUNNER_TEMP/fixed-h0-input/child/candidate-seed.json" "$container" --companion
