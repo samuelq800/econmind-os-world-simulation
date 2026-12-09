@@ -181,7 +181,8 @@ try {
   });
   const fault = ddl.replace(
     /commit;\n$/u,
-    () => "do $$ begin raise exception 'H0_OWNER_FIXTURE_ABORT'; end $$;\ncommit;\n",
+    () =>
+      "do $$ begin raise exception 'H0_OWNER_FIXTURE_ABORT'; end $$;\ncommit;\n",
   );
   await assert.rejects(registrar.query(fault), /H0_OWNER_FIXTURE_ABORT/u);
   await registrar.query('rollback');
