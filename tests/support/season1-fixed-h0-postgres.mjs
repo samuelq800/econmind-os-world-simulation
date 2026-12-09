@@ -12,6 +12,11 @@ import {
   prepareFixtureCompanion,
   verifyFixtureCompanionAcl,
 } from './season1-fixed-h0-companion-fixture.mjs';
+import {
+  installFixtureObserver,
+  observerLogin,
+  readFixtureObserver,
+} from './season1-fixed-h0-observer-fixture.mjs';
 
 const [candidatePath, frozenSourcePath, seedPath, container, mode, ...extra] =
   process.argv.slice(2);
@@ -106,6 +111,7 @@ const registrar = pool('postgres');
 const writer = pool(writerName);
 const reader = pool(readerName);
 const other = pool('h0_fixture_other');
+const observer = companion ? pool(observerLogin) : null;
 const ticket = hash('disposable H0 review ticket');
 const wrong = hash('unrelated disposable input');
 const callAudit = 'select world_v2.audit_season1_h0($1,$2) as receipt';
@@ -155,7 +161,7 @@ try {
   // Build the frozen baseline with the fixture administrator. Give the actual
   // provisioning session the narrowly relevant project-registrar capabilities.
   await admin.query(`
-    create role postgres login createrole nosuperuser nobypassrls;
+    create role postgres login createrole nosuperuser ${companion ? 'bypassrls' : 'nobypassrls'};
     alter schema world_v2 owner to postgres;
     alter table world_v2.world_head owner to postgres;
     alter table world_v2.opening_seed owner to postgres;
@@ -167,12 +173,18 @@ try {
   assert.deepEqual(
     (
       await registrar.query(`
-    select rolsuper as superuser, rolcreaterole as create_role,
+    select rolsuper as superuser, rolcreaterole as create_role, rolbypassrls as bypass_rls,
       has_function_privilege('pg_catalog.pg_control_system()', 'EXECUTE') as execute,
       has_function_privilege('pg_catalog.pg_control_system()', 'EXECUTE WITH GRANT OPTION') as delegate
     from pg_roles where rolname=current_user`)
     ).rows[0],
-    { superuser: false, create_role: true, execute: true, delegate: false },
+    {
+      superuser: false,
+      create_role: true,
+      bypass_rls: companion,
+      execute: true,
+      delegate: false,
+    },
   );
   const pending = async () =>
     (
@@ -199,6 +211,16 @@ try {
       system_identifier::text, current_database(),
       (select oid::text from pg_database where datname = current_database())
     )::text, 'UTF8')), 'hex') as target from pg_control_system()`);
+  const beforeObserver = observer
+    ? await installFixtureObserver({
+        admin,
+        registrar,
+        observer,
+        writer,
+        candidate,
+        target,
+      })
+    : null;
   const ddl = companion
     ? await prepareFixtureCompanion({
         admin,
@@ -206,12 +228,14 @@ try {
         proposal,
         baseline,
         targetSha256: target,
+        principalsInstalled: true,
         async assertUninstalled() {
           assert.deepEqual(await pending(), original);
         },
       })
     : proposal.toString('utf8');
   assert(ddl.endsWith('commit;\n'));
+
   const fault = ddl.replace(
     /commit;\n$/u,
     () =>
@@ -262,6 +286,26 @@ try {
   );
   if (companion) {
     await verifyFixtureCompanionAcl(reader);
+    const enrolled = await readFixtureObserver(observer);
+    assert.equal(enrolled.state, 'INSTALLED');
+    assert.equal(enrolled.ticketRows, 0);
+    assert.equal(enrolled.ticketState, 'EMPTY');
+    assert.equal(enrolled.exactRuntimeAcl, true);
+    assert.equal(enrolled.targetSha256, beforeObserver.targetSha256);
+    assert.notEqual(enrolled.catalogSha256, beforeObserver.catalogSha256);
+    assert.equal(enrolled.worldInitialized, false);
+    assert.equal(enrolled.simulationRows, 0);
+    await admin.query(
+      'grant execute on function world_v2.observe_season1_h0_enrollment() to public',
+    );
+    await assert.rejects(
+      readFixtureObserver(observer),
+      /SEASON1_H0_OBSERVATION_UNVERIFIED/u,
+    );
+    await admin.query(
+      'revoke execute on function world_v2.observe_season1_h0_enrollment() from public',
+    );
+    assert.deepEqual(await readFixtureObserver(observer), enrolled);
   } else {
     await admin.query(`
     create role h0_fixture_writer login;
@@ -447,8 +491,8 @@ try {
   );
 } finally {
   await Promise.all(
-    [admin, registrar, writer, reader, other].map((connection) =>
-      connection.end(),
-    ),
+    [admin, registrar, writer, reader, other, observer]
+      .filter(Boolean)
+      .map((connection) => connection.end()),
   );
 }

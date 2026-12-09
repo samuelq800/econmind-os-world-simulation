@@ -19,13 +19,16 @@ export async function prepareFixtureCompanion({
   baseline,
   targetSha256,
   assertUninstalled,
+  principalsInstalled = false,
 }) {
+  if (!principalsInstalled)
+    await admin.query(`
+      create role world_v2_season1_h0_writer login noinherit;
+      create role world_v2_season1_h0_reader login noinherit;
+      grant usage on schema world_v2 to world_v2_season1_h0_writer, world_v2_season1_h0_reader`);
   await admin.query(`
-    create role world_v2_season1_h0_writer login noinherit;
-    create role world_v2_season1_h0_reader login noinherit;
     create role h0_fixture_other login noinherit;
-    grant usage on schema world_v2
-      to world_v2_season1_h0_writer, world_v2_season1_h0_reader, h0_fixture_other`);
+    grant usage on schema world_v2 to h0_fixture_other`);
   const { rows } = await registrar.query(
     'select rolname, oid from pg_roles where rolname = any($1::text[])',
     [['postgres', fixtureWriter, fixtureReader]],
