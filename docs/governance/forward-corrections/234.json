@@ -19,7 +19,7 @@
     "apps/world-worker/src/admission/season1-opening-simulation-import.ts sha256:6e1944ea0601e50fefabbe8341797cce5f5cdbea669fc375375e3e00563dc819",
     "tests/world-core/postwar-schema-delta.test.ts sha256:747f6c6e1bc558e38a9f423703994214df711c3a16835484e0b0397b62373fce",
     "tests/world-core/season1-simulation-permit-enrollment.test.ts sha256:d575a2f11f2815b3e3f6e3334703f1481fce85565ccab56e49f935fa29e1c002",
-    "tests/support/season1-490-forward-postgres.mjs sha256:6ed05018c1e1320498b181a0794ab1edac1198b208d74fa5f20777f6794172a0",
+    "tests/support/season1-490-forward-postgres.mjs sha256:eb00cabc189c5bd21f8e926800935524a6c206b41ac23250a1aec382e829d6ac",
     ".github/workflows/season1-490-forward-installation-review.yml sha256:9e2d362a7ddf6b04f9ad9ba65356b7233eb5b4df0435c7595a07172d845a93cf",
     ".github/workflows/office-connection.yml sha256:bc7fdcf8c885a226bc00b41b709259ec36da85928ee9054cce02ebbc7cd2a0fa",
     "docs/reports/world-connection/season1-forward-release/receipt-release-inventory.json sha256:909d5be7ae91790250f9e3d2ccf9663bfe1c50b57069e0ed8aa989992d6f8ab1",
@@ -50,7 +50,7 @@
     "Review the H0 receipt as a hard precondition, wrong-H0 atomic rollback, and the export of only signed permit validation to the private worker. Runtime publishers and independent readers remain distinct. Runtime roles do not gain administrative login, role membership, base-table DML or a generic query route.",
     "The protected registrar and independent reader must be separately identified and bound to the fixed installation and actual target. This scope supplies neither a live credential nor a production authorization.",
     "database/proposals/season1-490-forward/install.sql sha256:62cae5ba9c5506934737630755c9dc6bf5e378deb8f7d43a039c5f0a4a1521ff",
-    "tests/support/season1-490-forward-postgres.mjs sha256:6ed05018c1e1320498b181a0794ab1edac1198b208d74fa5f20777f6794172a0"
+    "tests/support/season1-490-forward-postgres.mjs sha256:eb00cabc189c5bd21f8e926800935524a6c206b41ac23250a1aec382e829d6ac"
   ],
   "required_checks": [
     "P0 governance evidence",
