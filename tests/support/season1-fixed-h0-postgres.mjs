@@ -161,7 +161,7 @@ try {
   // Build the frozen baseline with the fixture administrator. Give the actual
   // provisioning session the narrowly relevant project-registrar capabilities.
   await admin.query(`
-    create role postgres login createrole nosuperuser nobypassrls;
+    create role postgres login createrole nosuperuser ${companion ? 'bypassrls' : 'nobypassrls'};
     alter schema world_v2 owner to postgres;
     alter table world_v2.world_head owner to postgres;
     alter table world_v2.opening_seed owner to postgres;
@@ -173,12 +173,18 @@ try {
   assert.deepEqual(
     (
       await registrar.query(`
-    select rolsuper as superuser, rolcreaterole as create_role,
+    select rolsuper as superuser, rolcreaterole as create_role, rolbypassrls as bypass_rls,
       has_function_privilege('pg_catalog.pg_control_system()', 'EXECUTE') as execute,
       has_function_privilege('pg_catalog.pg_control_system()', 'EXECUTE WITH GRANT OPTION') as delegate
     from pg_roles where rolname=current_user`)
     ).rows[0],
-    { superuser: false, create_role: true, execute: true, delegate: false },
+    {
+      superuser: false,
+      create_role: true,
+      bypass_rls: companion,
+      execute: true,
+      delegate: false,
+    },
   );
   const pending = async () =>
     (
@@ -205,19 +211,6 @@ try {
       system_identifier::text, current_database(),
       (select oid::text from pg_database where datname = current_database())
     )::text, 'UTF8')), 'hex') as target from pg_control_system()`);
-  const ddl = companion
-    ? await prepareFixtureCompanion({
-        admin,
-        registrar,
-        proposal,
-        baseline,
-        targetSha256: target,
-        async assertUninstalled() {
-          assert.deepEqual(await pending(), original);
-        },
-      })
-    : proposal.toString('utf8');
-  assert(ddl.endsWith('commit;\n'));
   const beforeObserver = observer
     ? await installFixtureObserver({
         admin,
@@ -228,6 +221,20 @@ try {
         target,
       })
     : null;
+  const ddl = companion
+    ? await prepareFixtureCompanion({
+        admin,
+        registrar,
+        proposal,
+        baseline,
+        targetSha256: target,
+        principalsInstalled: true,
+        async assertUninstalled() {
+          assert.deepEqual(await pending(), original);
+        },
+      })
+    : proposal.toString('utf8');
+  assert(ddl.endsWith('commit;\n'));
 
   const fault = ddl.replace(
     /commit;\n$/u,

@@ -30,21 +30,17 @@ export async function installFixtureObserver({
   const template = readFileSync(path.join(candidate, templatePath));
   assert.equal(
     hash(template),
-    '093b0ec1693c5c5333a5b254ffd65e42add0817792a226c425d4f63502ba3408',
+    '31f5023aa546a14b90c9d1fb77d918a1f97b2ff8aa86baa92474c794aeae4d71',
   );
-  await admin.query('create role world_v2_season1_h0_observer login noinherit');
-  const { rows } =
-    await registrar.query(`select rolname, oid from pg_roles where rolname in
-    ('postgres','world_v2_season1_h0_observer','world_v2_season1_h0_writer','world_v2_season1_h0_reader')`);
-  const ids = new Map(rows.map(({ rolname, oid }) => [rolname, Number(oid)]));
-  assert.equal(ids.size, 4);
+  const {
+    rows: [{ oid }],
+  } = await registrar.query(
+    'select oid::int as oid from pg_roles where rolname = session_user',
+  );
   const args = {
     TARGET: target,
     OBSERVER_BINDING: hash('World disposable observer binding'),
-    REGISTRAR_OID: ids.get('postgres'),
-    OBSERVER_OID: ids.get(observerLogin),
-    WRITER_OID: ids.get('world_v2_season1_h0_writer'),
-    READER_OID: ids.get('world_v2_season1_h0_reader'),
+    REGISTRAR_OID: oid,
     EXPIRES_AT: new Date(Date.now() + 600_000).toISOString(),
   };
   const render = (values) =>
@@ -59,13 +55,65 @@ export async function installFixtureObserver({
     /SEASON1_H0_OBSERVER_INSTALL_DENIED/u,
   );
   await registrar.query('rollback');
+  const roles = [
+    'world_v2_season1_h0_observer',
+    'world_v2_season1_h0_writer',
+    'world_v2_season1_h0_reader',
+    'world_v2_h0_observer_owner',
+    'world_v2_h0_observer_bootstrap',
+  ];
+  const installedRoles = () =>
+    admin.query(
+      `select rolname, rolcanlogin, rolinherit, rolbypassrls, rolcreaterole,
+      (rolpassword is null) as password_unset,
+      not exists(select from pg_auth_members m where r.oid in (m.member, m.roleid)) as isolated
+      from pg_authid r where rolname=any($1::text[]) order by rolname`,
+      [roles],
+    );
+  assert.equal((await installedRoles()).rowCount, 0);
+  for (const denied of [
+    render({ ...args, EXPIRES_AT: new Date(0).toISOString() }),
+    render(args).replace(
+      /commit;\n$/u,
+      () =>
+        "do $$ begin raise exception 'SCOPED_OWNER_FIXTURE_ABORT'; end $$;\ncommit;\n",
+    ),
+  ]) {
+    await assert.rejects(
+      registrar.query(denied),
+      /OBSERVER_INSTALL_DENIED|SCOPED_OWNER_FIXTURE_ABORT/u,
+    );
+    await registrar.query('rollback');
+    assert.equal((await installedRoles()).rowCount, 0);
+  }
+
   await registrar.query(render(args));
+  await assert.rejects(
+    registrar.query(render(args)),
+    /OBSERVER_INSTALL_DENIED/u,
+  );
+  await registrar.query('rollback');
+  const installed = (await installedRoles()).rows;
+  assert.equal(installed.length, 4);
+  assert(
+    installed.every(
+      (role) =>
+        role.rolcanlogin === (role.rolname !== 'world_v2_h0_observer_owner') &&
+        !role.rolinherit &&
+        !role.rolbypassrls &&
+        !role.rolcreaterole &&
+        role.password_unset &&
+        role.isolated,
+    ),
+  );
   const before = await readFixtureObserver(observer);
   assert.equal(before.state, 'ABSENT');
   assert.equal(before.ticketState, 'ABSENT');
   assert.equal(before.ticketRows, null);
   assert.equal(before.worldInitialized, false);
   assert.equal(before.targetSha256, target);
+  assert(Number.isSafeInteger(before.writerOid));
+  assert(Number.isSafeInteger(before.readerOid));
   await assert.rejects(readFixtureObserver(writer), { code: '42501' });
   await assert.rejects(
     observer.query(query),

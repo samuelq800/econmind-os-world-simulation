@@ -1,4 +1,6 @@
--- Review-only companion prerequisite. Outside the migration allowlist.
+-- Review-only scoped owner prerequisite. Outside the migration allowlist.
+-- The signed top-level operation creates the three fixed principals and the
+-- narrow observer atomically. Runtime identities never inherit this owner.
 begin;
 set local search_path = pg_catalog, pg_temp;
 set local createrole_self_grant = '';
@@ -17,17 +19,18 @@ begin
      or clock_timestamp() >= '@EXPIRES_AT@'::timestamptz
      or target is distinct from '@TARGET@'
      or not exists (select from pg_roles where oid = @REGISTRAR_OID@::oid
-       and rolname = session_user and rolcanlogin and rolcreaterole and not (rolsuper or rolbypassrls))
-     or (select count(*) from (values
-         ('world_v2_season1_h0_observer', @OBSERVER_OID@::oid),
-         ('world_v2_season1_h0_writer', @WRITER_OID@::oid),
-         ('world_v2_season1_h0_reader', @READER_OID@::oid)) as expected(name,id)
-       join pg_roles r on r.rolname=expected.name and r.oid=expected.id
-       where r.rolcanlogin and not (r.rolsuper or r.rolbypassrls or r.rolcreaterole
-           or r.rolcreatedb or r.rolreplication or r.rolinherit)
-         and not exists (select from pg_auth_members m where r.oid in (m.member,m.roleid))
-         and not has_database_privilege(r.oid,current_database(),'CREATE')
-         and not has_schema_privilege(r.oid,'world_v2','CREATE')) <> 3
+       and rolname = session_user and rolcanlogin and rolcreaterole and not rolsuper and rolbypassrls)
+     or not has_function_privilege('pg_catalog.pg_control_system()', 'EXECUTE')
+     or has_function_privilege('pg_catalog.pg_control_system()', 'EXECUTE WITH GRANT OPTION')
+     or not has_schema_privilege('world_v2','CREATE')
+     or not has_schema_privilege('world_v2','USAGE WITH GRANT OPTION')
+     or not exists (select from pg_class where oid=to_regclass('world_v2.opening_seed')
+       and relkind='r' and relrowsecurity and relforcerowsecurity and pg_has_role(relowner, 'USAGE'))
+     or exists (select from pg_roles where rolname in
+       ('world_v2_season1_h0_observer','world_v2_season1_h0_writer','world_v2_season1_h0_reader',
+        'world_v2_h0_observer_owner','world_v2_h0_observer_bootstrap'))
+     or to_regprocedure('world_v2.observe_season1_h0_enrollment()') is not null
+     or to_regprocedure('world_v2.h0_observer_target_and_ticket()') is not null
      or exists (select from (values
          ('schema_release','migration_id'),('schema_release','artifact_sha256'),
          ('schema_release','source_repo_commit'),('schema_release','release_order'),
@@ -54,13 +57,20 @@ create role world_v2_h0_observer_bootstrap nologin createrole noinherit
   nosuperuser nobypassrls nocreatedb noreplication;
 grant world_v2_h0_observer_bootstrap to session_user with set true, inherit false, admin false;
 set local role world_v2_h0_observer_bootstrap;
+create role world_v2_season1_h0_observer login noinherit nocreaterole
+  nosuperuser nobypassrls nocreatedb noreplication password null;
+create role world_v2_season1_h0_writer login noinherit nocreaterole
+  nosuperuser nobypassrls nocreatedb noreplication password null;
+create role world_v2_season1_h0_reader login noinherit nocreaterole
+  nosuperuser nobypassrls nocreatedb noreplication password null;
 create role world_v2_h0_observer_owner nologin nocreaterole noinherit
   nosuperuser nobypassrls nocreatedb noreplication;
 grant world_v2_h0_observer_owner to session_user with set true, inherit false, admin false;
 reset role;
 
 grant usage, create on schema world_v2 to world_v2_h0_observer_owner;
-grant usage on schema world_v2 to world_v2_season1_h0_observer;
+grant usage on schema world_v2 to world_v2_season1_h0_observer,
+  world_v2_season1_h0_writer, world_v2_season1_h0_reader;
 grant select (migration_id, artifact_sha256, source_repo_commit, release_order)
   on world_v2.schema_release to world_v2_h0_observer_owner;
 grant select (world_id) on world_v2.world_head, world_v2.opening_seed,
@@ -70,8 +80,9 @@ create policy season1_h0_observer_fixed_seed on world_v2.opening_seed
   for select to world_v2_h0_observer_owner
   using (world_id = 'WORLD_POSTWAR_GCU_OPENING_20261029_V1');
 
--- The registrar can attest the physical target and owns the eventual ticket.
--- Its original system-function privilege is never propagated.
+-- The project owner can attest the physical target and owns the eventual
+-- non-RLS ticket. This helper has zero parameters, never queries an RLS
+-- relation or writes data, and grants no underlying pg_control_system access.
 create function world_v2.h0_observer_target_and_ticket() returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog, pg_temp as $target$
 declare
@@ -80,7 +91,7 @@ declare
 begin
   if current_user <> 'postgres' or session_user <> 'world_v2_season1_h0_observer'
     or (select oid from pg_roles where rolname = current_user) is distinct from @REGISTRAR_OID@::oid
-    or (select oid from pg_roles where rolname = session_user) is distinct from @OBSERVER_OID@::oid
+    or (select oid from pg_roles where rolname = session_user) is distinct from 'world_v2_season1_h0_observer'::regrole::oid
     or current_setting('transaction_read_only') <> 'on'
     or current_setting('transaction_isolation') <> 'repeatable read'
     or current_setting('role') <> 'none' or current_database() <> 'postgres'
@@ -106,10 +117,12 @@ $target$;
 revoke all on function world_v2.h0_observer_target_and_ticket() from public;
 grant execute on function world_v2.h0_observer_target_and_ticket() to world_v2_h0_observer_owner;
 
+-- The main observer is created and executed as the NOBYPASSRLS owner.
+set local role world_v2_h0_observer_owner;
 create function world_v2.observe_season1_h0_enrollment() returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog, pg_temp as $observer$
 declare
-  observer oid := @OBSERVER_OID@::oid;
+  observer oid := 'world_v2_season1_h0_observer'::regrole::oid;
   observer_owner oid := 'world_v2_h0_observer_owner'::regrole;
   h0_owner oid := to_regrole('world_v2_season1_h0_owner');
   target_and_ticket jsonb;
@@ -128,15 +141,15 @@ begin
     or to_regrole('world_v2_h0_observer_bootstrap') is not null
     or (select count(*) from pg_roles r where
         ((r.oid=observer and r.rolcanlogin) or (r.oid=observer_owner and not r.rolcanlogin)
-          or (r.oid=@WRITER_OID@::oid and r.rolname='world_v2_season1_h0_writer' and r.rolcanlogin)
-          or (r.oid=@READER_OID@::oid and r.rolname='world_v2_season1_h0_reader' and r.rolcanlogin))
+          or (r.oid='world_v2_season1_h0_writer'::regrole::oid and r.rolname='world_v2_season1_h0_writer' and r.rolcanlogin)
+          or (r.oid='world_v2_season1_h0_reader'::regrole::oid and r.rolname='world_v2_season1_h0_reader' and r.rolcanlogin))
         and not (r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication or r.rolinherit)
         and not exists(select from pg_auth_members m where r.oid in (m.member,m.roleid))
         and not has_database_privilege(r.oid,current_database(),'CREATE')
         and not has_schema_privilege(r.oid,'world_v2','CREATE')) <> 4
     or exists(select from pg_class c join pg_namespace n on n.oid=c.relnamespace
       where n.nspname='world_v2' and c.relkind in ('r','p','v','m','f')
-        and (exists (select from (values (observer),(@WRITER_OID@::oid),(@READER_OID@::oid)) as login(id)
+        and (exists (select from (values (observer),('world_v2_season1_h0_writer'::regrole::oid),('world_v2_season1_h0_reader'::regrole::oid)) as login(id)
               where has_any_column_privilege(login.id,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
                  or has_table_privilege(login.id,c.oid,'DELETE,TRUNCATE,TRIGGER,MAINTAIN'))
           or has_any_column_privilege(observer_owner,c.oid,'INSERT,UPDATE,REFERENCES')
@@ -212,8 +225,8 @@ begin
        to_regprocedure('world_v2.season1_h0_state(text,text,boolean)')))
   into marker_count;
   select count(*)=3 into exact_acl
-  from (values ('world_v2.initialize_season1_h0(text,text,text)', @WRITER_OID@::oid),
-    ('world_v2.audit_season1_h0(text,text)', @READER_OID@::oid),
+  from (values ('world_v2.initialize_season1_h0(text,text,text)', 'world_v2_season1_h0_writer'::regrole::oid),
+    ('world_v2.audit_season1_h0(text,text)', 'world_v2_season1_h0_reader'::regrole::oid),
     ('world_v2.season1_h0_state(text,text,boolean)', null::oid)) as x(signature,grantee)
   join pg_proc f on f.oid=to_regprocedure(x.signature) where f.proowner=h0_owner
     and (select count(*) filter(where a.grantee<>h0_owner)=case when x.grantee is null then 0 else 1 end
@@ -248,7 +261,8 @@ begin
   return target_and_ticket || jsonb_build_object(
     'state',case when marker_count=0 then 'ABSENT' else 'INSTALLED' end,
     'bindingSha256','@OBSERVER_BINDING@','catalogSha256',catalog,'readOnly',true,
-    'writerOid',@WRITER_OID@,'readerOid',@READER_OID@,'rolesScoped',true,
+    'writerOid','world_v2_season1_h0_writer'::regrole::oid::bigint,
+    'readerOid','world_v2_season1_h0_reader'::regrole::oid::bigint,'rolesScoped',true,
     'ticketRows',case when marker_count=0 then null else 0 end,
     'worldInitialized',false,'worldVersion',null,'eventSequence',null,
     'simulationRows',0,'exactRuntimeAcl',exact_acl);
@@ -259,7 +273,7 @@ $observer$;
 
 revoke all on function world_v2.observe_season1_h0_enrollment() from public;
 grant execute on function world_v2.observe_season1_h0_enrollment() to world_v2_season1_h0_observer;
-alter function world_v2.observe_season1_h0_enrollment() owner to world_v2_h0_observer_owner;
+reset role;
 revoke create on schema world_v2 from world_v2_h0_observer_owner;
 set local role world_v2_h0_observer_bootstrap;
 revoke world_v2_h0_observer_owner from session_user;
@@ -270,8 +284,14 @@ drop role world_v2_h0_observer_bootstrap;
 do $boundaries$
 begin
   if to_regrole('world_v2_h0_observer_bootstrap') is not null
-     or exists(select from pg_auth_members where 'world_v2_h0_observer_owner'::regrole in (member,roleid))
-     or has_schema_privilege('world_v2_h0_observer_owner','world_v2','CREATE')
+     or (select count(*) from pg_roles r where r.rolname in (
+       'world_v2_h0_observer_owner','world_v2_season1_h0_observer',
+       'world_v2_season1_h0_writer','world_v2_season1_h0_reader')
+       and r.rolcanlogin = (r.rolname <> 'world_v2_h0_observer_owner')
+       and not (r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication or r.rolinherit)
+       and not exists(select from pg_auth_members m where r.oid in (m.member,m.roleid))
+       and not has_database_privilege(r.oid,current_database(),'CREATE')
+       and not has_schema_privilege(r.oid,'world_v2','CREATE')) <> 4
      or clock_timestamp() >= '@EXPIRES_AT@'::timestamptz
   then raise exception 'SEASON1_H0_OBSERVER_INSTALL_DENIED'; end if;
 end
