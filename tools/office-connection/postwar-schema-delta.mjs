@@ -8,6 +8,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const sha = (v) => createHash('sha256').update(v).digest('hex');
 const id = /^[a-z][a-z0-9_]*$/u;
 const digest = /^[a-f0-9]{64}$/u;
+const h0EnrollmentTemplatePath =
+  'database/proposals/season1-fixed-h0-enrollment-companion.sql';
+const h0EnrollmentTemplateSha256 =
+  '111e68b61e1f9a9caf43b28f9f14523f632bed0c43f1174d6ec4bb7afb8e29a9';
 const forbidden =
   /\bdrop\b|\bdisable\s+(?:row\s+level\s+security|trigger)\b|\brow_security\s*(?:=|to)\s*off\b|\b(?:vacuum|reindex|alter\s+system|create\s+(?:database|tablespace)|prepare\s+transaction)\b|\bcreate\s+(?:unique\s+)?index\s+concurrently\b|\bcreate\s+(?:user|role)[^;\n]*\blogin\b|\bpassword\b|\\!/iu;
 // One fixed, non-destructive CHECK extension for the existing shared
@@ -29,6 +33,8 @@ export function classifyDeltaTransaction(bytes) {
   const sql = bytes.toString('utf8');
   if (!Buffer.from(sql, 'utf8').equals(bytes) || sql.includes('\0'))
     throw Error('VALID_UTF8_SQL_REQUIRED');
+  if (sha(bytes) === h0EnrollmentTemplateSha256)
+    throw Error('H0_ENROLLMENT_COMPANION_REQUIRES_PROTECTED_INSTALLER');
   const classified =
     sha(bytes) === waterGrantScopeUpgradeSha256
       ? sql.replace(waterGrantScopeKeyReplacement, '')
@@ -82,6 +88,8 @@ export function createUnapprovedSchemaDeltaPlan(candidate, sources) {
     functions = new Map(),
     chunks = [];
   for (const p of selected) {
+    if (p.path === h0EnrollmentTemplatePath)
+      throw Error('H0_ENROLLMENT_COMPANION_REQUIRES_PROTECTED_INSTALLER');
     if (
       !id.test(p.id.replaceAll('-', '_')) ||
       p.path !== `database/proposals/${p.id}.sql` ||

@@ -27,6 +27,7 @@ const COMPANION_SEASON_PROPOSALS = Object.freeze([
   'season1-country-navigation-registration.sql',
   'season1-country-preference-guards.sql',
   'season1-fixed-h0-initialization.sql',
+  'season1-fixed-h0-enrollment-companion.sql',
 ]);
 const EXPECTED_NON_CLOCK_PROPOSALS = Object.freeze([
   'canonical-json-scalar-fast-path.sql',
@@ -432,8 +433,28 @@ describe('unapproved postwar schema delta package boundary', () => {
       'DESTRUCTIVE_CREDENTIAL_OR_NONTRANSACTIONAL_SQL_DENIED',
     );
   });
+  it('refuses H0 enrollment template bytes and the companion path in the ordinary packager', async () => {
+    const name = 'season1-fixed-h0-enrollment-companion';
+    const path = `database/proposals/${name}.sql`;
+    const bytes = await readFile(new URL(`../../${path}`, import.meta.url));
+    expect(() => classifyDeltaTransaction(bytes)).toThrow(
+      'H0_ENROLLMENT_COMPANION_REQUIRES_PROTECTED_INSTALLER',
+    );
+
+    const f = fixture('select 1;');
+    f.candidate.pins.proposals[0] = {
+      ...f.candidate.pins.proposals[0]!,
+      id: name,
+      path,
+    };
+    f.sources.set(path, Buffer.from('select 1;'));
+    expect(() =>
+      createUnapprovedSchemaDeltaPlan(f.candidate, f.sources),
+    ).toThrow('H0_ENROLLMENT_COMPANION_REQUIRES_PROTECTED_INSTALLER');
+  });
   it.each([
     ['season1-fixed-h0-initialization.sql', []],
+    ['season1-fixed-h0-enrollment-companion.sql', []],
     ['season1-opening-simulation-source.sql', []],
     ['season1-opening-simulation-receipt.sql', []],
     [

@@ -6,7 +6,22 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [candidate, frozenSource, seedFile, container] = process.argv.slice(2);
+import {
+  fixtureReader,
+  fixtureWriter,
+  prepareFixtureCompanion,
+  verifyFixtureCompanionAcl,
+} from './season1-fixed-h0-companion-fixture.mjs';
+
+const [candidatePath, frozenSourcePath, seedPath, container, mode, ...extra] =
+  process.argv.slice(2);
+assert(!extra.length && (mode === undefined || mode === '--companion'));
+const candidate = path.resolve(candidatePath);
+const frozenSource = path.resolve(frozenSourcePath);
+const seedFile = path.resolve(seedPath);
+const companion = mode === '--companion';
+const writerName = companion ? fixtureWriter : 'h0_fixture_writer';
+const readerName = companion ? fixtureReader : 'h0_fixture_reader';
 assert.match(container ?? '', /^world-fixed-h0-review-[0-9]+-[0-9]+$/u);
 assert.equal(
   execFileSync('git', ['-C', frozenSource, 'rev-parse', 'HEAD'], {
@@ -88,8 +103,8 @@ const pool = (user) =>
   });
 const admin = pool('h0_fixture_admin');
 const registrar = pool('postgres');
-const writer = pool('h0_fixture_writer');
-const reader = pool('h0_fixture_reader');
+const writer = pool(writerName);
+const reader = pool(readerName);
 const other = pool('h0_fixture_other');
 const ticket = hash('disposable H0 review ticket');
 const wrong = hash('unrelated disposable input');
@@ -159,8 +174,6 @@ try {
     ).rows[0],
     { superuser: false, create_role: true, execute: true, delegate: false },
   );
-  const ddl = proposal.toString('utf8');
-  assert(ddl.endsWith('commit;\n'));
   const pending = async () =>
     (
       await admin.query(`
@@ -179,6 +192,26 @@ try {
     helper: false,
     receipt_column: false,
   });
+  const {
+    rows: [{ target }],
+  } = await registrar.query(`
+    select encode(sha256(convert_to(jsonb_build_array(
+      system_identifier::text, current_database(),
+      (select oid::text from pg_database where datname = current_database())
+    )::text, 'UTF8')), 'hex') as target from pg_control_system()`);
+  const ddl = companion
+    ? await prepareFixtureCompanion({
+        admin,
+        registrar,
+        proposal,
+        baseline,
+        targetSha256: target,
+        async assertUninstalled() {
+          assert.deepEqual(await pending(), original);
+        },
+      })
+    : proposal.toString('utf8');
+  assert(ddl.endsWith('commit;\n'));
   const fault = ddl.replace(
     /commit;\n$/u,
     () =>
@@ -227,20 +260,17 @@ try {
     ).rows[0].id,
     ownerId,
   );
-  await admin.query(`
+  if (companion) {
+    await verifyFixtureCompanionAcl(reader);
+  } else {
+    await admin.query(`
     create role h0_fixture_writer login;
     create role h0_fixture_reader login;
     create role h0_fixture_other login;
     grant usage on schema world_v2 to h0_fixture_writer,h0_fixture_reader,h0_fixture_other;
     grant execute on function world_v2.initialize_season1_h0(text,text,text) to h0_fixture_writer;
     grant execute on function world_v2.audit_season1_h0(text,text) to h0_fixture_reader`);
-  const {
-    rows: [{ target }],
-  } = await admin.query(`
-    select encode(sha256(convert_to(jsonb_build_array(
-      system_identifier::text, current_database(),
-      (select oid::text from pg_database where datname = current_database())
-    )::text, 'UTF8')), 'hex') as target from pg_control_system()`);
+  }
   assert.equal(
     (
       await registrar.query(
@@ -256,12 +286,22 @@ try {
     );
   }
   await assert.rejects(audit(reader, ticket, target), identityDenied);
-  await admin.query(
+  await assert.rejects(
+    writer.query(callWrite, [ticket, target, payload]),
+    identityDenied,
+  );
+  await registrar.query(
     `
     insert into world_v2.season1_h0_ticket
       (manifest_sha256,target_sha256,writer,reader,expected_ledger,expires_at)
-    values ($1,$2,'h0_fixture_writer','h0_fixture_reader',$3,clock_timestamp()+interval '10 minutes')`,
-    [ticket, target, JSON.stringify(ledger)],
+    values ($1,$2,$3,$4,$5,clock_timestamp()+interval '10 minutes')`,
+    [ticket, target, writerName, readerName, JSON.stringify(ledger)],
+  );
+  await assert.rejects(
+    registrar.query(
+      'insert into world_v2.season1_h0_ticket select * from world_v2.season1_h0_ticket',
+    ),
+    { code: '23505' },
   );
   const empty = await audit(reader, ticket, target);
   assert.equal(empty.status, 'EMPTY');
@@ -310,11 +350,11 @@ try {
     seed.worldId,
   ]);
   await admin.query(
-    'grant select (world_id) on world_v2.opening_seed to h0_fixture_writer',
+    `grant select (world_id) on world_v2.opening_seed to ${writerName}`,
   );
   await assert.rejects(audit(reader, ticket, target), identityDenied);
   await admin.query(
-    'revoke select (world_id) on world_v2.opening_seed from h0_fixture_writer',
+    `revoke select (world_id) on world_v2.opening_seed from ${writerName}`,
   );
 
   await admin.query(`
@@ -384,6 +424,24 @@ try {
       .rows[0].id,
     reservedId,
   );
+  if (companion) {
+    console.log(
+      JSON.stringify({
+        fixtureOnly: true,
+        companionAuthorization: 'verified',
+        registrarIsSuperuser: false,
+        ownerMemberships: 0,
+        exactNonOwnerExecuteGrants: 2,
+        ordinaryAndAnonymousExecute: false,
+        independentReadback: {
+          worldVersion: initialized.worldVersion,
+          eventSequence: initialized.eventSequence,
+        },
+        activated: initialized.admitted || initialized.clockStarted,
+        importedRows: 0,
+      }),
+    );
+  }
   console.log(
     'Fixed H0: exact baseline, non-superuser provisioning, zero membership, unchanged target digest, atomic rollback, two preserved collision cases, independent readback and retry passed.',
   );
