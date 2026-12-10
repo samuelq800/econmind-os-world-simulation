@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   PublicWorldMap,
   publicCountryScene,
@@ -220,6 +220,30 @@ describe('public homepage original country scenes', () => {
       expect(html).toContain('View geography and neighbors');
       expect(html).not.toContain('data-native-detail');
       expect(html.match(/data-public-original-scene=/g)).toHaveLength(1);
+    },
+  );
+  it.each([
+    { number: '35', width: 390, dpr: 2, variant: 720 },
+    { number: '35', width: 1440, dpr: 1, variant: 1440 },
+    { number: '54', width: 390, dpr: 2, variant: 720 },
+  ])(
+    'uses the $variant display derivative for country $number on the public overview',
+    ({ number, width, dpr, variant }) => {
+      vi.stubEnv('PROD', true);
+      vi.stubEnv('BASE_URL', '/world/');
+      vi.stubGlobal('window', { innerWidth: width, devicePixelRatio: dpr });
+      try {
+        const scene = publicCountryScene(
+          countries.find((country) => country.number === number),
+        )!;
+        const preview = `/world/assets/country-scene-preview-v1/${number}-${variant}.webp`;
+        expect(render(number)).toContain(`href="${preview}"`);
+        expect(render(number)).not.toContain(`href="${scene.url}"`);
+        expect(render(number, 'geography')).not.toContain(preview);
+      } finally {
+        vi.unstubAllGlobals();
+        vi.unstubAllEnvs();
+      }
     },
   );
   it('leaves world overview and explicit geographic rendering geographic', () => {
