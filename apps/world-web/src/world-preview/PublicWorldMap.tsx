@@ -15,6 +15,7 @@ import {
   countrySceneUrls,
   countrySceneDisplayRecord,
 } from '../map-explorer/country-scene-urls.js';
+import { countryScenePreview } from '../map-explorer/country-scene-preview.js';
 import { countryDetailUrls } from '../map-explorer/country-detail-urls.js';
 import { shouldMountDetailTile } from '../map-explorer/detail-tile-visibility.js';
 import {
@@ -169,7 +170,25 @@ export function PublicWorldMap({
       (!!selected ||
         (zoomedTerrain && camera.width <= TERRAIN_DETAIL_CAMERA_WIDTH)),
   );
-  const source = sceneRequested ? scene?.url : terrain;
+  // The public overview uses the same verified display derivatives as the
+  // legacy explorer. Keep the original URL for source links and failure recovery.
+  const scenePreview =
+    sceneRequested && scene
+      ? countryScenePreview(
+          scene.file,
+          import.meta.env.BASE_URL,
+          scene.url,
+          typeof window === 'undefined' ? size.width : window.innerWidth,
+          typeof window === 'undefined' ? 1 : window.devicePixelRatio,
+          import.meta.env.PROD,
+        )
+      : undefined;
+  const [failedScenePreview, setFailedScenePreview] = useState<string>();
+  const sceneSource =
+    scenePreview === failedScenePreview ? scene?.url : scenePreview;
+  const source = sceneRequested ? sceneSource : terrain;
+  const canFallbackToOriginal =
+    sceneRequested && !!source && source !== scene?.url;
   const [bitmapState, setBitmapState] = useState({
     source,
     status: (source ? 'loading' : 'error') as MapMetrics['texture'],
@@ -202,7 +221,12 @@ export function PublicWorldMap({
     };
     bitmap.onload = ready;
     bitmap.onerror = () => {
-      if (active) setBitmapState({ source, status: 'error', nativeWidth: 0 });
+      if (!active) return;
+      if (canFallbackToOriginal) {
+        setFailedScenePreview(source);
+      } else {
+        setBitmapState({ source, status: 'error', nativeWidth: 0 });
+      }
     };
     bitmap.src = source;
     if (bitmap.complete && bitmap.naturalWidth > 0) ready();
@@ -211,7 +235,7 @@ export function PublicWorldMap({
       bitmap.onload = null;
       bitmap.onerror = null;
     };
-  }, [source]);
+  }, [source, canFallbackToOriginal]);
   const [point, setPoint] = useState<readonly number[]>(
     sceneRequested ? [sceneWorld.x, sceneWorld.y] : [world.x, world.y],
   );
@@ -506,7 +530,7 @@ export function PublicWorldMap({
                 data-public-corrected-scene={
                   scene.correction ? selected?.number : undefined
                 }
-                href={scene.url}
+                href={sceneSource}
                 x={0}
                 y={0}
                 width={1}

@@ -22,6 +22,8 @@ const record = verifyBrandRecord(recordBytes);
 const countryRecordPath = 'docs/reports/country-context-20261010/SOURCE.json';
 const countryRecord = JSON.parse(await readFile(countryRecordPath, 'utf8'));
 const deltaRecordPath =
+  'docs/reports/WORLD_PUBLIC_SCENE_LOADING/BRAND_SOURCE_DELTA.json';
+const imageLoadingDeltaRecordPath =
   'docs/reports/WORLD_IMAGE_LOADING_V2/BRAND_SOURCE_DELTA.json';
 const mapPreviewDeltaRecordPath =
   'docs/reports/WORLD_MAP_PREVIEW_ASSETS/BRAND_SOURCE_DELTA.json';
@@ -49,6 +51,7 @@ async function fixture() {
   await copy(recordPath);
   await copy(countryRecordPath);
   await copy(deltaRecordPath);
+  await copy(imageLoadingDeltaRecordPath);
   await copy(mapPreviewDeltaRecordPath);
   await copy(previousDeltaRecordPath);
   await copy(countryHomeDeltaRecordPath);
@@ -97,7 +100,20 @@ describe('pinned public brand shell derivation', () => {
     expect(sha256(countryHomeBytes)).toBe(
       mapPreviewDelta.previousDeltaRecordSha256,
     );
-    expect(sha256(mapPreviewBytes)).toBe(delta.previousDeltaRecordSha256);
+    const imageLoadingBytes = await readFile(imageLoadingDeltaRecordPath);
+    const imageLoadingDelta = JSON.parse(imageLoadingBytes.toString('utf8'));
+    expect(sha256(mapPreviewBytes)).toBe(
+      imageLoadingDelta.previousDeltaRecordSha256,
+    );
+    expect(sha256(imageLoadingBytes)).toBe(delta.previousDeltaRecordSha256);
+    expect(
+      delta.rows
+        .filter(
+          (row, i) =>
+            row.after.sha256 !== imageLoadingDelta.rows[i].after.sha256,
+        )
+        .map((row) => row.path),
+    ).toEqual(['apps/world-web/src/world-preview/PublicWorldMap.tsx']);
     const originalPins = (
       rows: { sourceRecord: string; path: string; before: unknown }[],
     ) =>
@@ -109,7 +125,7 @@ describe('pinned public brand shell derivation', () => {
     expect(originalPins(delta.rows)).toEqual(
       originalPins(countryHomeDelta.rows),
     );
-    const changedPostimages = delta.rows
+    const changedPostimages = imageLoadingDelta.rows
       .filter(
         (row, i) => row.after.sha256 !== mapPreviewDelta.rows[i].after.sha256,
       )
