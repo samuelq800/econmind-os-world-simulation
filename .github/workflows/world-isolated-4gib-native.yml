@@ -1,0 +1,95 @@
+name: World isolated native 4 GiB mixed load
+on:
+  push:
+    branches: [test/world-4gib-rehearsal-20261211]
+    paths: [.github/workflows/world-isolated-4gib-native.yml]
+permissions:
+  contents: read
+jobs:
+  native-world-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - name: Rebuild exact pinned fixture before entering the native test
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=2 origin 777e88085ce6657128e77e49491c96f477f27ad0
+          git -c user.name=Capacity-Test -c user.email=test@example.invalid cherry-pick FETCH_HEAD
+          pnpm install --frozen-lockfile
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api build
+          sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /workspace/.cloud-setup /workspace/.cloud-setup/evidence
+          parent=/workspace/.cloud-setup/evidence/postwar-gcu-opening-fresh-20261029T020748Z
+          child=/workspace/.cloud-setup/evidence/cap-source
+          env -i PATH="$PATH" HOME="$HOME" ECONMIND_ENV=ci NODE_ENV=test \
+            node tools/office-connection/postwar-gcu-opening.mjs \
+            --world WORLD_POSTWAR_GCU_OPENING_20261029_V1 --seed SEED_POSTWAR_GCU_OPENING_20261029_V1 \
+            --value-date 2026-10-29 --out "$parent"
+          echo "ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f  $parent/final-seed.json" | sha256sum -c -
+          env -i PATH="$PATH" HOME="$HOME" ECONMIND_ENV=ci NODE_ENV=test \
+            node tools/office-connection/postwar-rehearsal-child-source.mjs --parent "$parent/final-seed.json" --out "$child"
+          echo "835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f  $child/candidate-seed.json" | sha256sum -c -
+          echo "7d37e721da1021b290d8a1464e4fec096046efe623c2a5d12ee719a28fba5ae6  $child/receipts.json" | sha256sum -c -
+      - name: Run three cold starts, 30-minute bounded native mixed traffic, and exact recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c
+          test -f /sys/fs/cgroup/cgroup.controllers
+          cat > "$RUNNER_TEMP/world-api-cgroup.mjs" <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import fs from 'node:fs';
+          if (process.env.ECONMIND_REGISTERED_FINAL_NODE_CHILD === '1') {
+            assert.equal(process.env.ECONMIND_CAPACITY_TEST_ONLY,'1');
+            const root='/sys/fs/cgroup/world-capacity-'+String(process.pid);
+            execFileSync('sudo',['-n','mkdir',root]);
+            const set=(file,value)=>execFileSync('sudo',['-n','tee',root+'/'+file],{input:String(value)+'\n'});
+            set('memory.max',4*1024**3);
+            set('memory.swap.max',0);
+            set('cpu.max','200000 100000');
+            set('cgroup.procs',process.pid);
+            assert(fs.readFileSync('/proc/self/cgroup','utf8').includes('/world-capacity-'+process.pid));
+            fs.writeFileSync(process.env.ECONMIND_CAPACITY_CGROUP_RECORD,root);
+          }
+          JS
+          export NODE_OPTIONS="--import=$RUNNER_TEMP/world-api-cgroup.mjs"
+          export ECONMIND_CAPACITY_TEST_ONLY=1
+          export ECONMIND_REGISTERED_FINAL_NODE_NATIVE=1
+          export ECONMIND_FRESH_SOURCE_MANIFEST=/workspace/.cloud-setup/evidence/cap-source/manifest.json
+          export ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR=/workspace/.cloud-setup/evidence/cap
+          export ECONMIND_REGISTERED_FINAL_CANDIDATE_SHA="$(git rev-parse HEAD)"
+          export ECONMIND_CAPACITY_CGROUP_RECORD="$RUNNER_TEMP/world-api-cgroup-path"
+          export ECONMIND_CAPACITY_DURATION_MS=1800000
+          # All DB access is through the existing disposable, network-disabled Unix-socket fixture.
+          env -i PATH="$PATH" HOME="$HOME" CI=1 ECONMIND_ENV=ci NODE_OPTIONS="$NODE_OPTIONS" \
+            ECONMIND_CAPACITY_TEST_ONLY=1 ECONMIND_REGISTERED_FINAL_NODE_NATIVE=1 \
+            ECONMIND_FRESH_SOURCE_MANIFEST="$ECONMIND_FRESH_SOURCE_MANIFEST" \
+            ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR="$ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR" \
+            ECONMIND_REGISTERED_FINAL_CANDIDATE_SHA="$ECONMIND_REGISTERED_FINAL_CANDIDATE_SHA" \
+            ECONMIND_CAPACITY_CGROUP_RECORD="$ECONMIND_CAPACITY_CGROUP_RECORD" ECONMIND_CAPACITY_DURATION_MS=1800000 \
+            pnpm exec vitest run tests/world-core/world-4gib-mixed-rehearsal.test.ts --maxWorkers=1
+      - name: Print narrow measurement summary only
+        if: always()
+        shell: bash
+        run: |
+          summary=/workspace/.cloud-setup/evidence/cap/mixed-capacity-summary.json
+          if test -f "$summary"; then
+            node -e 'const s=require(process.argv[1]); delete s.error; if (s.write) delete s.write.error; console.log(JSON.stringify(s,null,2));' "$summary"
+          fi
