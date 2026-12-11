@@ -1,0 +1,156 @@
+/** Disposable World capacity rehearsal. Native PostgreSQL, fixtures and driver are
+ * local to this runner; only the forked registered Node belongs to the 4 GiB cgroup. */
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
+import path from 'node:path';
+import { it } from 'vitest';
+import { prepareFreshRegisteredNodeRehearsal } from '../support/fresh-registered-node-rehearsal.js';
+import { createRegisteredFinalDriver } from '../support/postwar-registered-final-driver.js';
+import { prepareFreshIndustryH0 } from '../support/prepare-fresh-industry-h0.js';
+
+const required = (key: string) => {
+  const result = process.env[key];
+  assert(result, 'MISSING_CAPACITY_INPUT:' + key);
+  return result;
+};
+const p95 = (samples: number[]) => samples.length
+  ? samples.slice().sort((a,b)=> a-b)[Math.ceil(samples.length * .95) - 1]
+  : null;
+
+it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
+  'measures native registered Node under bounded concurrent reads and serialized durable writes, then cold-recovers',
+  async () => {
+    const repositoryRoot = path.resolve(import.meta.dirname, '../..');
+    const evidenceDirectory = required('ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR');
+    const cgroupFile = required('ECONMIND_CAPACITY_CGROUP_RECORD');
+    assert(evidenceDirectory.startsWith('/workspace/.cloud-setup/evidence/'));
+    const durationMs = Number(required('ECONMIND_CAPACITY_DURATION_MS'));
+    assert([60000, 1800000].includes(durationMs));
+    await mkdir(evidenceDirectory, { recursive: true });
+    const metrics: Record<string,unknown> = { scope: 'TEST_ONLY_NATIVE_NODE_CGROUP_NOT_PRODUCTION', durationMs,
+      targetReadRps: 20, targetWritePerMinute: 20, status: 'SETUP', phases: [] };
+    const save = () => writeFile(path.join(evidenceDirectory, 'mixed-capacity-summary.json'), JSON.stringify(metrics,null,2)+'\n');
+    const phases = metrics.phases as unknown[];
+    let prepared: Awaited<ReturnType<typeof prepareFreshRegisteredNodeRehearsal>> | undefined;
+    let driver: ReturnType<typeof createRegisteredFinalDriver> | undefined;
+    const cap = async () => {
+      const group = (await readFile(cgroupFile,'utf8')).trim();
+      assert.match(group, /^\/sys\/fs\/cgroup\/world-capacity-[0-9]+$/u);
+      const read = async (file: string) => (await readFile(path.join(group,file),'utf8')).trim();
+      assert.equal(await read('memory.max'), '4294967296');
+      assert.equal(await read('memory.swap.max'), '0');
+      assert.equal(await read('cpu.max'), '200000 100000');
+      return { peakBytes: Number(await read('memory.peak')), memoryEvents: await read('memory.events') };
+    };
+    try {
+      await save();
+      prepared = await prepareFreshRegisteredNodeRehearsal({ repositoryRoot, evidenceDirectory,
+        manifestFile: required('ECONMIND_FRESH_SOURCE_MANIFEST'),
+        expectedCommit: required('ECONMIND_REGISTERED_FINAL_CANDIDATE_SHA') });
+      const {fixture, setup, descriptor} = prepared;
+      const worldId = fixture.marker.worldId;
+      await prepareFreshIndustryH0({ marker: fixture.marker, clone: fixture.clone,
+        publisherRole: setup.roles.publication,
+        evidencePath: path.join(evidenceDirectory, 'industry-h0-preparation.json') });
+      const allowedOrigin = 'https://pages-test.example';
+      driver = createRegisteredFinalDriver({ repositoryRoot, evidenceDirectory, worldId, installer: fixture.clone.installer,
+        allowedOrigin, signToken: (countryId) => { assert(countryId === 'COUNTRY_01' || countryId === 'COUNTRY_02'); return setup.signToken(countryId); } });
+      const d = driver;
+      const launch = async (name: string) => {
+        const started = performance.now();
+        await d.launch(descriptor);
+        const capResult = await cap();
+        phases.push({ name, startupMs: Math.round(performance.now()-started), ...capResult });
+        await save();
+      };
+      await launch('cold-1');
+      assert.deepEqual(await d.readHead(), {worldVersion:'0',eventSequence:'0'});
+      const p = setup.policies.COUNTRY_01;
+      const revision = 'CAPACITY_ENV_' + randomUUID().replaceAll('-','');
+      const budget = async (operation: 'SET_ENVELOPE'|'APPROVE_NEW_LINE') => {
+        const id = randomUUID().replaceAll('-',''), set = operation==='SET_ENVELOPE';
+        return d.makeRequest({ countryId:'COUNTRY_01', officeId:'FINANCE', commandType:'CORE_FINANCE_BUDGET_APPROPRIATION_V1',
+          commandId:'CAPACITY_CMD_'+id,idempotencyKey:'CAPACITY_KEY_'+id,
+          payload:{operation,scope:{worldId,countryId:'COUNTRY_01',entityRef:p.governmentEntityId,envelopeRef:p.envelopeRef,effectivePeriodRef:p.effectivePeriodRef},
+            currency:p.currency,amount:set?'1000':'1',envelopeRevisionRef:revision,lineRef:set?null:'CAPACITY_LINE_'+id,
+            revisionRef:set?revision:'CAPACITY_REV_'+id,predecessorRevisionRef:null} });
+      };
+      const apply = async (operation: 'SET_ENVELOPE'|'APPROVE_NEW_LINE') => {
+        const request = await budget(operation);
+        const fingerprint = await d.submit(request);
+        await d.consume(request.request.commandId,{countryId:request.request.countryId,commandType:request.request.commandType,fingerprint});
+        return request;
+      };
+      let last = await apply('SET_ENVELOPE');
+      await d.recover(last);
+      metrics.status='MIXED';
+      await save();
+      const begin = performance.now(), end = begin + durationMs;
+      const latencies:number[] = [], writeLatencies:number[] = [];
+      const readErrors:Record<string,number> = {}, reads = new Set<Promise<void>>();
+      const count = (key:string) => { readErrors[key]=(readErrors[key]??0)+1; };
+      let sent=0, dropped=0, writeAttempts=0, writeError:string|null=null;
+      let token:string|undefined, validThrough=0;
+      const readOne = async () => {
+        const t0 = performance.now();
+        try {
+          if (!token || t0 > validThrough) { token = setup.signToken('COUNTRY_01'); validThrough=t0+30000; }
+          const response = await fetch(d.origin()+'/v1/postwar-office-runtime',
+            { method:'POST',headers:{origin:allowedOrigin,authorization:'Bearer '+token,'content-type':'application/json'},
+              body:JSON.stringify({schemaVersion:'postwar-office-runtime-read-v1',requestId:randomUUID(),
+                operation:'READ_CURRENT_OFFICE_OPENING',officeId:'FINANCE',dataset:'ledger-balances',page:{offset:0,limit:25}}),
+              signal:AbortSignal.timeout(10000) });
+          const parsed = await response.json() as {ok?:boolean;error?:{code?:string}};
+          if (response.status === 200 && parsed.ok === true) latencies.push(performance.now()-t0);
+          else count('HTTP_'+response.status+'_'+(parsed.error?.code??'unknown'));
+        } catch(error) { count(error instanceof Error?error.name:'UNKNOWN'); }
+      };
+      const readLoop = async () => {
+        for (let due=begin; due<end; due+=50) {
+          const delay=due-performance.now(); if(delay>0) await sleep(delay);
+          if (performance.now()-due>250 || reads.size>=128) { dropped++; continue; }
+          sent++;
+          const task=readOne(); reads.add(task);
+          void task.finally(()=>reads.delete(task));
+        }
+        await Promise.all(reads);
+      };
+      const writeLoop = async () => {
+        for (let due=begin+3000; due<=end; due+=3000) {
+          const delay=due-performance.now(); if(delay>0) await sleep(delay);
+          if (performance.now()>=end+1) break;
+          const started = performance.now(); writeAttempts++;
+          try { last = await apply('APPROVE_NEW_LINE'); writeLatencies.push(performance.now()-started); }
+          catch (err) { writeError=err instanceof Error?err.message.slice(0,900):'UNKNOWN'; break; }
+        }
+      };
+      await Promise.all([readLoop(),writeLoop()]);
+      const loaded = await cap(); phases.push({name:'after-mixed',...loaded});
+      metrics.read = {offered:durationMs/50,sent,dropped,successful:latencies.length,errors:readErrors,p95Ms:p95(latencies)};
+      metrics.write = {offered:Math.floor(durationMs/3000),attempted:writeAttempts,finalized:writeLatencies.length,error:writeError,p95Ms:p95(writeLatencies)};
+      metrics.status='RECOVERY'; await save();
+      const head=await d.readHead();
+      await d.stop(); await launch('cold-2'); assert.deepEqual(await d.readHead(),head); await d.recover(last);
+      await d.stop(); await launch('cold-3'); assert.deepEqual(await d.readHead(),head); await d.recover(last);
+      assert.deepEqual(await d.readHead(),head);
+      metrics.recovery='EXACT_FINAL_NO_ADDITIONAL_WORLD_TRANSITION';
+      const accepted = phases.every((phase) => {
+        const m = phase as {peakBytes:number;memoryEvents:string};
+        return m.peakBytes<=Math.floor(3.2*1024**3) && /^oom 0$/m.test(m.memoryEvents) && /^oom_kill 0$/m.test(m.memoryEvents);
+      }) && sent===durationMs/50 && !dropped && Object.keys(readErrors).length===0 && (p95(latencies)??Infinity)<=2000
+         && !writeError && writeLatencies.length>=Math.floor(durationMs/3000)-1;
+      metrics.status=accepted?'PASSED_SCENARIO':'MEASURED_NOT_WITHIN_BUDGET';
+      assert(accepted,'CAPACITY_GATES_NOT_MET_SEE_SUMMARY');
+    } catch (err) {
+      if (metrics.status!=='MEASURED_NOT_WITHIN_BUDGET') metrics.status='FAILED_OR_BLOCKED';
+      metrics.error=err instanceof Error?err.message.slice(0,1200):'UNKNOWN'; throw err;
+    } finally {
+      try { await driver?.stop(); } finally {
+        try { await prepared?.setup.close(); } finally {
+          try { await prepared?.fixture.cleanup(); } finally { await save(); }
+        }
+      }
+    }
+  }, 4800000);
