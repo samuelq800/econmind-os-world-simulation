@@ -155,8 +155,50 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
       };
       // Sample only a bounded classification of active test-database sessions. No raw SQL/input appears in evidence.
       const dbWaitSamples:Record<string,number> = {};
-      let dbSamplingFailures=0, dbSamples=0, done=false;
+      let dbSamplingFailures=0, availabilitySamplingFailures=0, dbSamples=0, done=false;
       const poll = new AbortController();
+      // Classify exact-head availability in one test-fixture snapshot. Count
+      // only fixed labels: no country, head identifiers, SQL, rows or tokens in CI.
+      const financialAvailability: Record<string,number> = {};
+      const availabilityQueryMs: number[] = [];
+      const sampleFinancialAvailability = async () => {
+        const started = performance.now();
+        const { rows } = await fixture.clone.installer.query<{ bucket:string }>(`
+          select case when paged.document_ref is not null then
+            case when exists (
+              select 1 from world_v2.postwar_paged_current_revocation r
+              where r.world_id=h.world_id and r.document_ref=paged.document_ref
+            ) then 'PAGED_REVOKED'
+            when not exists (
+              select 1 from world_v2.authoritative_event e
+              where e.world_id=h.world_id and e.world_version=h.world_version
+                and e.event_sequence=h.event_sequence
+                and e.event_id=paged.coverage->>'coveredThroughEventId'
+                and e.event_fingerprint=paged.coverage->>'coveredThroughEventFingerprint'
+            ) then 'PAGED_EVENT_NOT_BOUND'
+            when paged.total_rows>0 and not exists (
+              select 1 from world_v2.postwar_paged_current_page p
+              where p.world_id=h.world_id and p.document_ref=paged.document_ref
+                and p.row_offset=0 and p.row_count>0
+            ) then 'PAGED_FIRST_PAGE_MISSING'
+            else 'PAGED_PRESENT' end
+            when legacy.document_ref is not null then 'LEGACY_PRESENT'
+            else 'NO_EXACT_HEAD_DOCUMENT' end as bucket
+          from world_v2.world_head h
+          left join world_v2.postwar_paged_current_document paged
+            on paged.world_id=h.world_id and paged.world_version=h.world_version
+            and paged.event_sequence=h.event_sequence and paged.country_id=$2
+            and paged.office_id='FINANCE' and paged.dataset='ledger-balances'
+          left join world_v2.postwar_mixed_current_document legacy
+            on legacy.world_id=h.world_id and legacy.world_version=h.world_version
+            and legacy.event_sequence=h.event_sequence and legacy.country_id=$2
+            and legacy.office_id='FINANCE' and legacy.dataset='ledger-balances'
+          where h.world_id=$1
+        `, [worldId, 'COUNTRY_01']);
+        const bucket = rows.length === 1 ? rows[0]!.bucket : 'NON_UNIQUE_OR_MISSING_HEAD';
+        financialAvailability[bucket]=(financialAvailability[bucket]??0)+1;
+        availabilityQueryMs.push(performance.now()-started);
+      };
       const sampleDb = async () => {
         while (!done) {
           try {
@@ -164,7 +206,11 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
               select (
                 case when query ilike '%read_postwar_paged_current_page%' then 'FINANCE_PAGE'
                      when query ilike '%read_postwar_mixed_current%' then 'FINANCE_MIXED'
-                     when query ilike '%consumer%' or query ilike '%postwar_publish%' or query ilike '%materialization%' then 'SETTLEMENT_OR_PROJECTION'
+                     when query ilike '%publish_postwar%' or query ilike '%postwar_publish%' then 'PROJECTION_PUBLISH'
+                     when query ilike '%materialization%' then 'MATERIALIZATION'
+                     when query ilike '%consumer%' then 'CONSUMER'
+                     when query ilike '%read_postwar_office_projection_seats%' then 'FINANCE_SEAT'
+                     when query ilike '%current_setting%transaction_read_only%' then 'READER_ROLE_CHECK'
                      else 'OTHER' end
               ) || ':' || coalesce(wait_event_type, 'RUNNABLE') as group_name, count(*)::int as count
               from pg_catalog.pg_stat_activity
@@ -172,6 +218,10 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
                 and state in ('active','idle in transaction','idle in transaction (aborted)')
               group by 1`);
             dbSamples++;
+            if (dbSamples % 2 === 1) {
+              try { await sampleFinancialAvailability(); }
+              catch { availabilitySamplingFailures++; }
+            }
             for (const row of rows) dbWaitSamples[row.group_name]=(dbWaitSamples[row.group_name]??0)+row.count;
           } catch { dbSamplingFailures++; }
           await sleep(2000,undefined,{signal:poll.signal}).catch(()=>undefined);
@@ -185,6 +235,7 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
         readFiveMinuteWindows:readWindows.map(w=>({successful:w.latency.length,errors:w.errors,p95Ms:p95(w.latency)})),
         writeStageP95Ms:Object.fromEntries(Object.entries(writeStages).map(([k,v])=>[k,{count:v.length,p95Ms:p95(v)}])),
         dbSamples,dbSamplingFailures,dbWaitSamples,
+        financialAvailability, availabilitySamplingFailures, availabilityQueryP95Ms:p95(availabilityQueryMs),
       };
       const loaded = await cap(); phases.push({name:'after-mixed',...loaded});
       metrics.read = {offered:durationMs/50,sent,dropped,successful:latencies.length,errors:readErrors,p95Ms:p95(latencies)};
