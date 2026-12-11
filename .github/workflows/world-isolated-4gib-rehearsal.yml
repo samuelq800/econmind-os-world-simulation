@@ -28,7 +28,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin 777e88085ce6657128e77e49491c96f477f27ad0
+          git fetch --no-tags --depth=2 origin 777e88085ce6657128e77e49491c96f477f27ad0
           git -c user.name=Capacity-Test -c user.email=test@example.invalid cherry-pick FETCH_HEAD
           pnpm install --frozen-lockfile
           pnpm --filter @econmind/core build
