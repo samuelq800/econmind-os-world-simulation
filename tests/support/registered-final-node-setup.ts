@@ -826,8 +826,14 @@ export async function createRegisteredFinalNodeSetup(input: {
         ref = 'EXECUTION_TEST_ONLY_FINAL_' + tag,
         clockRef = 'CLOCK_TEST_ONLY_FINAL_' + tag,
         controlRef = 'CONTROL_TEST_ONLY_FINAL_' + tag;
+      // The bounded capacity rehearsal covers three cold starts and 30 min of
+      // mixed traffic. Its disposable registration must outlive the 80 min
+      // native test timeout; all other fixtures keep the existing one-hour TTL.
+      const lifetimeMs = process.env.ECONMIND_CAPACITY_TEST_ONLY === '1'
+        ? 2 * 60 * 60 * 1000
+        : 60 * 60 * 1000;
       const validFromReal = new Date(Date.now() - 300000).toISOString(),
-        validUntilReal = new Date(Date.now() + 3600000).toISOString();
+        validUntilReal = new Date(Date.now() + lifetimeMs).toISOString();
       const clockOriginal = C.canonicalSerialize({
         schemaVersion: 'world-clock-original-v1',
         worldId: m.worldId,
