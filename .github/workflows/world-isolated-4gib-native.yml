@@ -212,163 +212,7 @@ jobs:
           fs.writeFileSync(file,s.replace(old,"        '--cpus',\n        '2',"));
           PG_QUOTA
           git add -- tests/support/postwar-native-reference-db.ts
-          # Two independently reviewed TEST_ONLY overlays; no migration files change.
-          base64 -d > "$RUNNER_TEMP/world-seat-scope.patch" <<'WORLD_SEAT_SCOPE'
-          ZGlmZiAtLWdpdCBhL3Rlc3RzL3dvcmxkLWNvcmUvcG9zdHdhci1vZmZpY2UtcHJvamVjdGlvbi1zdG9yZS50ZXN0LnRzIGIvdGVz
-          dHMvd29ybGQtY29yZS9wb3N0d2FyLW9mZmljZS1wcm9qZWN0aW9uLXN0b3JlLnRlc3QudHMKaW5kZXggNzExMDZjMi4uM2M3ZmE0
-          MiAxMDA2NDQKLS0tIGEvdGVzdHMvd29ybGQtY29yZS9wb3N0d2FyLW9mZmljZS1wcm9qZWN0aW9uLXN0b3JlLnRlc3QudHMKKysr
-          IGIvdGVzdHMvd29ybGQtY29yZS9wb3N0d2FyLW9mZmljZS1wcm9qZWN0aW9uLXN0b3JlLnRlc3QudHMKQEAgLTQ0Niw2ICs0NDYs
-          MTExIEBAIGRlc2NyaWJlKCdib3VuZGVkIGV4YWN0LWNvdW50cnkgcHJvamVjdGlvbiBTUUwgYW5kIHJ1bnRpbWUgcmVhZGVyJywg
-          KCkgPT4gewogICAgIGV4cGVjdChzZWF0ZWQucHJvb2YpLnRvRXF1YWwoe30pOwogICAgIGF3YWl0IGFkbWluKCk7CiAgIH0pOwor
-          ICBpdCgncmV0YWlucyBleGFjdCBzZWF0LCBwYWdlLCBhYnNlbmNlLCBhbmQgZGVuaWVkIGJlaGF2aW9yIGFmdGVyIHRoZSB0ZXN0
-          LW9ubHkgc2NvcGUgY29uc29saWRhdGlvbicsIGFzeW5jICgpID0+IHsKKyAgICBjb25zdCBub1NlYXQgPSAnMDAwMDAwMDAtMDAw
-          MC00MDAwLTgwMDAtMDAwMDAwMDAwMDk5JzsKKyAgICBjb25zdCBtZXRhZGF0YSA9IGFzeW5jICgpID0+CisgICAgICAoCisgICAg
-          ICAgIGF3YWl0IGRiLnF1ZXJ5KAorICAgICAgICAgICJzZWxlY3Qgb2lkLHByb293bmVyLHByb2FjbCxwcm9jb25maWcscHJvc2Vj
-          ZGVmLHByb2FyZ3R5cGVzLHByb2FsbGFyZ3R5cGVzIGZyb20gcGdfcHJvYyB3aGVyZSBvaWQ9J3dvcmxkX3YyLnJlYWRfcG9zdHdh
-          cl9vZmZpY2VfcHJvamVjdGlvbl9zZWF0cyh0ZXh0KSc6OnJlZ3Byb2NlZHVyZSIsCisgICAgICAgICkKKyAgICAgICkucm93czsK
-          KyAgICBjb25zdCBsb29rdXAgPSBhc3luYyAod2hvOiBzdHJpbmcsIHdvcmxkSWQ6IHN0cmluZykgPT4geworICAgICAgYXdhaXQg
-          cmVhZGVyU2Vzc2lvbih3aG8pOworICAgICAgYXdhaXQgZGIuZXhlYygKKyAgICAgICAgInNlbGVjdCBzZXRfY29uZmlnKCdlY29u
-          bWluZC5wb3N0d2FyX3NlYXRfYWJzZW5jZScsJ3t9Jyx0cnVlKSIsCisgICAgICApOworICAgICAgY29uc3Qgc2VhdHMgPSBhd2Fp
-          dCBzdG9yZS5yZWFkQ3VycmVudFNlYXRIZWFkZXJzRnJvbShleGVjdXRvciwgeworICAgICAgICB3b3JsZElkLAorICAgICAgfSk7
-          CisgICAgICBjb25zdCBwYWdlID0gYXdhaXQgc3RvcmUucmVhZFBhZ2VGcm9tKGV4ZWN1dG9yLCB7CisgICAgICAgIHdvcmxkSWQs
-          CisgICAgICAgIG9mZmljZUlkOiAnU09DSUFMJywKKyAgICAgICAgZGF0YXNldDogJ3Bvc2l0aW9ucycsCisgICAgICB9KTsKKyAg
-          ICAgIGNvbnN0IHByb29mID0gKAorICAgICAgICBhd2FpdCBkYi5xdWVyeSgKKyAgICAgICAgICAic2VsZWN0IGN1cnJlbnRfc2V0
-          dGluZygnZWNvbm1pbmQucG9zdHdhcl9zZWF0X2Fic2VuY2UnLCB0cnVlKTo6anNvbmIgYXMgdmFsdWUiLAorICAgICAgICApCisg
-          ICAgICApLnJvd3NbMF07CisgICAgICByZXR1cm4geyBzZWF0cywgcGFnZSwgcHJvb2YgfTsKKyAgICB9OworICAgIGNvbnN0IGlu
-          cHV0cyA9IFsKKyAgICAgIFtzdWJqZWN0LCB3b3JsZF0sCisgICAgICBbb3RoZXIsIHdvcmxkXSwKKyAgICAgIFtub1NlYXQsIHdv
-          cmxkXSwKKyAgICAgIFtub1NlYXQsICdXT1JMRF9URVNUX09OTFlfT1RIRVInXSwKKyAgICBdIGFzIGNvbnN0OworICAgIGNvbnN0
-          IGJhc2VsaW5lID0gW107CisgICAgZm9yIChjb25zdCBbd2hvLCB3b3JsZElkXSBvZiBpbnB1dHMpCisgICAgICBiYXNlbGluZS5w
-          dXNoKGF3YWl0IGxvb2t1cCh3aG8sIHdvcmxkSWQpKTsKKyAgICBjb25zdCBjaGVja0RlbmlhbHMgPSBhc3luYyAoKSA9PiB7Cisg
-          ICAgICBhd2FpdCBhZG1pbigpOworICAgICAgYXdhaXQgZXhwZWN0KAorICAgICAgICBkYi5xdWVyeSgKKyAgICAgICAgICAnc2Vs
-          ZWN0ICogZnJvbSB3b3JsZF92Mi5yZWFkX3Bvc3R3YXJfb2ZmaWNlX3Byb2plY3Rpb25fc2VhdHMoJDEpJywKKyAgICAgICAgICBb
-          d29ybGRdLAorICAgICAgICApLAorICAgICAgKS5yZWplY3RzLnRvTWF0Y2hPYmplY3QoeyBjb2RlOiAnNDI1MDEnIH0pOworICAg
-          ICAgY29uc3QgbWFsZm9ybWVkID0gc3ViamVjdC5yZXBsYWNlQWxsKCctJywgJycpOworICAgICAgYXdhaXQgcmVhZGVyU2Vzc2lv
-          bihtYWxmb3JtZWQpOworICAgICAgYXdhaXQgZXhwZWN0KAorICAgICAgICBzdG9yZS5yZWFkQ3VycmVudFNlYXRIZWFkZXJzRnJv
-          bShleGVjdXRvciwgeyB3b3JsZElkOiB3b3JsZCB9KSwKKyAgICAgICkucmVqZWN0cy50b1Rocm93KCdCT1VOREVEX1JFQURFUl9S
-          T0xFX1NVQkpFQ1RfT1JfU05BUFNIT1RfREVOSUVEJyk7CisgICAgICBleHBlY3QoCisgICAgICAgICgKKyAgICAgICAgICBhd2Fp
-          dCBkYi5xdWVyeSgKKyAgICAgICAgICAgICdzZWxlY3QgKiBmcm9tIHdvcmxkX3YyLnJlYWRfcG9zdHdhcl9vZmZpY2VfcHJvamVj
-          dGlvbl9zZWF0cygkMSknLAorICAgICAgICAgICAgW3dvcmxkXSwKKyAgICAgICAgICApCisgICAgICAgICkucm93cywKKyAgICAg
-          ICkudG9FcXVhbChbXSk7CisgICAgICBhd2FpdCBhZG1pbigpOworICAgICAgLy8gU2FtZSBhY3Rvciwgc2Vjb25kIGFjdGl2ZSBj
-          b3VudHJ5IGJpbmRpbmc6IG5ldmVyIHNpbGVudGx5IGNob29zZSBvbmUuCisgICAgICBhd2FpdCBkYi5xdWVyeSgKKyAgICAgICAg
-          Imluc2VydCBpbnRvIHdvcmxkX3YyLmN1cnJlbnRfY29tbWl0X2F1dGhvcml6YXRpb24gdmFsdWVzKCQxLCQyOjp1dWlkLCdDT1VO
-          VFJZXzAyJywnU09DSUFMJywnU09DSUFMX0xBQk9VUicsJ1RFQU1fVEVTVF9PTkxZJywnUkVWX1RFU1RfT05MWScsdHJ1ZSxub3co
-          KSkiLAorICAgICAgICBbd29ybGQsIHN1YmplY3RdLAorICAgICAgKTsKKyAgICAgIHRyeSB7CisgICAgICAgIGF3YWl0IHJlYWRl
-          clNlc3Npb24oc3ViamVjdCk7CisgICAgICAgIGF3YWl0IGV4cGVjdCgKKyAgICAgICAgICBkYi5xdWVyeSgKKyAgICAgICAgICAg
-          ICdzZWxlY3QgKiBmcm9tIHdvcmxkX3YyLnJlYWRfcG9zdHdhcl9vZmZpY2VfcHJvamVjdGlvbl9zZWF0cygkMSknLAorICAgICAg
-          ICAgICAgW3dvcmxkXSwKKyAgICAgICAgICApLAorICAgICAgICApLnJlamVjdHMudG9NYXRjaE9iamVjdCh7CisgICAgICAgICAg
-          Y29kZTogJzQyNTAxJywKKyAgICAgICAgICBtZXNzYWdlOiAnUE9TVFdBUl9DVVJSRU5UX1NFQVRfTk9UX0NPSEVSRU5UJywKKyAg
-          ICAgICAgfSk7CisgICAgICB9IGZpbmFsbHkgeworICAgICAgICBhd2FpdCBhZG1pbigpOworICAgICAgICBhd2FpdCBkYi5xdWVy
-          eSgKKyAgICAgICAgICAiZGVsZXRlIGZyb20gd29ybGRfdjIuY3VycmVudF9jb21taXRfYXV0aG9yaXphdGlvbiB3aGVyZSB3b3Js
-          ZF9pZD0kMSBhbmQgYXV0aF9zdWJqZWN0PSQyOjp1dWlkIGFuZCBjb3VudHJ5X2lkPSdDT1VOVFJZXzAyJyIsCisgICAgICAgICAg
-          W3dvcmxkLCBzdWJqZWN0XSwKKyAgICAgICAgKTsKKyAgICAgIH0KKyAgICB9OworICAgIGF3YWl0IGNoZWNrRGVuaWFscygpOwor
-          ICAgIGNvbnN0IHByaW9yID0gYXdhaXQgbWV0YWRhdGEoKTsKKyAgICBhd2FpdCBkYi5leGVjKAorICAgICAgYXdhaXQgcmVhZCgn
-          dGVzdHMvZml4dHVyZXMvc3FsL3Bvc3R3YXItc2VhdC1zaW5nbGUtc2NvcGUtcmVhZC5zcWwnKSwKKyAgICApOworICAgIGV4cGVj
-          dChhd2FpdCBtZXRhZGF0YSgpKS50b0VxdWFsKHByaW9yKTsKKyAgICBjb25zdCBjYW5kaWRhdGUgPSBbXTsKKyAgICBmb3IgKGNv
-          bnN0IFt3aG8sIHdvcmxkSWRdIG9mIGlucHV0cykKKyAgICAgIGNhbmRpZGF0ZS5wdXNoKGF3YWl0IGxvb2t1cCh3aG8sIHdvcmxk
-          SWQpKTsKKyAgICBleHBlY3QoY2FuZGlkYXRlKS50b0VxdWFsKGJhc2VsaW5lKTsKKyAgICBleHBlY3QoY2FuZGlkYXRlWzBdPy5z
-          ZWF0cykudG9IYXZlTGVuZ3RoKDEpOworICAgIGV4cGVjdChjYW5kaWRhdGVbMF0/LnBhZ2Uuc3RhdHVzKS50b0JlKCdQQUdFJyk7
-          CisgICAgZXhwZWN0KGNhbmRpZGF0ZVsyXT8ucHJvb2Y/LnZhbHVlKS50b01hdGNoT2JqZWN0KHsKKyAgICAgIHByb3RvY29sOiAn
-          dmVyaWZpZWQtc2VhdC1hYnNlbmNlLXYyJywKKyAgICAgIHN1YmplY3Q6IG5vU2VhdCwKKyAgICAgIHdvcmxkVmVyc2lvbjogJzAn
-          LAorICAgIH0pOworICAgIGV4cGVjdChjYW5kaWRhdGVbM10/LnByb29mPy52YWx1ZSkudG9FcXVhbCh7fSk7CisgICAgYXdhaXQg
-          Y2hlY2tEZW5pYWxzKCk7CisgICAgLy8gVGhlIHJlbWFpbmluZyBzdWl0ZSBhbHNvIGNoZWNrcyB0aGUgcmVwbGFjZW1lbnQgdW5k
-          ZXIgbGl2ZSBlbnRpdGxlbWVudAorICAgIC8vIHJldm9jYXRpb24sIG1pc3NpbmcgcmVsYXRlZCBvZmZpY2Ugc2NvcGUsIGFuZCBj
-          aGFuZ2VkIGV4YWN0IGhlYWQuCisgIH0pOwogICBpdCgncmVhZHMgYSB2ZXJpZmllZCBlbXB0eSBDQiBzZWN1cml0eSBkZWNsYXJh
-          dGlvbiBmcm9tIGFkbWl0dGVkIGJvdW5kZWQgc291cmNlIGRvY3Mgd2l0aG91dCBPTU8gYWRvcHRpb24gb3Igc3ludGhldGljIGFj
-          Y291bnRzJywgYXN5bmMgKCkgPT4gewogICAgIGF3YWl0IGFkbWluKCk7CiAgICAgYXdhaXQgZGIucXVlcnkoCmRpZmYgLS1naXQg
-          YS90ZXN0cy9maXh0dXJlcy9zcWwvcG9zdHdhci1zZWF0LXNpbmdsZS1zY29wZS1yZWFkLnNxbCBiL3Rlc3RzL2ZpeHR1cmVzL3Nx
-          bC9wb3N0d2FyLXNlYXQtc2luZ2xlLXNjb3BlLXJlYWQuc3FsCm5ldyBmaWxlIG1vZGUgMTAwNjQ0CmluZGV4IDAwMDAwMDAuLmJi
-          ZTAxYTMKLS0tIC9kZXYvbnVsbAorKysgYi90ZXN0cy9maXh0dXJlcy9zcWwvcG9zdHdhci1zZWF0LXNpbmdsZS1zY29wZS1yZWFk
-          LnNxbApAQCAtMCwwICsxLDExMSBAQAorLS0gVEVTVCBPTkxZLCBmb3J3YXJkIG92ZXJsYXkgb2YgdGhlIGV4YWN0IHJldGFpbmVk
-          IHNlYXQgcmVhZGVyLiBOb3QgcGFydCBvZgorLS0gdGhlIDIzIGltbXV0YWJsZSBtaWdyYXRpb25zOyBpbnN0YWxsIG9ubHkgaW50
-          byBhIGRpc3Bvc2FibGUgdGVzdCBkYXRhYmFzZS4KK2JlZ2luOworZG8gJHByZWRlY2Vzc29yJAorZGVjbGFyZSBwcmlvciBwZ19w
-          cm9jJXJvd3R5cGU7CitiZWdpbgorIHNlbGVjdCAqIGludG8gc3RyaWN0IHByaW9yIGZyb20gcGdfY2F0YWxvZy5wZ19wcm9jCisg
-          d2hlcmUgb2lkPSd3b3JsZF92Mi5yZWFkX3Bvc3R3YXJfb2ZmaWNlX3Byb2plY3Rpb25fc2VhdHModGV4dCknOjpyZWdwcm9jZWR1
-          cmU7CisgaWYgcGdfZ2V0X3VzZXJieWlkKHByaW9yLnByb293bmVyKTw+J3dvcmxkX3YyX3Bvc3R3YXJfcHJvamVjdGlvbl9vd25l
-          cicKKyBvciBub3QgcHJpb3IucHJvc2VjZGVmIG9yIHByaW9yLnByb2NvbmZpZyBpcyBkaXN0aW5jdCBmcm9tIGFycmF5WydzZWFy
-          Y2hfcGF0aD1wZ19jYXRhbG9nJ10KKyBvciBlbmNvZGUoc2hhMjU2KGNvbnZlcnRfdG8ocHJpb3IucHJvc3JjLCdVVEY4JykpLCdo
-          ZXgnKSA8PiAnNTUxNjkzYTNjZWNhOTcxMTgyMGMyYTE1ZjQxYTBhNDZhNTNlMDlkMThlMjBkMGM0OTc5ODAzNWExMWYxMDZkNicg
-          dGhlbgorICByYWlzZSBleGNlcHRpb24gJ1RFU1RfT05MWV9TRUFUX1JFQURFUl9FWEFDVF9QUkVERUNFU1NPUl9SRVFVSVJFRCc7
-          CisgZW5kIGlmOworZW5kOworJHByZWRlY2Vzc29yJDsKK2NyZWF0ZSBvciByZXBsYWNlIGZ1bmN0aW9uIHdvcmxkX3YyLnJlYWRf
-          cG9zdHdhcl9vZmZpY2VfcHJvamVjdGlvbl9zZWF0cyhwX3dvcmxkIHRleHQpCityZXR1cm5zIHRhYmxlKHdvcmxkX2lkIHRleHQs
-          Y291bnRyeV9pZCB0ZXh0LG9mZmljZV9pZCB0ZXh0LGF1dGhfc3ViamVjdCB0ZXh0LHRlYW1faWQgdGV4dCxhdXRob3JpemF0aW9u
-          X3JldmlzaW9uIHRleHQsc2NvcGVfa2V5IHRleHQsc2VhdF9yZWYgdGV4dCxhZG1pc3Npb25fcmVmIHRleHQsc2VlZF9pZCB0ZXh0
-          LHNlZWRfZmluZ2VycHJpbnQgdGV4dCxtb2RlbF92ZXJzaW9uIHRleHQscmVwbGF5X2JpbmRpbmcgdGV4dCxzb3VyY2VfYnVuZGxl
-          X3NoYTI1NiB0ZXh0LHdvcmxkX3ZlcnNpb24gdGV4dCxldmVudF9zZXF1ZW5jZSB0ZXh0KQorbGFuZ3VhZ2UgcGxwZ3NxbCBzZWN1
-          cml0eSBkZWZpbmVyIHNldCBzZWFyY2hfcGF0aD1wZ19jYXRhbG9nIGFzICQkCitkZWNsYXJlCisgdl9jbGFpbSB0ZXh0OworIHZf
-          c3ViamVjdCB1dWlkOworIHMgcmVjb3JkOworYmVnaW4KKyBpZiBub3Qgd29ybGRfdjIucG9zdHdhcl9wcm9qZWN0aW9uX3JlYWRl
-          cl9hbGxvd2VkKCkgdGhlbgorICByYWlzZSBleGNlcHRpb24gJ1BPU1RXQVJfQk9VTkRFRF9SRUFERVJfUk9MRV9ERU5JRUQnIHVz
-          aW5nIGVycmNvZGU9JzQyNTAxJzsKKyBlbmQgaWY7CisgcGVyZm9ybSBzZXRfY29uZmlnKCdlY29ubWluZC5wb3N0d2FyX3Byb2pl
-          Y3Rpb25fd29ybGQnLHBfd29ybGQsdHJ1ZSk7Cisgdl9jbGFpbTo9Y3VycmVudF9zZXR0aW5nKCdyZXF1ZXN0Lmp3dC5jbGFpbS5z
-          dWInLHRydWUpOworIC0tIEV4YWN0bHkgdGhlIGNhbm9uaWNhbCBVVUlEIHRleHQgdGhhdCBjYW4gZXF1YWwgYW4gZXhpc3Rpbmcg
-          dXVpZDo6dGV4dC4KKyAtLSBEbyBub3QgbGV0IFVVSUQncyBwZXJtaXNzaXZlIGlucHV0IGdyYW1tYXIgYXV0aG9yaXplIGFueSBv
-          dGhlciBzcGVsbGluZy4KKyBpZiB2X2NsYWltIGNvbGxhdGUgIkMiIH4gJ15bMC05YS1mXXs4fS1bMC05YS1mXXs0fS1bMC05YS1m
-          XXs0fS1bMC05YS1mXXs0fS1bMC05YS1mXXsxMn0kJyB0aGVuCisgIHZfc3ViamVjdDo9dl9jbGFpbTo6dXVpZDsKKyBlbmQgaWY7
-          CisgZm9yIHMgaW4KKyAgd2l0aCBhY3RpdmUgYXMgbWF0ZXJpYWxpemVkICgKKyAgIHNlbGVjdCBhLndvcmxkX2lkLGEuYXV0aF9z
-          dWJqZWN0LGEuY291bnRyeV9pZCxhLm9mZmljZV9pZCxhLnRlYW1faWQsYS5hdXRob3JpemF0aW9uX3ZlcnNpb24sCisgICAgYS5v
-          ZmZpY2VfaWQgaW4gKCdDQVBUQUlOJywnRklOQU5DRScsJ0NFTlRSQUxfQkFOSycsJ0lORFVTVFJZJywnVFJBREUnLCdTT0NJQUwn
-          KQorICAgICBhbmQgYS5jYXBhYmlsaXR5PWFueShjYXNlIGEub2ZmaWNlX2lkIHdoZW4gJ1NPQ0lBTCcgdGhlbiBhcnJheVsnU09D
-          SUFMX0xBQk9VUicsJ1NPQ0lBTF9FRFVDQVRJT04nLCdTT0NJQUxfREVWRUxPUE1FTlQnXSB3aGVuICdGSU5BTkNFJyB0aGVuIGFy
-          cmF5WydGSU5BTkNFX1RSRUFTVVJZJywnRklOQU5DRV9CVURHRVQnLCdGSU5BTkNFX1BVQkxJQ19ERUJUJ10gd2hlbiAnQ0VOVFJB
-          TF9CQU5LJyB0aGVuIGFycmF5WydDRU5UUkFMX0JBTktfTU9ORVRBUllfUE9MSUNZJywnQ0VOVFJBTF9CQU5LX0JBTktJTkdfU1RB
-          QklMSVRZJywnQ0VOVFJBTF9CQU5LX0ZYX1JFU0VSVkVTJ10gd2hlbiAnSU5EVVNUUlknIHRoZW4gYXJyYXlbJ0lORFVTVFJZX1BS
-          T0RVQ1RJT04nLCdJTkRVU1RSWV9URUNITk9MT0dZJywnSU5EVVNUUllfUkVTT1VSQ0VTJ10gd2hlbiAnVFJBREUnIHRoZW4gYXJy
-          YXlbJ1RSQURFX1BPTElDWScsJ1RSQURFX0NPTlRSQUNUUycsJ1RSQURFX0ZPUkVJR05fQUZGQUlSUyddIHdoZW4gJ0NBUFRBSU4n
-          IHRoZW4gYXJyYXlbJ0NBUFRBSU5fU1RSQVRFR1knLCdDQVBUQUlOX0NBQklORVQnLCdDQVBUQUlOX0NSSVNJU19DT09SRElOQVRJ
-          T04nXSBlbHNlIGFycmF5W106OnRleHRbXSBlbmQpIGFzIHN1cHBvcnRlZAorICAgZnJvbSB3b3JsZF92Mi5jdXJyZW50X2NvbW1p
-          dF9hdXRob3JpemF0aW9uIGEKKyAgIHdoZXJlIGEud29ybGRfaWQ9cF93b3JsZCBhbmQgYS5hdXRoX3N1YmplY3Q9dl9zdWJqZWN0
-          IGFuZCBhLmFjdGl2ZQorICApLCBtYXRjaGVkIGFzIG1hdGVyaWFsaXplZCAoCisgICBzZWxlY3QgZGlzdGluY3QgdC53b3JsZF9p
-          ZCx0LmF1dGhfc3ViamVjdCx0LmNvdW50cnlfaWQsdC5vZmZpY2VfaWQsdC50ZWFtX2lkLAorICAgIHQuYXV0aG9yaXphdGlvbl9y
-          ZXZpc2lvbixlLnNjb3BlX2tleSx0LnNlYXRfcmVmCisgICBmcm9tIGFjdGl2ZSBhCisgICBqb2luIHdvcmxkX3YyLnJ1bnRpbWVf
-          cmVhZF9zZWF0IHQgb24gdC53b3JsZF9pZD1hLndvcmxkX2lkCisgICAgYW5kIHQuYXV0aF9zdWJqZWN0PWEuYXV0aF9zdWJqZWN0
-          IGFuZCB0LmNvdW50cnlfaWQ9YS5jb3VudHJ5X2lkCisgICAgYW5kIHQub2ZmaWNlX2lkPWEub2ZmaWNlX2lkIGFuZCB0LnRlYW1f
-          aWQ9YS50ZWFtX2lkCisgICAgYW5kIHQuYXV0aG9yaXphdGlvbl9yZXZpc2lvbj1hLmF1dGhvcml6YXRpb25fdmVyc2lvbgorICAg
-          am9pbiB3b3JsZF92Mi5wcm9qZWN0aW9uX2VudGl0bGVtZW50IGUgb24gZS53b3JsZF9pZD10LndvcmxkX2lkCisgICAgYW5kIGUu
-          YXV0aF9zdWJqZWN0PXQuYXV0aF9zdWJqZWN0IGFuZCBlLmF1dGhvcml6YXRpb25fdmVyc2lvbj10LmF1dGhvcml6YXRpb25fcmV2
-          aXNpb24KKyAgICBhbmQgZS5jbGFzc2lmaWNhdGlvbj0nT0ZGSUNFX1BSSVZBVEUnCisgICAgYW5kIGUuc2NvcGVfa2V5PSdPRkZJ
-          Q0VfJ3x8dXBwZXIoZW5jb2RlKGNvbnZlcnRfdG8odC5jb3VudHJ5X2lkLCdVVEY4JyksJ2hleCcpKXx8J18nfHx1cHBlcihlbmNv
-          ZGUoY29udmVydF90byh0Lm9mZmljZV9pZCwnVVRGOCcpLCdoZXgnKSkKKyAgICBhbmQgZS5hY3RpdmUgYW5kIGUucmV2b2tlZF9h
-          dCBpcyBudWxsCisgICB3aGVyZSBhLnN1cHBvcnRlZAorICApLCB2ZXJkaWN0IGFzIG1hdGVyaWFsaXplZCAoCisgICBzZWxlY3Qg
-          Y291bnQoZGlzdGluY3QgYS5vZmZpY2VfaWQpIGFzIG9mZmljZXMsCisgICAgY291bnQoZGlzdGluY3QgKGEuY291bnRyeV9pZCxh
-          LnRlYW1faWQsYS5hdXRob3JpemF0aW9uX3ZlcnNpb24pKSBhcyBiaW5kaW5ncywKKyAgICBleGlzdHMoCisgICAgIHNlbGVjdCAx
-          IGZyb20gYWN0aXZlIHggd2hlcmUgbm90IGNvYWxlc2NlKHguc3VwcG9ydGVkLGZhbHNlKQorICAgICAgb3Igbm90IGV4aXN0cygK
-          KyAgICAgICBzZWxlY3QgMSBmcm9tIG1hdGNoZWQgbSB3aGVyZSBtLndvcmxkX2lkPXgud29ybGRfaWQKKyAgICAgICAgYW5kIG0u
-          YXV0aF9zdWJqZWN0PXguYXV0aF9zdWJqZWN0IGFuZCBtLmNvdW50cnlfaWQ9eC5jb3VudHJ5X2lkCisgICAgICAgIGFuZCBtLm9m
-          ZmljZV9pZD14Lm9mZmljZV9pZCBhbmQgbS50ZWFtX2lkPXgudGVhbV9pZAorICAgICAgICBhbmQgbS5hdXRob3JpemF0aW9uX3Jl
-          dmlzaW9uPXguYXV0aG9yaXphdGlvbl92ZXJzaW9uCisgICAgICApCisgICAgKSBhcyBtYWxmb3JtZWQKKyAgIGZyb20gYWN0aXZl
-          IGEKKyAgKSwgYWRtaXNzaW9uIGFzIG1hdGVyaWFsaXplZCAoCisgICBzZWxlY3QgKiBmcm9tIHdvcmxkX3YyLnBvc3R3YXJfcHJv
-          amVjdGlvbl9hZG1pc3Npb25faGVhZGVyKHBfd29ybGQpCisgICkKKyAgc2VsZWN0IHYub2ZmaWNlcyx2LmJpbmRpbmdzLHYubWFs
-          Zm9ybWVkLHAuKgorICBmcm9tIHZlcmRpY3QgdgorICBsZWZ0IGpvaW4gbGF0ZXJhbCAoCisgICBzZWxlY3QgbS53b3JsZF9pZCxt
-          LmNvdW50cnlfaWQsbS5vZmZpY2VfaWQsbS5hdXRoX3N1YmplY3Q6OnRleHQgYXMgYXV0aF9zdWJqZWN0LAorICAgIG0udGVhbV9p
-          ZCxtLmF1dGhvcml6YXRpb25fcmV2aXNpb24sbS5zY29wZV9rZXksbS5zZWF0X3JlZiwKKyAgICBhLmFkbWlzc2lvbl9yZWYsYS5z
-          ZWVkX2lkLGEuc2VlZF9maW5nZXJwcmludCxhLm1vZGVsX3ZlcnNpb24sYS5yZXBsYXlfYmluZGluZyxhLnNvdXJjZV9idW5kbGVf
-          c2hhMjU2LAorICAgIGgud29ybGRfdmVyc2lvbjo6dGV4dCBhcyB3b3JsZF92ZXJzaW9uLGguZXZlbnRfc2VxdWVuY2U6OnRleHQg
-          YXMgZXZlbnRfc2VxdWVuY2UKKyAgIGZyb20gbWF0Y2hlZCBtCisgICBqb2luIHdvcmxkX3YyLndvcmxkX2hlYWQgaCBvbiBoLndv
-          cmxkX2lkPW0ud29ybGRfaWQKKyAgIGNyb3NzIGpvaW4gYWRtaXNzaW9uIGEKKyAgIHdoZXJlIHYub2ZmaWNlczw9NiBhbmQgdi5i
-          aW5kaW5nczw9MSBhbmQgbm90IHYubWFsZm9ybWVkCisgICBvcmRlciBieSBtLm9mZmljZV9pZCBsaW1pdCA3CisgICkgcCBvbiB0
-          cnVlCisgIG9yZGVyIGJ5IHAub2ZmaWNlX2lkCisgbG9vcAorICBpZiBzLm9mZmljZXM+NiBvciBzLmJpbmRpbmdzPjEgb3Igcy5t
-          YWxmb3JtZWQgdGhlbgorICAgcmFpc2UgZXhjZXB0aW9uICdQT1NUV0FSX0NVUlJFTlRfU0VBVF9OT1RfQ09IRVJFTlQnIHVzaW5n
-          IGVycmNvZGU9JzQyNTAxJzsKKyAgZW5kIGlmOworICBpZiBzLndvcmxkX2lkIGlzIG51bGwgdGhlbgorICAgaWYgcy5iaW5kaW5n
-          cz0wIGFuZCBjdXJyZW50X3NldHRpbmcoJ2Vjb25taW5kLnBvc3R3YXJfc2VhdF9hYnNlbmNlJyx0cnVlKT0ne30nIHRoZW4KKyAg
-          cGVyZm9ybSBzZXRfY29uZmlnKCdlY29ubWluZC5wb3N0d2FyX3NlYXRfYWJzZW5jZScsanNvbmJfYnVpbGRfb2JqZWN0KAorICAg
-          ICdwcm90b2NvbCcsJ3ZlcmlmaWVkLXNlYXQtYWJzZW5jZS12MicsJ3dvcmxkSWQnLHcud29ybGRfaWQsCisgICAgJ3N1YmplY3Qn
-          LGN1cnJlbnRfc2V0dGluZygncmVxdWVzdC5qd3QuY2xhaW0uc3ViJyksJ21vZGVsVmVyc2lvbicsYS5tb2RlbF92ZXJzaW9uLAor
-          ICAgICdzZWVkUmVmJyxhLnNlZWRfaWQsJ2NvbnRlbnRIYXNoJyxhLnNlZWRfZmluZ2VycHJpbnQsJ2FkbWlzc2lvblJlZicsYS5h
-          ZG1pc3Npb25fcmVmLAorICAgICd3b3JsZFZlcnNpb24nLHcud29ybGRfdmVyc2lvbjo6dGV4dCk6OnRleHQsdHJ1ZSkKKyAgZnJv
-          bSB3b3JsZF92Mi53b3JsZF9oZWFkIHcgY3Jvc3Mgam9pbiB3b3JsZF92Mi5wb3N0d2FyX3Byb2plY3Rpb25fYWRtaXNzaW9uX2hl
-          YWRlcihwX3dvcmxkKSBhCisgIHdoZXJlIHcud29ybGRfaWQ9cF93b3JsZDsKKyBlbmQgaWY7CisgICBjb250aW51ZTsKKyAgZW5k
-          IGlmOworICB3b3JsZF9pZDo9cy53b3JsZF9pZDsgY291bnRyeV9pZDo9cy5jb3VudHJ5X2lkOyBvZmZpY2VfaWQ6PXMub2ZmaWNl
-          X2lkOworICBhdXRoX3N1YmplY3Q6PXMuYXV0aF9zdWJqZWN0OyB0ZWFtX2lkOj1zLnRlYW1faWQ7CisgIGF1dGhvcml6YXRpb25f
-          cmV2aXNpb246PXMuYXV0aG9yaXphdGlvbl9yZXZpc2lvbjsgc2NvcGVfa2V5Oj1zLnNjb3BlX2tleTsKKyAgc2VhdF9yZWY6PXMu
-          c2VhdF9yZWY7IGFkbWlzc2lvbl9yZWY6PXMuYWRtaXNzaW9uX3JlZjsgc2VlZF9pZDo9cy5zZWVkX2lkOworICBzZWVkX2Zpbmdl
-          cnByaW50Oj1zLnNlZWRfZmluZ2VycHJpbnQ7IG1vZGVsX3ZlcnNpb246PXMubW9kZWxfdmVyc2lvbjsKKyAgcmVwbGF5X2JpbmRp
-          bmc6PXMucmVwbGF5X2JpbmRpbmc7IHNvdXJjZV9idW5kbGVfc2hhMjU2Oj1zLnNvdXJjZV9idW5kbGVfc2hhMjU2OworICB3b3Js
-          ZF92ZXJzaW9uOj1zLndvcmxkX3ZlcnNpb247IGV2ZW50X3NlcXVlbmNlOj1zLmV2ZW50X3NlcXVlbmNlOworICByZXR1cm4gbmV4
-          dDsKKyBlbmQgbG9vcDsKK2VuZDskJDsKK2NvbW1pdDsK
-          WORLD_SEAT_SCOPE
-          echo '2a947f90ea11cde63e452acad8f21bed55cfde0911ed7949da01de456339ad50' " $RUNNER_TEMP/world-seat-scope.patch" | sha256sum -c -
-          git apply --check "$RUNNER_TEMP/world-seat-scope.patch"
-          git apply --index "$RUNNER_TEMP/world-seat-scope.patch"
-          echo '9158ff668f467b534c0200063f5d63dfa15f51706b4ec022363507ec076e2a76  tests/fixtures/sql/postwar-seat-single-scope-read.sql' | sha256sum -c -
+          # One independently reviewed TEST_ONLY overlay; no migration files change.
           base64 -d > "$RUNNER_TEMP/world-budget-sql.patch" <<'WORLD_BUDGET_ENCODER'
           ZGlmZiAtLWdpdCBhL3Rlc3RzL2ZpeHR1cmVzL3NxbC9idWRnZXQtc3RhdGUtY2Fub25pY2FsLWVuY29kZXItdGVzdC1vbmx5LnNx
           bCBiL3Rlc3RzL2ZpeHR1cmVzL3NxbC9idWRnZXQtc3RhdGUtY2Fub25pY2FsLWVuY29kZXItdGVzdC1vbmx5LnNxbApuZXcgZmls
@@ -513,19 +357,18 @@ jobs:
           const hook=[
             '      assert.equal(process.env.ECONMIND_CAPACITY_TEST_ONLY, "1");',
             '      const fixtureSql=(name: string)=>readFile(path.join(repositoryRoot,"tests/fixtures/sql",name),"utf8");',
-            '      await fixture.clone.installer.query(await fixtureSql("postwar-seat-single-scope-read.sql"));',
             '      const budgetEncoder=await fixtureSql("budget-state-canonical-encoder-test-only.sql");',
             '      await fixture.clone.installer.query("SET econmind.budget_encoder_test_only=\'1\';\\n"+budgetEncoder+"\\nRESET econmind.budget_encoder_test_only;");',
-            '      metrics.reviewedSqlCandidates=["exact-seat-single-scope","exact-budget-canonical-state"];',
+            '      metrics.reviewedSqlCandidates=["exact-budget-canonical-state"];',
             '      await save();'
           ].join('\n');
           fs.writeFileSync(file,s.replace(before,before+'\n'+hook));
           SQL_OVERLAYS
           git add -- tests/fixtures/sql/budget-state-canonical-encoder-test-only.sql tests/world-core/world-4gib-mixed-rehearsal.test.ts
-          test "$(git diff --cached --name-only | wc -l)" -eq 10
+          test "$(git diff --cached --name-only | wc -l)" -eq 8
           git diff --cached --check
           git -c user.name=Capacity-Test -c user.email=test@example.invalid commit -m 'test-only: isolate verified World read and budget replay candidates'
-          echo 'CAPACITY_EXPERIMENT combined_candidate readPool=2 fixturePostgresCpu=2 exactSeatSql=1 exactBudgetSql=1'
+          echo 'CAPACITY_EXPERIMENT combined_candidate readPool=2 fixturePostgresCpu=2 exactSeatSql=0 exactBudgetSql=1'
           # Keep the shallow source checkout, but fetch each exact historical provenance commit.
           # Do this before rebuilding the expensive source; do not bypass any original-byte comparison.
           node --input-type=module -e '
