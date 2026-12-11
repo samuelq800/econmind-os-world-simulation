@@ -2,7 +2,9 @@ name: World isolated native 4 GiB mixed load
 on:
   push:
     branches: [test/world-4gib-rehearsal-20261211]
-    paths: [.github/workflows/world-isolated-4gib-native.yml]
+    paths:
+      - .github/workflows/world-isolated-4gib-native.yml
+      - tests/world-core/world-4gib-mixed-rehearsal.test.ts
 permissions:
   contents: read
 jobs:
