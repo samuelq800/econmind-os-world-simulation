@@ -105,7 +105,9 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
       let last = await apply('SET_ENVELOPE');
       await d.recover(last);
       metrics.status='MIXED';
+      metrics.mixedStartedAt = new Date().toISOString();
       await save();
+      console.info('CAPACITY_MIXED_STARTED', metrics.mixedStartedAt, 'durationMs', durationMs);
       const begin = performance.now(), end = begin + durationMs;
       const latencies:number[] = [], headersLatencies:number[] = [], writeLatencies:number[] = [];
       const readWindows = Array.from({length:Math.ceil(durationMs/300000)},()=>({latency:[] as number[], errors:0}));
@@ -187,7 +189,9 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
       const loaded = await cap(); phases.push({name:'after-mixed',...loaded});
       metrics.read = {offered:durationMs/50,sent,dropped,successful:latencies.length,errors:readErrors,p95Ms:p95(latencies)};
       metrics.write = {offered:Math.floor(durationMs/3000),attempted:writeAttempts,finalized:writeLatencies.length,error:writeError,p95Ms:p95(writeLatencies)};
+      metrics.mixedDrainedAt = new Date().toISOString();
       metrics.status='RECOVERY'; await save();
+      console.info('CAPACITY_MIXED_DRAINED', metrics.mixedDrainedAt);
       const head=await d.readHead();
       await d.stop(); await launch('cold-2'); assert.deepEqual(await d.readHead(),head); await d.recover(last);
       await d.stop(); await launch('cold-3'); assert.deepEqual(await d.readHead(),head); await d.recover(last);
