@@ -112,6 +112,7 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
       const latencies:number[] = [], headersLatencies:number[] = [], writeLatencies:number[] = [];
       const readWindows = Array.from({length:Math.ceil(durationMs/300000)},()=>({latency:[] as number[], errors:0}));
       let peakReadInFlight = 0;
+      const dispatchedReadInFlight: number[] = [];
       const readErrors:Record<string,number> = {}, reads = new Set<Promise<void>>();
       const count = (key:string) => { readErrors[key]=(readErrors[key]??0)+1; };
       let sent=0, dropped=0, writeAttempts=0, writeError:string|null=null;
@@ -140,6 +141,7 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
           sent++;
           const task=readOne(); reads.add(task);
           peakReadInFlight=Math.max(peakReadInFlight,reads.size);
+          dispatchedReadInFlight.push(reads.size);
           void task.finally(()=>reads.delete(task));
         }
         await Promise.all(reads);
@@ -232,6 +234,7 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
       finally { done=true; poll.abort(); await sampling; }
       metrics.diagnostics={
         readTimeToHeadersP95Ms:p95(headersLatencies), peakReadInFlight,
+        dispatchedReadInFlightP95:p95(dispatchedReadInFlight),
         readFiveMinuteWindows:readWindows.map(w=>({successful:w.latency.length,errors:w.errors,p95Ms:p95(w.latency)})),
         writeStageP95Ms:Object.fromEntries(Object.entries(writeStages).map(([k,v])=>[k,{count:v.length,p95Ms:p95(v)}])),
         dbSamples,dbSamplingFailures,dbWaitSamples,
