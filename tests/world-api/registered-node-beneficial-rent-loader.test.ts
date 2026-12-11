@@ -1,7 +1,7 @@
 /** TEST_ONLY Core data, not an admitted operating world or production acceptance. */
 import { createHash } from 'node:crypto';
-import { mkdtemp, writeFile, rm, truncate } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, writeFile, rm, truncate } from 'node:fs/promises';
+import { join, parse, relative, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as C from '@econmind/core';
@@ -67,15 +67,27 @@ function fixture() {
   );
   return { parent, seed: child.seed, receipts: [child.receipt] };
 }
+function fixtureArtifactPath(path: string) {
+  // The registered config takes POSIX-style absolute paths. Windows Node can
+  // open that spelling on the current drive; keep the fixture there.
+  return process.platform === 'win32'
+    ? '/' + relative(parse(process.cwd()).root, path).split(sep).join('/')
+    : path;
+}
 async function files() {
+  const root =
+    process.platform === 'win32'
+      ? join(process.cwd(), 'node_modules', '.cache')
+      : tmpdir();
+  await mkdir(root, { recursive: true });
   const f = fixture(),
-    dir = await mkdtemp(join(tmpdir(), 'registered-rent-loader-'));
+    dir = await mkdtemp(join(root, 'registered-rent-loader-'));
   directories.push(dir);
   const put = async (name: string, value: unknown) => {
     const bytes = C.canonicalSerialize(value),
       path = join(dir, name);
     await writeFile(path, bytes);
-    return { path, hash: sha(bytes) };
+    return { path: fixtureArtifactPath(path), hash: sha(bytes) };
   };
   const child = await put('child.json', f.seed),
     parent = await put('parent.json', f.parent),
@@ -328,13 +340,19 @@ describe('registered Node bounded genuine rent artifact loader', () => {
     await writeFile(large, 'x');
     await truncate(large, REGISTERED_NODE_SEED_MAX_BYTES + 1);
     await expect(
-      loadRegisteredNodeStartupArtifacts({ ...request, seedPath: large }),
+      loadRegisteredNodeStartupArtifacts({
+        ...request,
+        seedPath: fixtureArtifactPath(large),
+      }),
     ).rejects.toThrow('BYTE_LIMIT');
     await truncate(large, REGISTERED_NODE_RENT_RECEIPTS_MAX_BYTES + 1);
     await expect(
       loadRegisteredNodeStartupArtifacts({
         ...request,
-        beneficialRent: { ...request.beneficialRent, receiptsPath: large },
+        beneficialRent: {
+          ...request.beneficialRent,
+          receiptsPath: fixtureArtifactPath(large),
+        },
       }),
     ).rejects.toThrow('BYTE_LIMIT');
   });

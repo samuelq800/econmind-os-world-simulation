@@ -118,21 +118,30 @@ async function readPinnedJson(path: string, expected: string, maximum: number) {
     )
       throw Error('NODE_ARTIFACT_BYTE_LIMIT_OR_REGULAR_FILE_REQUIRED');
     const hash = createHash('sha256');
-    const chunks: Buffer[] = [];
+    const bytes = Buffer.allocUnsafe(before.size);
     let count = 0;
-    for (;;) {
-      const chunk = Buffer.allocUnsafe(Math.min(65536, maximum - count + 1));
-      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+    while (count < bytes.length) {
+      const { bytesRead } = await handle.read(
+        bytes,
+        count,
+        Math.min(65536, bytes.length - count),
+        null,
+      );
       if (bytesRead === 0) break;
+      hash.update(bytes.subarray(count, count + bytesRead));
       count += bytesRead;
-      if (count > maximum)
-        throw Error('NODE_ARTIFACT_BYTE_LIMIT_OR_REGULAR_FILE_REQUIRED');
-      const bytes = chunk.subarray(0, bytesRead);
-      hash.update(bytes);
-      chunks.push(bytes);
     }
+    // Check EOF on the same open handle. A byte here can only overwrite
+    // already-hashed data on a rejected path, so no extra buffer is needed.
+    const extra =
+      count === bytes.length
+        ? (await handle.read(bytes, 0, 1, null)).bytesRead
+        : 0;
+    if (extra !== 0 && count === maximum)
+      throw Error('NODE_ARTIFACT_BYTE_LIMIT_OR_REGULAR_FILE_REQUIRED');
     const after = await handle.stat();
     if (
+      extra !== 0 ||
       count !== before.size ||
       after.size !== before.size ||
       after.ino !== before.ino ||
@@ -144,9 +153,7 @@ async function readPinnedJson(path: string, expected: string, maximum: number) {
     const actual = hash.digest('hex');
     if (actual !== expected) throw Error('NODE_ARTIFACT_FILE_HASH_MISMATCH');
     const value: unknown = JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(
-        Buffer.concat(chunks, count),
-      ),
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes),
     );
     return {
       value,
