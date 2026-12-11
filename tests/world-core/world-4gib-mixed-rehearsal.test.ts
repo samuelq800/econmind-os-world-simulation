@@ -42,7 +42,7 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
       assert.equal(await read('memory.max'), '4294967296');
       assert.equal(await read('memory.swap.max'), '0');
       assert.equal(await read('cpu.max'), '200000 100000');
-      return { peakBytes: Number(await read('memory.peak')), memoryEvents: await read('memory.events') };
+      return { peakBytes: Number(await read('memory.peak')), memoryEvents: await read('memory.events'), cpuStat: await read('cpu.stat') };
     };
     try {
       await save();
@@ -78,10 +78,28 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
             currency:p.currency,amount:set?'1000':'1',envelopeRevisionRef:revision,lineRef:set?null:'CAPACITY_LINE_'+id,
             revisionRef:set?revision:'CAPACITY_REV_'+id,predecessorRevisionRef:null} });
       };
+      const writeStages = { buildMs: [] as number[], submitDriverMs: [] as number[], submitHttpMs: [] as number[],
+        consumeToRpcResultMs: [] as number[], verifyAndRecordMs: [] as number[] };
+      const evidence = d.report as { http: {elapsedMs: number}[]; stages: {name: string;at: string}[] };
       const apply = async (operation: 'SET_ENVELOPE'|'APPROVE_NEW_LINE') => {
+        const start = performance.now();
         const request = await budget(operation);
+        const built = performance.now();
         const fingerprint = await d.submit(request);
+        const submitted = performance.now(), consumeStarted = Date.now(), startStage = evidence.stages.length;
         await d.consume(request.request.commandId,{countryId:request.request.countryId,commandType:request.request.commandType,fingerprint});
+        if (operation === 'APPROVE_NEW_LINE') {
+          const step = evidence.stages.slice(startStage).find((entry) => entry.name === 'ACTUAL_CONSUMPTION_STEP');
+          writeStages.buildMs.push(built-start);
+          writeStages.submitDriverMs.push(submitted-built);
+          const actualHttpMs = evidence.http.at(-1)?.elapsedMs;
+          if (typeof actualHttpMs === 'number' && Number.isFinite(actualHttpMs)) writeStages.submitHttpMs.push(actualHttpMs);
+          if (step) {
+            const t = Date.parse(step.at);
+            writeStages.consumeToRpcResultMs.push(Math.max(0,t-consumeStarted));
+            writeStages.verifyAndRecordMs.push(Math.max(0,Date.now()-t));
+          }
+        }
         return request;
       };
       let last = await apply('SET_ENVELOPE');
@@ -89,13 +107,16 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
       metrics.status='MIXED';
       await save();
       const begin = performance.now(), end = begin + durationMs;
-      const latencies:number[] = [], writeLatencies:number[] = [];
+      const latencies:number[] = [], headersLatencies:number[] = [], writeLatencies:number[] = [];
+      const readWindows = Array.from({length:Math.ceil(durationMs/300000)},()=>({latency:[] as number[], errors:0}));
+      let peakReadInFlight = 0;
       const readErrors:Record<string,number> = {}, reads = new Set<Promise<void>>();
       const count = (key:string) => { readErrors[key]=(readErrors[key]??0)+1; };
       let sent=0, dropped=0, writeAttempts=0, writeError:string|null=null;
       let token:string|undefined, validThrough=0;
       const readOne = async () => {
         const t0 = performance.now();
+        const window = readWindows[Math.min(readWindows.length-1, Math.floor((t0-begin)/300000))]!;
         try {
           if (!token || t0 > validThrough) { token = setup.signToken('COUNTRY_01'); validThrough=t0+30000; }
           const response = await fetch(d.origin()+'/v1/postwar-office-runtime',
@@ -103,10 +124,12 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
               body:JSON.stringify({schemaVersion:'postwar-office-runtime-read-v1',requestId:randomUUID(),
                 operation:'READ_CURRENT_OFFICE_OPENING',officeId:'FINANCE',dataset:'ledger-balances',page:{offset:0,limit:25}}),
               signal:AbortSignal.timeout(10000) });
+          const headsMs = performance.now()-t0;
           const parsed = await response.json() as {ok?:boolean;error?:{code?:string}};
-          if (response.status === 200 && parsed.ok === true) latencies.push(performance.now()-t0);
-          else count('HTTP_'+response.status+'_'+(parsed.error?.code??'unknown'));
-        } catch(error) { count(error instanceof Error?error.name:'UNKNOWN'); }
+          if (response.status === 200 && parsed.ok === true) {
+            const ms=performance.now()-t0; latencies.push(ms); headersLatencies.push(headsMs); window.latency.push(ms);
+          } else { window.errors++; count('HTTP_'+response.status+'_'+(parsed.error?.code??'unknown')); }
+        } catch(error) { window.errors++; count(error instanceof Error?error.name:'UNKNOWN'); }
       };
       const readLoop = async () => {
         for (let due=begin; due<end; due+=50) {
@@ -114,6 +137,7 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
           if (performance.now()-due>250 || reads.size>=128) { dropped++; continue; }
           sent++;
           const task=readOne(); reads.add(task);
+          peakReadInFlight=Math.max(peakReadInFlight,reads.size);
           void task.finally(()=>reads.delete(task));
         }
         await Promise.all(reads);
@@ -127,7 +151,39 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
           catch (err) { writeError=err instanceof Error?err.message.slice(0,900):'UNKNOWN'; break; }
         }
       };
-      await Promise.all([readLoop(),writeLoop()]);
+      // Sample only a bounded classification of active test-database sessions. No raw SQL/input appears in evidence.
+      const dbWaitSamples:Record<string,number> = {};
+      let dbSamplingFailures=0, dbSamples=0, done=false;
+      const poll = new AbortController();
+      const sampleDb = async () => {
+        while (!done) {
+          try {
+            const { rows } = await fixture.clone.installer.query<{ group_name:string; count:number }>(`
+              select (
+                case when query ilike '%read_postwar_paged_current_page%' then 'FINANCE_PAGE'
+                     when query ilike '%read_postwar_mixed_current%' then 'FINANCE_MIXED'
+                     when query ilike '%consumer%' or query ilike '%postwar_publish%' or query ilike '%materialization%' then 'SETTLEMENT_OR_PROJECTION'
+                     else 'OTHER' end
+              ) || ':' || coalesce(wait_event_type, 'RUNNABLE') as group_name, count(*)::int as count
+              from pg_catalog.pg_stat_activity
+              where datname=current_database() and pid<>pg_backend_pid()
+                and state in ('active','idle in transaction','idle in transaction (aborted)')
+              group by 1`);
+            dbSamples++;
+            for (const row of rows) dbWaitSamples[row.group_name]=(dbWaitSamples[row.group_name]??0)+row.count;
+          } catch { dbSamplingFailures++; }
+          await sleep(2000,undefined,{signal:poll.signal}).catch(()=>undefined);
+        }
+      };
+      const sampling = sampleDb();
+      try { await Promise.all([readLoop(),writeLoop()]); }
+      finally { done=true; poll.abort(); await sampling; }
+      metrics.diagnostics={
+        readTimeToHeadersP95Ms:p95(headersLatencies), peakReadInFlight,
+        readFiveMinuteWindows:readWindows.map(w=>({successful:w.latency.length,errors:w.errors,p95Ms:p95(w.latency)})),
+        writeStageP95Ms:Object.fromEntries(Object.entries(writeStages).map(([k,v])=>[k,{count:v.length,p95Ms:p95(v)}])),
+        dbSamples,dbSamplingFailures,dbWaitSamples,
+      };
       const loaded = await cap(); phases.push({name:'after-mixed',...loaded});
       metrics.read = {offered:durationMs/50,sent,dropped,successful:latencies.length,errors:readErrors,p95Ms:p95(latencies)};
       metrics.write = {offered:Math.floor(durationMs/3000),attempted:writeAttempts,finalized:writeLatencies.length,error:writeError,p95Ms:p95(writeLatencies)};
