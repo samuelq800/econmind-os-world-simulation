@@ -68,9 +68,10 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
       await launch('cold-1');
       assert.deepEqual(await d.readHead(), {worldVersion:'0',eventSequence:'0'});
       const p = setup.policies.COUNTRY_01;
-      const revision = 'CAPACITY_ENV_' + randomUUID().replaceAll('-','');
+      const capacityId = () => randomUUID().replaceAll('-','').toUpperCase();
+      const revision = 'CAPACITY_ENV_' + capacityId();
       const budget = async (operation: 'SET_ENVELOPE'|'APPROVE_NEW_LINE') => {
-        const id = randomUUID().replaceAll('-',''), set = operation==='SET_ENVELOPE';
+        const id = capacityId(), set = operation==='SET_ENVELOPE';
         return d.makeRequest({ countryId:'COUNTRY_01', officeId:'FINANCE', commandType:'CORE_FINANCE_BUDGET_APPROPRIATION_V1',
           commandId:'CAPACITY_CMD_'+id,idempotencyKey:'CAPACITY_KEY_'+id,
           payload:{operation,scope:{worldId,countryId:'COUNTRY_01',entityRef:p.governmentEntityId,envelopeRef:p.envelopeRef,effectivePeriodRef:p.effectivePeriodRef},
@@ -145,7 +146,26 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
       assert(accepted,'CAPACITY_GATES_NOT_MET_SEE_SUMMARY');
     } catch (err) {
       if (metrics.status!=='MEASURED_NOT_WITHIN_BUDGET') metrics.status='FAILED_OR_BLOCKED';
-      metrics.error=err instanceof Error?err.message.slice(0,1200):'UNKNOWN'; throw err;
+      metrics.error=err instanceof Error?err.message.slice(0,1200):'UNKNOWN';
+      // Report only the last HTTP status and a bounded, machine-readable error
+      // code. The fixture's full driver evidence contains input payloads.
+      try {
+        const evidence = JSON.parse(await readFile(path.join(evidenceDirectory,'driver-progress.json'),'utf8')) as {
+          http?: {status?:number}[];
+          stages?: {name?:string;responseBody?:{code?:unknown;status?:unknown;error?:unknown}}[];
+        };
+        const lastHttp = evidence.http?.at(-1);
+        const failure = evidence.stages?.at(-1);
+        const body = failure?.name==='HTTP_FAILURE' ? failure.responseBody : undefined;
+        const error = body?.error;
+        const code = typeof error==='object' && error!==null && 'code' in error ? error.code : body?.code ?? error;
+        if (typeof lastHttp?.status==='number') metrics.lastDriverHttp = {
+          status: lastHttp.status,
+          ...(typeof code==='string' && /^[A-Z][A-Z0-9_]{1,79}$/.test(code) ? {code} : {}),
+          ...(typeof body?.status==='string' && /^[A-Z][A-Z0-9_]{1,79}$/.test(body.status) ? {result:body.status} : {}),
+        };
+      } catch { /* diagnostic only; retain the original test failure */ }
+      throw err;
     } finally {
       try { await driver?.stop(); } finally {
         try { await prepared?.setup.close(); } finally {
