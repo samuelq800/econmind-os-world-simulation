@@ -32,6 +32,26 @@ jobs:
           set -euo pipefail
           git fetch --no-tags --depth=2 origin 777e88085ce6657128e77e49491c96f477f27ad0
           git -c user.name=Capacity-Test -c user.email=test@example.invalid cherry-pick FETCH_HEAD
+          # TEST_ONLY A/B intervention, deliberately absent from main and the proposed runtime.
+          # Keep exactly the same egress, auth, SQL, CPU, memory, write lane, and gates.
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const file='apps/world-api/src/runtime/registered-node-service.ts';
+          let source=fs.readFileSync(file,'utf8');
+          for (const [before,after] of [
+            ['const pool = (connectionString: string) => {','const pool = (connectionString: string, maxConnections = 2) => {'],
+            ['        max: 2,','        max: maxConnections,'],
+            ['      read: pool(urls.read),','      read: pool(urls.read, 4),'],
+          ]) {
+            assert.equal(source.split(before).length,2,'CAPACITY_READ_POOL_AB_SOURCE_DRIFT');
+            source=source.replace(before,after);
+          }
+          fs.writeFileSync(file,source);
+          JS
+          git add -- apps/world-api/src/runtime/registered-node-service.ts
+          git -c user.name=Capacity-Test -c user.email=test@example.invalid commit -m 'test-only: isolate World read pool cap 4'
+          printf '%s\n' 'CAPACITY_EXPERIMENT readPool=4 otherPools=2'
           # Keep the shallow source checkout, but fetch each exact historical provenance commit.
           # Do this before rebuilding the expensive source; do not bypass any original-byte comparison.
           node --input-type=module -e '
