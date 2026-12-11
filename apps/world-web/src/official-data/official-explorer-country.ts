@@ -385,9 +385,11 @@ export function createOfficialExplorerCountryLoader(
             !response.body
           )
             return { kind: 'error', reason: 'SOURCE_UNAVAILABLE' };
-          const reader = response.body.getReader(),
-            parts: Uint8Array[] = [];
           const spec = OFFICIAL_EXPLORER_COUNTRY_FILES[number];
+          // Keep just the pinned decoded-body size, not a retained array of
+          // network chunks followed by a second full-size copy.
+          const bytes = new Uint8Array(spec.bytes);
+          const reader = response.body.getReader();
           let length = 0;
           const stop = () => {
             void reader.cancel().catch(() => undefined);
@@ -399,12 +401,12 @@ export function createOfficialExplorerCountryLoader(
               if (controller.signal.aborted)
                 return { kind: 'stale', reason: 'READ_ABORTED' };
               if (part.done) break;
-              length += part.value.byteLength;
-              if (length > spec.bytes) {
+              if (part.value.byteLength > spec.bytes - length) {
                 stop();
                 return { kind: 'error', reason: 'SOURCE_TOO_LARGE' };
               }
-              parts.push(part.value);
+              bytes.set(part.value, length);
+              length += part.value.byteLength;
             }
           } finally {
             controller.signal.removeEventListener('abort', stop);
@@ -412,12 +414,6 @@ export function createOfficialExplorerCountryLoader(
           }
           if (length !== spec.bytes)
             return { kind: 'error', reason: 'SOURCE_HASH_MISMATCH' };
-          const bytes = new Uint8Array(length);
-          let offset = 0;
-          for (const part of parts) {
-            bytes.set(part, offset);
-            offset += part.byteLength;
-          }
           const digest = new Uint8Array(
             await crypto.subtle.digest('SHA-256', bytes),
           );

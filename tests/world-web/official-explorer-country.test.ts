@@ -193,6 +193,42 @@ describe('official selected-source explorer lazy country adapter', () => {
     },
   );
 
+  it('verifies a fragmented country payload without retaining borrowed chunks', async () => {
+    const content = bytes('70');
+    const slab = new Uint8Array(4093);
+    let cursor = 0;
+    const source = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (cursor === content.length) {
+            slab.fill(0);
+            controller.close();
+            return;
+          }
+          const chunk = content.subarray(cursor, cursor + slab.length);
+          slab.set(chunk);
+          cursor += chunk.length;
+          controller.enqueue(slab.subarray(0, chunk.length));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const loader = makeLoader(
+      vi.fn(
+        async () =>
+          new Response(source, {
+            headers: { 'content-type': 'application/json' },
+          }),
+      ) as unknown as typeof fetch,
+    );
+    const result = await loader.load('70');
+    expect(result.kind).toBe('ready');
+    if (result.kind !== 'ready') throw Error(JSON.stringify(result));
+    expect(result.data.source.countryFileSha256).toBe(
+      OFFICIAL_EXPLORER_COUNTRY_FILES['70'].sha256,
+    );
+  });
+
   it('rejects changed file bytes even when source identity labels remain correct', async () => {
     const tampered = Buffer.from(
       bytes().toString('utf8').replace('Avenor', 'Xvenor'),
