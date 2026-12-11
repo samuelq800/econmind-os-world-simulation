@@ -1,6 +1,8 @@
 /** Disposable World capacity rehearsal. Native PostgreSQL, fixtures and driver are
  * local to this runner; only the forked registered Node belongs to the 4 GiB cgroup. */
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -65,8 +67,51 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
         phases.push({ name, startupMs: Math.round(performance.now()-started), ...capResult });
         await save();
       };
+
+      // Restrict profiling to the verified disposable, Unix-socket clone.
+      assert.match(fixture.clone.database,/^postwar_clone_[a-z0-9_]{1,24}_[a-f0-9]{10}$/u);
+      assert.equal(fixture.marker.classification,'TEST_ONLY_ISOLATED_REFERENCE_NOT_PRODUCTION');
+      const local = await fixture.clone.installer.query<{ db:string; unix:boolean; local_only:boolean }>(
+        "select current_database() as db, inet_server_addr() is null as unix, current_setting('listen_addresses')='' as local_only");
+      assert.deepEqual(local.rows,[{db:fixture.clone.database,unix:true,local_only:true}]);
+      await fixture.clone.installer.query(`alter database "${fixture.clone.database}" set track_functions to 'pl'`);
       await launch('cold-1');
       assert.deepEqual(await d.readHead(), {worldVersion:'0',eventSequence:'0'});
+      const pgCpu = async () => {
+        const name=fixture.marker.ownedContainer;
+        if (!/^[a-z0-9][a-z0-9_.-]{1,100}$/u.test(name)) return null;
+        const run=promisify(execFile);
+        const {stdout: owner}=await run('docker',['inspect','--format',
+          '{{index .Config.Labels "econmind.reference.nonce"}}',name],{timeout:3000,maxBuffer:16384});
+        assert.equal(owner.trim(),fixture.marker.ownershipNonce);
+        const {stdout}=await run('docker',['exec',name,'cat','/sys/fs/cgroup/cpu.max',
+          '/sys/fs/cgroup/cpu.stat'],{timeout:3000,maxBuffer:16384});
+        const [quota,...lines]=stdout.trim().split('\n');
+        const cpu=Object.fromEntries(lines.map(line=>line.trim().split(/\s+/u)).filter(([key,value])=>
+          ['usage_usec','nr_periods','nr_throttled','throttled_usec'].includes(key!) && /^\d+$/u.test(value??''))
+          .map(([key,value])=>[key,Number(value)]));
+        return {quota: /^\d+ \d+$/u.test(quota??'') ? quota : 'UNAVAILABLE',...cpu};
+      };
+      type FunctionStats={ name:string; calls:number; total_ms:number; self_ms:number };
+      const pgFunctions=async () => {
+        const result=await fixture.clone.installer.query<FunctionStats>(`
+          select funcname::text as name,sum(calls)::float8 as calls,
+            sum(total_time)::float8 as total_ms,sum(self_time)::float8 as self_ms
+          from pg_catalog.pg_stat_user_functions
+          where schemaname='world_v2' and funcname ~ '^[a-z_][a-z_0-9]{1,62}$'
+          group by funcname order by funcname
+        `);
+        return result.rows;
+      };
+      const functionDelta=(before:FunctionStats[],after:FunctionStats[]) => {
+        const prior=new Map(before.map(row=>[row.name,row]));
+        return after.map(row=>{
+          const old=prior.get(row.name);
+          return {name:row.name,calls:row.calls-(old?.calls??0),
+            totalMs:Math.round(row.total_ms-(old?.total_ms??0)),
+            selfMs:Math.round(row.self_ms-(old?.self_ms??0))};
+        }).filter(row=>row.calls>0).sort((a,b)=>b.selfMs-a.selfMs).slice(0,24);
+      };
       const p = setup.policies.COUNTRY_01;
       const capacityId = () => randomUUID().replaceAll('-','').toUpperCase();
       const revision = 'CAPACITY_ENV_' + capacityId();
@@ -104,6 +149,8 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
       };
       let last = await apply('SET_ENVELOPE');
       await d.recover(last);
+      const profileBefore=await pgFunctions();
+      const cpuBefore=await pgCpu().catch(()=>null);
       metrics.status='MIXED';
       metrics.mixedStartedAt = new Date().toISOString();
       await save();
@@ -232,6 +279,9 @@ it.skipIf(process.env.ECONMIND_CAPACITY_TEST_ONLY !== '1')(
       const sampling = sampleDb();
       try { await Promise.all([readLoop(),writeLoop()]); }
       finally { done=true; poll.abort(); await sampling; }
+      metrics.postgresProfile={scope:'TEST_ONLY_FUNCTION_WALL_TIME_NOT_NESTED_SUM',
+        functions:functionDelta(profileBefore,await pgFunctions()),
+        cpuBefore,cpuAfter:await pgCpu().catch(()=>null)};
       metrics.diagnostics={
         readTimeToHeadersP95Ms:p95(headersLatencies), peakReadInFlight,
         dispatchedReadInFlightP95:p95(dispatchedReadInFlight),
