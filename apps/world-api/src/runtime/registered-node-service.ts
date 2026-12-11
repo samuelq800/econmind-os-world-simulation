@@ -43,6 +43,7 @@ export async function startConfiguredRegisteredNodeService(input: {
   readonly repositoryRoot: string;
   readonly configurationPath: string;
   readonly environment: NodeJS.ProcessEnv;
+  readonly commandRecoveryRequired?: () => boolean;
 }) {
   const configurationText = await readFile(input.configurationPath, 'utf8');
   const c = parseRegisteredNodeConfiguration(configurationText);
@@ -253,6 +254,9 @@ export async function startConfiguredRegisteredNodeService(input: {
     proofExposedToOwner = rentSource !== undefined;
     node = await startRegisteredPostwarOfficeNodeBootstrap({
       binding,
+      ...(input.commandRecoveryRequired
+        ? { commandRecoveryRequired: input.commandRecoveryRequired }
+        : {}),
       api: {
         ...season1,
         environment: c.environment,

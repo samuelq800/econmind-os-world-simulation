@@ -176,6 +176,7 @@ function createApiServer(
   postwarIndustryConnection?: PostwarIndustryConnection,
   industryUtilityPlanningReader?: Readonly<PostwarIndustryUtilityPlanningReader>,
   socialServiceCreationPlanningReader?: Readonly<PostwarSocialServiceCreationPlanningReader>,
+  commandRecoveryRequired?: () => boolean,
 ) {
   let ready = false;
   let databaseReady = officialCountryPool === undefined;
@@ -198,27 +199,32 @@ function createApiServer(
     postwarIndustryConnection !== undefined ||
     postwarSocialConnection !== undefined ||
     postwarTreasuryFxConnection !== undefined
-      ? createPostwarOfficeNodeRoute({
-          ...(postwarCentralBankConnection
-            ? { centralBank: postwarCentralBankConnection }
-            : {}),
-          ...(postwarTradeConnection ? { trade: postwarTradeConnection } : {}),
-          ...(postwarIndustryConnection
-            ? { industry: postwarIndustryConnection }
-            : {}),
-          ...(postwarCaptainConnection
-            ? { captain: postwarCaptainConnection }
-            : {}),
-          ...(postwarSocialConnection
-            ? { social: postwarSocialConnection }
-            : {}),
-          ...(postwarTreasuryFxConnection
-            ? { treasuryFx: postwarTreasuryFxConnection }
-            : {}),
-          ...(postwarFinanceConnection
-            ? { finance: postwarFinanceConnection }
-            : {}),
-        })
+      ? createPostwarOfficeNodeRoute(
+          {
+            ...(postwarCentralBankConnection
+              ? { centralBank: postwarCentralBankConnection }
+              : {}),
+            ...(postwarTradeConnection
+              ? { trade: postwarTradeConnection }
+              : {}),
+            ...(postwarIndustryConnection
+              ? { industry: postwarIndustryConnection }
+              : {}),
+            ...(postwarCaptainConnection
+              ? { captain: postwarCaptainConnection }
+              : {}),
+            ...(postwarSocialConnection
+              ? { social: postwarSocialConnection }
+              : {}),
+            ...(postwarTreasuryFxConnection
+              ? { treasuryFx: postwarTreasuryFxConnection }
+              : {}),
+            ...(postwarFinanceConnection
+              ? { finance: postwarFinanceConnection }
+              : {}),
+          },
+          commandRecoveryRequired ? { commandRecoveryRequired } : {},
+        )
       : postwarFinanceConnection === undefined
         ? undefined
         : createPostwarFinanceNodeRoute(postwarFinanceConnection);
@@ -280,6 +286,9 @@ function createApiServer(
                   configured: true,
                   productionReady: false,
                   manualConsumptionOnly: true,
+                  ...(commandRecoveryRequired?.()
+                    ? { commandIntake: 'RECOVERY_REQUIRED' }
+                    : {}),
                 },
               }
             : {}),
@@ -595,6 +604,7 @@ export async function startApiRuntime(
   config: ApiRuntimeConfig = readApiRuntimeConfig(),
   dependencies: {
     readonly season1Fetch?: typeof fetch;
+    readonly commandRecoveryRequired?: () => boolean;
     readonly officialCountryPool?: ManagedOfficialCountryPool;
     readonly postwarFinanceConnection?: PostwarFinanceConnection;
     readonly postwarSocialConnection?: PostwarSocialConnection;
@@ -659,6 +669,7 @@ export async function startApiRuntime(
       shared?.industry,
       shared?.industryUtilityPlanningReader,
       shared?.socialServiceCreationPlanningReader,
+      dependencies.commandRecoveryRequired,
     );
   } catch (error) {
     return failStartupAfterCleanup(error, [

@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { runRegisteredConsumer } from '../../apps/world-api/src/runtime/registered-consumer-runner.js';
 
@@ -24,6 +25,23 @@ describe('explicit registered FIFO runner', () => {
     expect(idle).toHaveBeenCalledTimes(1);
   });
 
+  it('gives ready I/O a turn between successive steps without starting another consumer', async () => {
+    const order: string[] = [];
+    const io = setImmediate().then(() => order.push('io'));
+    await runRegisteredConsumer({
+      consumer: {
+        async consumeOnce() {
+          order.push('step');
+          return { status: 'PROCESSED' };
+        },
+      },
+      signal: new AbortController().signal,
+      maxSteps: 2,
+      report: vi.fn(),
+    });
+    await io;
+    expect(order).toEqual(['step', 'io', 'step']);
+  });
   it('rejects an unbounded or invalid batch before consuming', async () => {
     const consumeOnce = vi.fn(async () => ({ status: 'IDLE' as const }));
     await expect(

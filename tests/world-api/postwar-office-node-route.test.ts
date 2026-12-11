@@ -3,6 +3,9 @@
 import { describe, it, expect } from 'vitest';
 import { CAPTAIN_POLITICAL_CAPITAL_COMMAND } from '@econmind/core';
 import { createPostwarCaptainConnection } from '../../apps/world-api/src/runtime/postwar-captain-connection.js';
+import { runRegisteredConsumer } from '../../apps/world-api/src/runtime/registered-consumer-runner.js';
+import { createOfficeCommandClient } from '../../apps/world-web/src/office-command/client.js';
+import { officeCommandFixture } from '../world-web/office-command-fixture.js';
 import { startApiRuntime } from '../../apps/world-api/src/runtime.js';
 import { createPostwarOfficeCommandFetchHandler } from '../../apps/world-api/src/runtime/postwar-office-command-fetch-handler.js';
 import {
@@ -245,6 +248,129 @@ describe('fixed dual-office standard Node entry', () => {
       await api.shutdown();
     }
     expect(p.stops).toEqual(['FINANCE', 'SOCIAL']);
+  });
+  it('serves light HTTP and receipt recovery during a slow finite FIFO step, then rejects further writes only', async () => {
+    const p = ports();
+    let recoveryRequired = false;
+    const api = await startApiRuntime(
+      { environment: 'ci', host: '127.0.0.1', port: 0, shutdownGraceMs: 50 },
+      {
+        postwarFinanceConnection: p.finance,
+        postwarSocialConnection: p.social,
+        commandRecoveryRequired: () => recoveryRequired,
+      },
+    );
+    const release = Promise.withResolvers<{
+      status: 'BLOCKED';
+      commandId: string;
+    }>();
+    let steps = 0;
+    const running = runRegisteredConsumer({
+      consumer: {
+        consumeOnce() {
+          steps++;
+          return release.promise;
+        },
+      },
+      signal: new AbortController().signal,
+      maxSteps: 3,
+      report() {},
+    }).catch((error: unknown) => {
+      recoveryRequired = true;
+      return error;
+    });
+    const command = envelope();
+    const post = (path: string, value: unknown) =>
+      fetch(api.origin + path, {
+        method: 'POST',
+        headers: {
+          origin,
+          authorization: 'Bearer TEST_ONLY_OPAQUE',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(value),
+        signal: AbortSignal.timeout(2000),
+      });
+    try {
+      expect(steps).toBe(1);
+      const light = await fetch(api.origin + '/readyz', {
+        signal: AbortSignal.timeout(2000),
+      });
+      expect(light.status).toBe(200);
+      await light.body?.cancel();
+      const admitted = await post('/v1/office-command', command);
+      expect(await admitted.json()).toMatchObject({
+        error: { code: 'FIXTURE_SOCIAL' },
+      });
+      expect(p.calls).toHaveLength(1);
+      const receipt = await post('/v1/command-recovery', recovery(command));
+      expect(await receipt.json()).toMatchObject({
+        error: { code: 'FIXTURE_SOCIAL' },
+      });
+
+      release.resolve({ status: 'BLOCKED', commandId: 'COMMAND_TEST' });
+      await expect(running).resolves.toEqual(
+        Error('REGISTERED_CONSUMER_REQUIRES_RECOVERY'),
+      );
+      const denied = await post('/v1/office-command', command);
+      expect(denied.status).toBe(503);
+      expect(denied.headers.get('access-control-allow-origin')).toBe(origin);
+      expect(await denied.json()).toMatchObject({
+        requestId: command.requestId,
+        error: { code: 'SOURCE_RUNTIME_UNAVAILABLE', retryable: false },
+        state: {
+          submitted: false,
+          queued: false,
+          missing: ['SOLE_DURABLE_CONSUMER'],
+        },
+      });
+      const fixture = officeCommandFixture('social');
+      const client = createOfficeCommandClient(
+        fixture.endpoint,
+        fixture.f.config,
+        {
+          fetcher: async (url, init) => {
+            const target = new URL(String(url));
+            expect(target.pathname).toBe('/v1/office-command');
+            const headers = new Headers(init?.headers);
+            headers.set('origin', origin);
+            const response = await fetch(api.origin + target.pathname, {
+              ...init,
+              headers,
+            });
+            // The test swaps the HTTPS edge hop for a loopback server.
+            // Relay the actual response without claiming a browser redirect.
+            return new Response(response.body, {
+              status: response.status,
+              headers: response.headers,
+            });
+          },
+        },
+      );
+      expect(await client.submit(fixture.request)).toEqual({
+        status: 'REJECTED',
+        code: 'SOURCE_RUNTIME_UNAVAILABLE',
+      });
+      const original = await post('/v1/command-recovery', recovery(command));
+      expect(await original.json()).toMatchObject({
+        error: { code: 'FIXTURE_SOCIAL' },
+      });
+      const readyAgain = await fetch(api.origin + '/readyz', {
+        signal: AbortSignal.timeout(2000),
+      });
+      expect(readyAgain.status).toBe(200);
+      await readyAgain.body?.cancel();
+      expect(p.calls.map((call) => call.operation)).toEqual([
+        'command',
+        'recovery',
+        'recovery',
+      ]);
+      expect(steps).toBe(1);
+    } finally {
+      release.resolve({ status: 'BLOCKED', commandId: 'COMMAND_TEST' });
+      await running;
+      await api.shutdown();
+    }
   });
   it('rejects mismatched recovery originals, added selectors, wrong family and uninstalled offices without a second target', async () => {
     const p = ports(),

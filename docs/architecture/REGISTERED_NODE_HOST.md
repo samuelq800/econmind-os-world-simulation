@@ -74,6 +74,21 @@ existing graceful shutdown. Resolve the original FINAL/derived publication
 before restarting; this option never submits a replacement command. Ordinary
 HTTP startup, source publication and Clock remain separate operations.
 
+`--consume-while-serving N` explicitly selects the same finite batch and FIFO
+for a host that should keep serving light reads if settlement needs recovery.
+It does not run after idle or exhaustion and does not restart itself. The same
+HTTP service and bounded reader pool remain available during the batch; between
+completed steps the consumer yields to ready I/O without sleeping. On BLOCKED,
+FAILED, an unknown outcome, or an unconfirmed derived publication, this mode
+stops consumption, reports recovery required, and refuses new submissions at
+`POST /v1/office-command`. It does not cancel submissions already dispatched.
+Authorized original receipt recovery, HTTP probes, and available reads remain
+on their existing routes and authorization. In this degraded mode health reports
+`postwarSharedConsumer.commandIntake: RECOVERY_REQUIRED`; shutdown exits
+unsuccessfully so the failure is not lost. Recover the original against its
+receipt before restarting through the approved operator procedure. Do not use a
+process restart as an automatic retry, or configure two host writers.
+
 SIGINT/SIGTERM stop HTTP acceptance, drain requests and the shared consumer, and
 close owned pools. An unknown COMMIT outcome must be resolved through the
 original command's permanent receipt. Never replay a fresh economic command

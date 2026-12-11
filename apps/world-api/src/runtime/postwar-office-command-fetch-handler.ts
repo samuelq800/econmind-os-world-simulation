@@ -64,6 +64,7 @@ export interface PostwarOfficeCommandConnections {
 }
 export function createPostwarOfficeCommandFetchHandler(
   input: PostwarOfficeCommandConnections,
+  commandRecoveryRequired?: () => boolean,
 ) {
   const industry = input.industry,
     centralBank = input.centralBank,
@@ -224,6 +225,27 @@ export function createPostwarOfficeCommandFetchHandler(
           if (!target.transportOrigins.includes(origin)) {
             cors = undefined;
             return fail(403, 'ORIGIN_DENIED');
+          }
+          // Read-only receipt recovery remains available for the original
+          // command. Do not send a new write to a stopped execution lane.
+          if (!recovering && commandRecoveryRequired?.()) {
+            // Use the existing definitive rejection shape: an unqualified 503
+            // would make the shipped office client report an unknown outcome.
+            const code = 'SOURCE_RUNTIME_UNAVAILABLE';
+            return reply(503, {
+              schemaVersion: AUTHENTICATED_OFFICE_COMMAND_SCHEMA,
+              requestId,
+              ok: false,
+              error: { code, retryable: false },
+              state: {
+                status: 'REJECTED',
+                reason: code,
+                commandType: selector.commandType,
+                submitted: false,
+                queued: false,
+                missing: ['SOLE_DURABLE_CONSUMER'],
+              },
+            });
           }
           const input = {
             authorization: request.headers.get('authorization'),

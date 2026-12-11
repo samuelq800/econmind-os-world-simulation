@@ -11,7 +11,11 @@ export type RegisteredNodeAction =
       kind: 'VERIFY_LAUNCH_DECISION';
       pin: Readonly<{ evidenceSha256: string; checkedAt: string }>;
     }>
-  | Readonly<{ kind: 'CONSUME'; maxSteps: number }>
+  | Readonly<{
+      kind: 'CONSUME';
+      maxSteps: number;
+      keepReadsOnFailure?: true;
+    }>
   | Readonly<{ kind: 'RECOVER_PUBLICATION'; commandId: string }>
   | Readonly<{
       kind: 'PUBLISH_WATER_GRANT';
@@ -57,13 +61,19 @@ export function parseRegisteredNodeArguments(
     };
   if (
     args.length === 3 &&
-    args[1] === '--consume' &&
+    (args[1] === '--consume' || args[1] === '--consume-while-serving') &&
     /^[1-9][0-9]{0,3}$/u.test(args[2]!) &&
     Number(args[2]) <= 1000
   )
     return {
       configurationPath,
-      action: { kind: 'CONSUME', maxSteps: Number(args[2]) },
+      action: {
+        kind: 'CONSUME',
+        maxSteps: Number(args[2]),
+        ...(args[1] === '--consume-while-serving'
+          ? { keepReadsOnFailure: true }
+          : {}),
+      },
     };
   if (
     args.length === 5 &&
