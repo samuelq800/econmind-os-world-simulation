@@ -1,0 +1,98 @@
+name: World isolated 4 GiB seed rehearsal
+on:
+  push:
+    branches: [test/world-4gib-rehearsal-20261211]
+    paths: [.github/workflows/world-isolated-4gib-rehearsal.yml]
+permissions:
+  contents: read
+jobs:
+  test-only-loader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - name: Compile pinned code and generate isolated 70-country source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 777e88085ce6657128e77e49491c96f477f27ad0
+          git -c user.name=Capacity-Test -c user.email=test@example.invalid cherry-pick FETCH_HEAD
+          pnpm install --frozen-lockfile
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api build
+          mkdir -p "$RUNNER_TEMP/world-capacity-metrics"
+          env -i PATH="$PATH" HOME="$HOME" ECONMIND_ENV=ci NODE_ENV=test \
+            node tools/office-connection/postwar-genesis.mjs \
+            --world WORLD_TEST_ONLY_CAPACITY_GATE --seed SEED_TEST_ONLY_CAPACITY_GATE \
+            --value-date 1946-01-01 --out "$RUNNER_TEMP/world-capacity-input"
+          git show b5b944ac:apps/world-api/src/runtime/registered-node-beneficial-rent-loader.ts | node --input-type=module -e 'import ts from "typescript"; import fs from "node:fs";fs.writeFileSync("apps/world-api/dist/runtime/registered-node-beneficial-rent-loader-baseline.js",ts.transpileModule(fs.readFileSync(0,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2024,module:ts.ModuleKind.ESNext}}).outputText);'
+      - name: Measure fresh loader processes with a physical-memory cgroup limit
+        shell: bash
+        run: |
+          set -euo pipefail
+          metrics="$RUNNER_TEMP/world-capacity-metrics"
+          seed="$RUNNER_TEMP/world-capacity-input/final-seed.json"
+          sha="$(sha256sum "$seed" | cut -d' ' -f1)"
+          image=node:24.20.0-bookworm-slim
+          docker pull "$image"
+          docker image inspect -f '{{index .RepoDigests 0}}' "$image" > "$metrics/image.txt"
+          cat > "$metrics/measure.mjs" <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import { pathToFileURL } from 'node:url';
+          const cgroup = '/sys/fs/cgroup/';
+          const read = (f) => fs.readFileSync(cgroup+f,'utf8').trim();
+          const memoryMax = Number(read('memory.max'));
+          assert.equal(memoryMax, 4 * 1024 ** 3);
+          assert.equal(read('memory.swap.max'), '0');
+          assert.equal(process.versions.node, '24.20.0');
+          const [kind, sha] = process.argv.slice(2);
+          assert.ok(kind === 'old' || kind === 'new');
+          const file = 'registered-node-beneficial-rent-loader' + (kind === 'old' ? '-baseline' : '') + '.js';
+          const start = performance.now();
+          const { loadRegisteredNodeStartupArtifacts } = await import(pathToFileURL('/work/apps/world-api/dist/runtime/'+file));
+          const seedPath = '/input/final-seed.json';
+          const report = await loadRegisteredNodeStartupArtifacts({ seedPath, seedFileSha256: sha, worldId: 'WORLD_TEST_ONLY_CAPACITY_GATE' });
+          assert.equal(report.files[0].sha256, sha);
+          const memoryEvents = Object.fromEntries(read('memory.events').split('\n').map(x=>x.split(' ')));
+          assert.equal(memoryEvents.oom, '0');
+          assert.equal(memoryEvents.oom_kill, '0');
+          console.log(JSON.stringify({kind, scope:'TEST_ONLY_REAL_SOURCE_SEED_LOADER_NOT_FULL_RUNTIME', memoryMax, memoryEvents, cgroupPeakBytes:Number(read('memory.peak')), nodePeakRSSKiB:process.resourceUsage().maxRSS, elapsedMs:Math.round(performance.now()-start), bytes:fs.statSync(seedPath).size, fingerprint:report.seed.fingerprint, sha}));
+          JS
+          for kind in old new new old old new; do
+            docker run --rm --memory=4g --memory-swap=4g --cpus=2 --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+              --user "$(id -u):$(id -g)" --workdir /work \
+              -v "$PWD:/work:ro" -v "$RUNNER_TEMP/world-capacity-input:/input:ro" \
+              -v "$metrics/measure.mjs:/measure.mjs:ro" "$image" node /measure.mjs "$kind" "$sha" | tee -a "$metrics/cold-loader.jsonl"
+          done
+          node --input-type=module -e '
+            import fs from "node:fs"; import assert from "node:assert/strict";
+            const rows=fs.readFileSync(process.argv[1],"utf8").trim().split("\n").map(JSON.parse);
+            assert.equal(rows.length,6);
+            assert.equal(new Set(rows.map(r=>r.fingerprint)).size,1);
+            assert.equal(new Set(rows.map(r=>r.bytes)).size,1);
+            const median=(kind,key)=>rows.filter(x=>x.kind===kind).map(x=>x[key]).sort((a,b)=>a-b)[1];
+            const peak=Math.max(...rows.filter(x=>x.kind==="new").map(x=>x.cgroupPeakBytes));
+            const data={classification:"LOADER_COMPONENT_ONLY",oldMedianRSSKiB:median("old","nodePeakRSSKiB"),newMedianRSSKiB:median("new","nodePeakRSSKiB"),newWorstCgroupPeakBytes:peak,loaderWithinProvisionalBudget:peak<=Math.floor(3.2*1024**3),fullWorkload:"NOT_RUN"};
+            console.log(JSON.stringify(data,null,2));' "$metrics/cold-loader.jsonl" | tee "$metrics/summary.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-only-4gib-loader-metrics
+          path: ${{ runner.temp }}/world-capacity-metrics
+          retention-days: 3
+          if-no-files-found: warn
