@@ -199,10 +199,23 @@ jobs:
           echo '955feb70c3a56ab51fa48123943814a4bb23da0e788dd4104ba9788b49c49994' " $RUNNER_TEMP/world-settlement-delta.patch" | sha256sum -c -
           git apply --check "$RUNNER_TEMP/world-read-delta.patch" "$RUNNER_TEMP/world-settlement-delta.patch"
           git apply --index "$RUNNER_TEMP/world-read-delta.patch" "$RUNNER_TEMP/world-settlement-delta.patch"
-          test "$(git diff --cached --name-only | wc -l)" -eq 4
+          # One-variable capacity control against run #10: constrain only the
+          # disposable database container to 2 CPUs rather than 1; Node stays 2 CPUs.
+          test "$GITHUB_REF" = refs/heads/test/world-4gib-rehearsal-20261211
+          node --input-type=module <<'PG_QUOTA'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const file='tests/support/postwar-native-reference-db.ts';
+          const s=fs.readFileSync(file,'utf8');
+          const old="        '--cpus',\n        '1',";
+          assert.equal(s.split(old).length,2,'CAPACITY_PG_CPU_CONTROL_DRIFT');
+          fs.writeFileSync(file,s.replace(old,"        '--cpus',\n        '2',"));
+          PG_QUOTA
+          git add -- tests/support/postwar-native-reference-db.ts
+          test "$(git diff --cached --name-only | wc -l)" -eq 5
           git diff --cached --check
           git -c user.name=Capacity-Test -c user.email=test@example.invalid commit -m 'test-only: isolate verified World read and budget replay candidates'
-          echo 'CAPACITY_EXPERIMENT combined_candidate readPool=2'
+          echo 'CAPACITY_EXPERIMENT combined_candidate readPool=2 fixturePostgresCpu=2'
           # Keep the shallow source checkout, but fetch each exact historical provenance commit.
           # Do this before rebuilding the expensive source; do not bypass any original-byte comparison.
           node --input-type=module -e '
