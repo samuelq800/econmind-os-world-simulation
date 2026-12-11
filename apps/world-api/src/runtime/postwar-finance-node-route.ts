@@ -253,10 +253,16 @@ export function createPostwarFinanceNodeRoute(
 /** Fixed dual-office entry: only the explicit Finance/Social structured ports. */
 export function createPostwarOfficeNodeRoute(
   connections: PostwarOfficeCommandConnections,
-  options: Readonly<{ timeoutMs?: number }> = {},
+  options: Readonly<{
+    timeoutMs?: number;
+    commandRecoveryRequired?: () => boolean;
+  }> = {},
 ) {
   return createNodeCommandRoute(
-    createPostwarOfficeCommandFetchHandler(connections),
+    createPostwarOfficeCommandFetchHandler(
+      connections,
+      options.commandRecoveryRequired,
+    ),
     options,
   );
 }

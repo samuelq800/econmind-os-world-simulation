@@ -102,6 +102,20 @@ describe('registered Node ownership protocol', () => {
     await stop;
     expect(f.owner.stop).toHaveBeenCalledTimes(1);
   });
+  it('forwards only the process-local command recovery guard to the live transport', async () => {
+    const f = fixture();
+    const commandRecoveryRequired = () => true;
+    const service = await startRegisteredPostwarOfficeNodeBootstrap({
+      ...f.input,
+      commandRecoveryRequired,
+    });
+    expect(fixed.listen).toHaveBeenCalledExactlyOnceWith(f.input.api, {
+      postwarFinanceSocialConnection: f.owner,
+      commandRecoveryRequired,
+    });
+    expect(f.control.consumeOnce).not.toHaveBeenCalled();
+    await service.shutdown();
+  });
   it('cleans the transferred owner if listener startup fails', async () => {
     const f = fixture();
     fixed.listen.mockRejectedValue(Error('LISTEN_FAILED'));

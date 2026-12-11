@@ -12,6 +12,7 @@ let stopping = false;
 let shutdown: Promise<void> | undefined;
 const consumerStop = new AbortController();
 let consuming = false;
+let commandRecoveryRequired = false;
 let publishingWaterGrant = false;
 let recoveringPublication = false;
 const stop = () => {
@@ -47,6 +48,9 @@ async function main() {
     repositoryRoot: fileURLToPath(new URL('../../../', import.meta.url)),
     configurationPath,
     environment: process.env,
+    ...(action.kind === 'CONSUME' && action.keepReadsOnFailure
+      ? { commandRecoveryRequired: () => commandRecoveryRequired }
+      : {}),
   });
   if (stopping) {
     stop();
@@ -124,12 +128,27 @@ async function main() {
       await shutdown;
     } else if (action.kind === 'CONSUME') {
       consuming = true;
-      await runRegisteredConsumer({
-        consumer: service.consumer,
-        signal: consumerStop.signal,
-        maxSteps: action.maxSteps,
-        report: (observation) => console.log(JSON.stringify(observation)),
-      });
+      try {
+        await runRegisteredConsumer({
+          consumer: service.consumer,
+          signal: consumerStop.signal,
+          maxSteps: action.maxSteps,
+          report: (observation) => console.log(JSON.stringify(observation)),
+        });
+      } catch (error) {
+        if (!action.keepReadsOnFailure || stopping) throw error;
+        commandRecoveryRequired = true;
+        console.error(
+          JSON.stringify({
+            event: 'REGISTERED_NODE_CONSUMER_STOPPED',
+            code: 'REGISTERED_CONSUMER_REQUIRES_RECOVERY',
+            readServiceRetained: true,
+            newCommandsPaused: true,
+          }),
+        );
+        process.exitCode = 1;
+        return;
+      }
       console.log(
         JSON.stringify({ event: 'REGISTERED_CONSUMER_BATCH_FINISHED' }),
       );

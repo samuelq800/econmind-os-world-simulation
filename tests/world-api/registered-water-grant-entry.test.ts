@@ -36,7 +36,7 @@ const savedExitCode = process.exitCode;
 let signals: Map<'SIGINT' | 'SIGTERM', NodeJS.SignalsListener[]>;
 beforeEach(() => {
   vi.resetModules();
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   signals = new Map(
     (['SIGINT', 'SIGTERM'] as const).map((name) => [
       name,
@@ -91,6 +91,10 @@ describe('explicit registered water grant entry', () => {
       parseRegisteredNodeArguments([args[0]!, '--consume', '1000']).action,
     ).toEqual({ kind: 'CONSUME', maxSteps: 1000 });
     expect(
+      parseRegisteredNodeArguments([args[0]!, '--consume-while-serving', '2'])
+        .action,
+    ).toEqual({ kind: 'CONSUME', maxSteps: 2, keepReadsOnFailure: true });
+    expect(
       parseRegisteredNodeArguments([
         args[0]!,
         '--recover-publication',
@@ -106,6 +110,10 @@ describe('explicit registered water grant entry', () => {
     [args[0]!, args[1]!, 'COUNTRY_71', args[3]!, args[4]!],
     [args[0]!, args[1]!, args[2]!, '', args[4]!],
     [args[0]!, '--consume', '1001'],
+    [args[0]!, '--consume-while-serving'],
+    [args[0]!, '--consume-while-serving', '0'],
+    [args[0]!, '--consume-while-serving', '1001'],
+    [args[0]!, '--consume-while-serving', '1', '--consume', '1'],
     [args[0]!, '--isolated-rent-recovery', '--consume', '1'],
     [args[0]!, '--isolated-rent-recovery', 'CMD_CALLER_SELECTED'],
     ['relative.json', ...args.slice(1)],
@@ -243,6 +251,43 @@ describe('explicit registered water grant entry', () => {
         code: 'WATER_GRANT_PUBLICATION_REQUIRES_RECOVERY',
       }),
     );
+    expect(process.exitCode).toBe(1);
+  });
+  it('keeps the listener and closes intake before reporting a failed opt-in batch', async () => {
+    const s = service();
+    let recoveryRequired: (() => boolean) | undefined;
+    ports.start.mockImplementation(async (input) => {
+      recoveryRequired = input.commandRecoveryRequired;
+      expect(recoveryRequired?.()).toBe(false);
+      return s;
+    });
+    ports.consume.mockRejectedValueOnce(Error('postgres://private-test-only'));
+    await main([args[0]!, '--consume-while-serving', '2']);
+    expect(recoveryRequired?.()).toBe(true);
+    expect(s.shutdown).not.toHaveBeenCalled();
+    expect(ports.consume).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ consumer: s.consumer, maxSteps: 2 }),
+    );
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      JSON.stringify({
+        event: 'REGISTERED_NODE_CONSUMER_STOPPED',
+        code: 'REGISTERED_CONSUMER_REQUIRES_RECOVERY',
+        readServiceRetained: true,
+        newCommandsPaused: true,
+      }),
+    );
+    expect(process.exitCode).toBe(1);
+  });
+  it('keeps the original explicit consumer shutdown on failure', async () => {
+    const s = service();
+    ports.consume.mockRejectedValueOnce(
+      Error('REGISTERED_CONSUMER_REQUIRES_RECOVERY'),
+    );
+    await main([args[0]!, '--consume', '2']);
+    expect(ports.start.mock.calls[0]?.[0]).not.toHaveProperty(
+      'commandRecoveryRequired',
+    );
+    expect(s.shutdown).toHaveBeenCalledTimes(1);
     expect(process.exitCode).toBe(1);
   });
   it('leaves default HTTP startup and explicit consumption behavior intact', async () => {

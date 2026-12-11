@@ -1,6 +1,7 @@
 /** Explicit operator entry over the existing sole FIFO consumer. This runner
  * issues no command, lease, source, approval or Clock change. A failed/blocked
  * step or unconfirmed derived publication stops consumption for recovery. */
+import { setImmediate } from 'node:timers/promises';
 import type { PostwarOfficeNodeBootstrap } from './postwar-office-node-bootstrap.js';
 
 type Step = Awaited<
@@ -42,5 +43,8 @@ export async function runRegisteredConsumer(input: {
       });
     if (recoveryRequired) throw Error('REGISTERED_CONSUMER_REQUIRES_RECOVERY');
     if (step.status === 'IDLE') return;
+    // Let ready HTTP I/O progress between completed FIFO steps. This is not a
+    // delay, polling cycle or a second consumer.
+    if (i + 1 < maxSteps && !input.signal.aborted) await setImmediate();
   }
 }

@@ -21,6 +21,7 @@ export interface RegisteredPostwarOfficeNodeBootstrapInput extends Omit<
   readonly binding: Readonly<PostwarFinanceSocialRuntimeConnection>;
   readonly api: ApiRuntimeConfig;
   readonly season1Fetch?: typeof fetch;
+  readonly commandRecoveryRequired?: () => boolean;
 }
 
 /** The fixed Worker issuer owns source/control provenance. This boundary checks
@@ -66,6 +67,9 @@ export async function startRegisteredPostwarOfficeNodeBootstrap(
   try {
     runtime = await startApiRuntime(input.api, {
       postwarFinanceSocialConnection: owner,
+      ...(input.commandRecoveryRequired
+        ? { commandRecoveryRequired: input.commandRecoveryRequired }
+        : {}),
       ...(input.season1Fetch ? { season1Fetch: input.season1Fetch } : {}),
     });
     if (runtime.sharedOfficeConsumer !== owner.control)
