@@ -380,7 +380,7 @@ jobs:
             '      const budgetEncoder=await fixtureSql("budget-state-canonical-encoder-test-only.sql");',
             '      await fixture.clone.installer.query("SET econmind.budget_encoder_test_only=\'1\';\\n"+budgetEncoder+"\\nRESET econmind.budget_encoder_test_only;");',
             '      const journalIndexes=await fixtureSql("world-journal-lookup-index-test-only.sql");',
-            '      await fixture.clone.installer.query("BEGIN; SET LOCAL econmind.shadow_index_test_only=1;\n"+journalIndexes+"\nCOMMIT;");',
+            '      await fixture.clone.installer.query(["BEGIN; SET LOCAL econmind.shadow_index_test_only=1;",journalIndexes,"COMMIT;"].join(String.fromCharCode(10)));',
             '      metrics.reviewedSqlCandidates=["exact-budget-canonical-state","journal-index-only"];',
             '      await save();'
           ].join('\n');
@@ -425,7 +425,7 @@ jobs:
           pnpm --filter @econmind/core build
           pnpm --filter @econmind/world-worker build
           pnpm --filter @econmind/world-api build
-          pnpm exec vitest run tests/world-api/postgres-server-read-binding.test.ts tests/world-core/postwar-financial-mixed-current-projection.test.ts tests/world-core/postwar-office-projection-store.test.ts tests/world-core/finance-budget-native.test.ts tests/world-core/finance-budget-native-mixed-prefix.test.ts tests/world-core/postwar-bounded-prefix-pages.test.ts tests/world-core/postwar-current-countries-snapshot.test.ts tests/world-core/postwar-office-publication-controller.test.ts --maxWorkers=1
+          pnpm exec vitest run tests/world-core/world-4gib-mixed-rehearsal.test.ts tests/world-api/postgres-server-read-binding.test.ts tests/world-core/postwar-financial-mixed-current-projection.test.ts tests/world-core/postwar-office-projection-store.test.ts tests/world-core/finance-budget-native.test.ts tests/world-core/finance-budget-native-mixed-prefix.test.ts tests/world-core/postwar-bounded-prefix-pages.test.ts tests/world-core/postwar-current-countries-snapshot.test.ts tests/world-core/postwar-office-publication-controller.test.ts --maxWorkers=1
           sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /workspace/.cloud-setup /workspace/.cloud-setup/evidence
           parent=/workspace/.cloud-setup/evidence/postwar-gcu-opening-fresh-20261029T020748Z
           child=/workspace/.cloud-setup/evidence/cap-source
