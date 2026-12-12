@@ -1,4 +1,4 @@
-name: World runtime checkpoint shadow (isolated, not capacity acceptance)
+name: World runtime checkpoint extended parity (not capacity acceptance)
 on:
   push:
     branches: [test/world-4gib-rehearsal-20261211]
@@ -603,7 +603,13 @@ jobs:
           import fs from 'node:fs';
           import assert from 'node:assert/strict';
           const file='tests/world-core/world-4gib-mixed-rehearsal.test.ts';
-          const s=fs.readFileSync(file,'utf8');
+          const shortGate='      assert.equal(durationMs,60000);';
+          const sampleGate='shadowResult.advanced>=2 && shadowResult.resumed>=1';
+          const base=fs.readFileSync(file,'utf8');
+          assert.equal(base.split(shortGate).length,2,'SHADOW_ONLY_DURATION_ANCHOR_DRIFT');
+          assert.equal(base.split(sampleGate).length,2,'SHADOW_ONLY_SAMPLE_ANCHOR_DRIFT');
+          const s=base.replace(shortGate,'      assert.equal(durationMs,1800000);')
+            .replace(sampleGate,'shadowResult.advanced>=64 && shadowResult.resumed>=63');
           const before='      assert.deepEqual(local.rows,[{db:fixture.clone.database,unix:true,local_only:true}]);';
           assert.equal(s.split(before).length,2,'CAPACITY_DISPOSABLE_DB_GUARD_DRIFT');
           const hook=[
@@ -654,7 +660,7 @@ jobs:
           pnpm --filter @econmind/core build
           pnpm --filter @econmind/world-worker build
           pnpm --filter @econmind/world-api build
-          pnpm exec vitest run tests/world-api/postgres-server-read-binding.test.ts tests/world-core/postwar-financial-mixed-current-projection.test.ts tests/world-core/postwar-office-projection-store.test.ts tests/world-core/finance-budget-native.test.ts tests/world-core/finance-budget-native-mixed-prefix.test.ts tests/world-core/postwar-bounded-prefix-pages.test.ts tests/world-core/postwar-current-countries-snapshot.test.ts tests/world-core/postwar-office-publication-controller.test.ts --maxWorkers=1
+          pnpm exec vitest run tests/world-core/world-4gib-mixed-rehearsal.test.ts tests/world-api/postgres-server-read-binding.test.ts tests/world-core/postwar-financial-mixed-current-projection.test.ts tests/world-core/postwar-office-projection-store.test.ts tests/world-core/finance-budget-native.test.ts tests/world-core/finance-budget-native-mixed-prefix.test.ts tests/world-core/postwar-bounded-prefix-pages.test.ts tests/world-core/postwar-current-countries-snapshot.test.ts tests/world-core/postwar-office-publication-controller.test.ts --maxWorkers=1
           sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /workspace/.cloud-setup /workspace/.cloud-setup/evidence
           parent=/workspace/.cloud-setup/evidence/postwar-gcu-opening-fresh-20261029T020748Z
           child=/workspace/.cloud-setup/evidence/cap-source
@@ -667,7 +673,7 @@ jobs:
             node tools/office-connection/postwar-rehearsal-child-source.mjs --parent "$parent/final-seed.json" --out "$child"
           echo "835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f  $child/candidate-seed.json" | sha256sum -c -
           echo "7d37e721da1021b290d8a1464e4fec096046efe623c2a5d12ee719a28fba5ae6  $child/receipts.json" | sha256sum -c -
-      - name: Run three cold starts, one-minute smoke traffic, and exact recovery
+      - name: Run three cold starts, 30-minute shadow parity, and exact recovery
         shell: bash
         run: |
           set -euo pipefail
@@ -697,14 +703,14 @@ jobs:
           export ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR=/workspace/.cloud-setup/evidence/cap
           export ECONMIND_REGISTERED_FINAL_CANDIDATE_SHA="$(git rev-parse HEAD)"
           export ECONMIND_CAPACITY_CGROUP_RECORD="$RUNNER_TEMP/world-api-cgroup-path"
-          export ECONMIND_CAPACITY_DURATION_MS=60000
+          export ECONMIND_CAPACITY_DURATION_MS=1800000
           # All DB access is through the existing disposable, network-disabled Unix-socket fixture.
           env -i PATH="$PATH" HOME="$HOME" CI=1 ECONMIND_ENV=ci NODE_OPTIONS="$NODE_OPTIONS" \
             ECONMIND_CAPACITY_TEST_ONLY=1 ECONMIND_REGISTERED_FINAL_NODE_NATIVE=1 \
             ECONMIND_FRESH_SOURCE_MANIFEST="$ECONMIND_FRESH_SOURCE_MANIFEST" \
             ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR="$ECONMIND_REGISTERED_FINAL_EVIDENCE_DIR" \
             ECONMIND_REGISTERED_FINAL_CANDIDATE_SHA="$ECONMIND_REGISTERED_FINAL_CANDIDATE_SHA" \
-            ECONMIND_CAPACITY_CGROUP_RECORD="$ECONMIND_CAPACITY_CGROUP_RECORD" ECONMIND_CAPACITY_DURATION_MS=60000 \
+            ECONMIND_CAPACITY_CGROUP_RECORD="$ECONMIND_CAPACITY_CGROUP_RECORD" ECONMIND_CAPACITY_DURATION_MS=1800000 \
             pnpm exec vitest run tests/world-core/world-4gib-mixed-rehearsal.test.ts --maxWorkers=1
       - name: Print narrow measurement summary only
         if: always()
