@@ -8,7 +8,7 @@ permissions:
 jobs:
   registered-v2-driver:
     runs-on: ubuntu-24.04
-    timeout-minutes: 84
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v5
         with:
@@ -23,9 +23,9 @@ jobs:
         with:
           node-version: 24.20.0
           cache: pnpm
-      - name: Pin three test-only files and recreate the reviewed source fixture
+      - name: Pin test payloads, prove migration origin and build unchanged host
         shell: bash
-        timeout-minutes: 16
+        timeout-minutes: 12
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = 777e88085ce6657128e77e49491c96f477f27ad0
@@ -460,21 +460,189 @@ jobs:
           pnpm --filter @econmind/core build
           pnpm --filter @econmind/world-worker build
           pnpm --filter @econmind/world-api build
+      - name: Derive and verify pinned parent and child sources (TEST ONLY)
+        shell: bash
+        timeout-minutes: 28
+        run: |
+          set -euo pipefail
+          umask 077
+          phase() { printf 'REGISTERED_V2_SOURCE_STAGE %s %s\n' "$1" "$SECONDS"; }
           sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /workspace/.cloud-setup /workspace/.cloud-setup/evidence
           parent=/workspace/.cloud-setup/evidence/postwar-gcu-opening-fresh-20261029T020748Z
           child=/workspace/.cloud-setup/evidence/registered-v2-driver-source
           evidence_src_log="$RUNNER_TEMP/registered-v2-source.log"
+          offline="$RUNNER_TEMP/registered-v2-offline-only"
+          expected_commit="$(git rev-parse HEAD)"
+          test -z "$(git status --porcelain)"
+          git worktree add --detach "$offline" "$expected_commit" > "$RUNNER_TEMP/offline-child-worktree.log" 2>&1
+          phase OFFLINE_ISOLATED_WORKTREE_READY
+          patch_file="$RUNNER_TEMP/registered-v2-verified-child-once.patch"
+          base64 -d > "$patch_file" <<'OFFLINE_PATCH'
+          ZGlmZiAtLWdpdCBhL2FwcHMvd29ybGQtd29ya2VyL3NyYy9wcmVwYXJhdGlvbi9wb3N0d2FyLWJlbmVmaWNpYWwtaG91c2luZy1y
+          ZW50LWNhbmRpZGF0ZS50cyBiL2FwcHMvd29ybGQtd29ya2VyL3NyYy9wcmVwYXJhdGlvbi9wb3N0d2FyLWJlbmVmaWNpYWwtaG91
+          c2luZy1yZW50LWNhbmRpZGF0ZS50cwppbmRleCBiMTNkN2JmMmRiOWJhMjA4YTdkNmFjYTc4MmZlN2VhNzA0ZGYxNjgwLi45MzJk
+          MGIwNTIxN2QzYjI1Yjg0YTQ5MDg1OGU4N2Y4ZWZmZjU4OGU0IDEwMDY0NAotLS0gYS9hcHBzL3dvcmxkLXdvcmtlci9zcmMvcHJl
+          cGFyYXRpb24vcG9zdHdhci1iZW5lZmljaWFsLWhvdXNpbmctcmVudC1jYW5kaWRhdGUudHMKKysrIGIvYXBwcy93b3JsZC13b3Jr
+          ZXIvc3JjL3ByZXBhcmF0aW9uL3Bvc3R3YXItYmVuZWZpY2lhbC1ob3VzaW5nLXJlbnQtY2FuZGlkYXRlLnRzCkBAIC01MTgsNiAr
+          NTE4LDc0IEBAIGV4cG9ydCBmdW5jdGlvbiB2ZXJpZnlQb3N0d2FyQmVuZWZpY2lhbEhvdXNpbmdSZW50Q2FuZGlkYXRlKGlucHV0
+          OiB7CiAgIHJlYWRvbmx5IHNlZWQ6IFJlYWRvbmx5PE9wZW5pbmdTZWVkPjsKICAgcmVhZG9ubHkgcmVjZWlwdHM6IHJlYWRvbmx5
+          IFJlYWRvbmx5PEJlbmVmaWNpYWxIb3VzaW5nUmVjbGFzc2lmaWNhdGlvblJlY2VpcHQ+W107CiB9KTogUmVhZG9ubHk8UG9zdHdh
+          ckJlbmVmaWNpYWxIb3VzaW5nUmVudENhbmRpZGF0ZVZlcmlmaWNhdGlvbj4geworICByZXR1cm4gd2l0aFZlcmlmaWVkQ2hpbGRE
+          YXRhKGlucHV0LCAodmVyaWZpY2F0aW9uKSA9PiB2ZXJpZmljYXRpb24pOworfQorCisvKiogVEVTVF9PTkxZIG9mZmxpbmUgcHJv
+          ZHVjZXIuIE5vIGNhbGxlciBjYWxsYmFjayBvciBzdXBwbGllZCBwcm9vZjsgZml4ZWQKKyAqIGltcG9ydHMgYW5kIGlucHV0IGJ5
+          dGVzIGFyZSByZXNvbHZlZCBiZWZvcmUgYWNxdWlyaW5nIGFueSBsaXZlIHByZXBhcmF0aW9uLgorICogVGhlIENMSSBhbG9uZSBv
+          cHRzIGluLCBuZXZlciB0aGUgcmVnaXN0ZXJlZCBjaGlsZCBvciBhbiBhZG1pdHRlZCBob3N0LiAqLworZXhwb3J0IGFzeW5jIGZ1
+          bmN0aW9uIGRlcml2ZVZlcmlmaWVkT2ZmbGluZUNoaWxkRGF0YUZvclRlc3QoaW5wdXQ6IHsKKyAgcmVhZG9ubHkgY2FuZGlkYXRl
+          OiBSZWFkb25seTxQb3N0d2FyQmVuZWZpY2lhbEhvdXNpbmdSZW50Q2FuZGlkYXRlPjsKKyAgcmVhZG9ubHkgcGFyZW50U2VlZDog
+          UmVhZG9ubHk8T3BlbmluZ1NlZWQ+OworICByZWFkb25seSBwb2xpY3lCeXRlczogc3RyaW5nOworICByZWFkb25seSB1c2VyUmVj
+          ZWlwdEJ5dGVzOiBzdHJpbmc7Cit9KSB7CisgIGlmICgKKyAgICBwcm9jZXNzLmVudi5FQ09OTUlORF9FTlYgIT09ICdjaScgfHwK
+          KyAgICBwcm9jZXNzLmVudi5OT0RFX0VOViAhPT0gJ3Rlc3QnIHx8CisgICAgcHJvY2Vzcy5lbnYuRUNPTk1JTkRfT0ZGTElORV9D
+          SElMRF9PTkNFX1RFU1RfT05MWSAhPT0gJzEnIHx8CisgICAgcHJvY2Vzcy5lbnYuRUNPTk1JTkRfUkVHSVNURVJFRF9GSU5BTF9O
+          T0RFX0NISUxEICE9PSB1bmRlZmluZWQgfHwKKyAgICB0eXBlb2YgcHJvY2Vzcy5zZW5kICE9PSAndW5kZWZpbmVkJworICApCisg
+          ICAgaW52YWxpZCgnT0ZGTElORV9URVNUX09OTFlfUkVRVUlSRUQnKTsKKyAgY29uc3QgeyBjYW5kaWRhdGUsIHBhcmVudFNlZWQs
+          IHBvbGljeUJ5dGVzLCB1c2VyUmVjZWlwdEJ5dGVzIH0gPSBpbnB1dDsKKyAgaWYgKAorICAgICFnZW5lcmF0ZWQuaGFzKGNhbmRp
+          ZGF0ZSkgfHwKKyAgICBjYW5kaWRhdGUucGFyZW50U2VlZCAhPT0gcGFyZW50U2VlZCB8fAorICAgIHR5cGVvZiBwb2xpY3lCeXRl
+          cyAhPT0gJ3N0cmluZycgfHwKKyAgICB0eXBlb2YgdXNlclJlY2VpcHRCeXRlcyAhPT0gJ3N0cmluZycKKyAgKQorICAgIGludmFs
+          aWQoJ0dFTlVJTkVfT0ZGTElORV9DQU5ESURBVEVfUkVRVUlSRUQnKTsKKyAgY29uc3QgeyBkZXJpdmVQb3N0d2FyQmVuZWZpY2lh
+          bENoaWxkRmluYW5jZVNvY2lhbFNvdXJjZXMgfSA9IGF3YWl0IGltcG9ydCgKKyAgICAnLi4vcGVyc2lzdGVuY2UvcG9zdHdhci1m
+          aW5hbmNlLXNvY2lhbC1zb3VyY2UtcHVibGljYXRpb24uanMnCisgICk7CisgIGNvbnN0IHsgY3JlYXRlUG9zdHdhckRheU9uZUZ4
+          UG9saWN5IH0gPSBhd2FpdCBpbXBvcnQoCisgICAgJy4vcG9zdHdhci1kYXktb25lLWZ4LXBvbGljeS5qcycKKyAgKTsKKyAgY29u
+          c3QgeyBzZWVkLCByZWNlaXB0cyB9ID0gY2FuZGlkYXRlOworICByZXR1cm4gd2l0aFZlcmlmaWVkQ2hpbGREYXRhKAorICAgIHsg
+          cGFyZW50U2VlZCwgc2VlZCwgcmVjZWlwdHMgfSwKKyAgICAodmVyaWZpY2F0aW9uLCBwcmVwYXJhdGlvbikgPT4geworICAgICAg
+          Y29uc3QgZGVyaXZhdGlvbiA9IGRlcml2ZVBvc3R3YXJCZW5lZmljaWFsQ2hpbGRGaW5hbmNlU29jaWFsU291cmNlcyh7CisgICAg
+          ICAgIHNlZWQsCisgICAgICAgIHByZXBhcmF0aW9uLAorICAgICAgfSk7CisgICAgICBjb25zdCBmeCA9IGNyZWF0ZVBvc3R3YXJE
+          YXlPbmVGeFBvbGljeSh7CisgICAgICAgIHNlZWQsCisgICAgICAgIHN0YXJ0dXBCZW5lZmljaWFsSG91c2luZ1JlbnRTb3VyY2U6
+          IHByZXBhcmF0aW9uLAorICAgICAgICBwb2xpY3lCeXRlcywKKyAgICAgICAgdXNlclJlY2VpcHRCeXRlcywKKyAgICAgIH0pOwor
+          ICAgICAgLy8gT25seSBkYXRhIGxlYXZlcy4gRG8gbm90IGV4cG9ydCBhIGxpdmUgV2Vha01hcCBrZXkgb3IgYW4gaXNzdWVkCisg
+          ICAgICAvLyBGaW5hbmNlL1NvY2lhbCBvYmplY3QgY2FycnlpbmcgdGhlIHByaXZhdGUgV2Vha1NldCBpZGVudGl0eS4KKyAgICAg
+          IHJldHVybiBPYmplY3QuZnJlZXplKHsKKyAgICAgICAgdmVyaWZpY2F0aW9uLAorICAgICAgICBkZXJpdmF0aW9uOiBPYmplY3Qu
+          ZnJlZXplKHsgLi4uZGVyaXZhdGlvbiB9KSwKKyAgICAgICAgZngsCisgICAgICB9KTsKKyAgICB9LAorICApOworfQorCisvKiog
+          UHJpdmF0ZSBzeW5jaHJvbm91cyBjb250aW51YXRpb24uIEJvdGggY2FsbCBzaXRlcyBhcmUgY2xvc2VkIGFib3ZlLgorICogTm8g
+          YXN5bmNocm9ub3VzIGFjdGl2aXR5IG9yIGV4dGVybmFsIGNhbGxiYWNrIHdoaWxlIHRoZSB0b2tlbiBpcyBsaXZlLiAqLworZnVu
+          Y3Rpb24gd2l0aFZlcmlmaWVkQ2hpbGREYXRhPFQ+KAorICBpbnB1dDogUGFyYW1ldGVyczx0eXBlb2YgdmVyaWZ5UG9zdHdhckJl
+          bmVmaWNpYWxIb3VzaW5nUmVudENhbmRpZGF0ZT5bMF0sCisgIGZpbmlzaDogKAorICAgIHZlcmlmaWNhdGlvbjogUmVhZG9ubHk8
+          UG9zdHdhckJlbmVmaWNpYWxIb3VzaW5nUmVudENhbmRpZGF0ZVZlcmlmaWNhdGlvbj4sCisgICAgdG9rZW46IFJldHVyblR5cGU8
+          dHlwZW9mIHByZXBhcmVCZW5lZmljaWFsSG91c2luZ1JlbnRTb3VyY2U+LAorICApID0+IFQsCispOiBUIHsKICAgY29uc3QgcGFy
+          ZW50ID0gcmVxdWlyZVBvc3R3YXJTaGEyNTZPcGVuaW5nU2VlZChpbnB1dC5wYXJlbnRTZWVkKSwKICAgICBzZWVkID0gcmVxdWly
+          ZVBvc3R3YXJTaGEyNTZPcGVuaW5nU2VlZChpbnB1dC5zZWVkKSwKICAgICBleHBlY3RlZCA9IHByZXBhcmVQb3N0d2FyQmVuZWZp
+          Y2lhbEhvdXNpbmdSZW50Q2FuZGlkYXRlKHsKQEAgLTU2OCw3ICs2MzYsNyBAQCBleHBvcnQgZnVuY3Rpb24gdmVyaWZ5UG9zdHdh
+          ckJlbmVmaWNpYWxIb3VzaW5nUmVudENhbmRpZGF0ZShpbnB1dDogewogICAgICAgKTsKICAgICBpZiAoIXNhbWUob3V0c2lkZShi
+          ZWZvcmUpLCBvdXRzaWRlKGFmdGVyKSkpCiAgICAgICBpbnZhbGlkKCdOT05fSE9VU0VIT0xEX09SX0JBTktfTUlSUk9SX0NIQU5H
+          RUQnKTsKLSAgICByZXR1cm4gZnJlZXplKHsKKyAgICBjb25zdCB2ZXJpZmljYXRpb24gPSBmcmVlemU8UG9zdHdhckJlbmVmaWNp
+          YWxIb3VzaW5nUmVudENhbmRpZGF0ZVZlcmlmaWNhdGlvbj4oewogICAgICAgY2xhc3NpZmljYXRpb246CiAgICAgICAgICdGVUxM
+          X1BBUkVOVF9BTkRfQ09SRV9SRUNMQVNTSUZJQ0FUSU9OX1ZFUklGSUVEX05PVF9BRE1JU1NJT04nLAogICAgICAgcGFyZW50Rmlu
+          Z2VycHJpbnQ6IHBhcmVudC5maW5nZXJwcmludCwKQEAgLTU4NSw2ICs2NTMsNyBAQCBleHBvcnQgZnVuY3Rpb24gdmVyaWZ5UG9z
+          dHdhckJlbmVmaWNpYWxIb3VzaW5nUmVudENhbmRpZGF0ZShpbnB1dDogewogICAgICAgb3BlbmluZ1JlbnRQYWlkOiAnMCcsCiAg
+          ICAgICBvcGVuaW5nUmVudEFjY3J1ZWQ6ICcwJywKICAgICB9KTsKKyAgICByZXR1cm4gZmluaXNoKHZlcmlmaWNhdGlvbiwgdG9r
+          ZW4pOwogICB9IGZpbmFsbHkgewogICAgIHJldGlyZUJlbmVmaWNpYWxIb3VzaW5nUmVudFNvdXJjZSh0b2tlbik7CiAgIH0KZGlm
+          ZiAtLWdpdCBhL3Rvb2xzL29mZmljZS1jb25uZWN0aW9uL3Bvc3R3YXItcmVoZWFyc2FsLWNoaWxkLXNvdXJjZS5tanMgYi90b29s
+          cy9vZmZpY2UtY29ubmVjdGlvbi9wb3N0d2FyLXJlaGVhcnNhbC1jaGlsZC1zb3VyY2UubWpzCmluZGV4IDlkOTAzNWQ1MjMwNTJm
+          ZjQxYzM1MDRhNjk1YTU2MTAzZmMyYjdhNmEuLjk3ZDRiZjVhNTVkZDA4ZDU5YWQ3Y2ZhYzQwNGQ4MTBlY2UyYWVmZTEgMTAwNjQ0
+          Ci0tLSBhL3Rvb2xzL29mZmljZS1jb25uZWN0aW9uL3Bvc3R3YXItcmVoZWFyc2FsLWNoaWxkLXNvdXJjZS5tanMKKysrIGIvdG9v
+          bHMvb2ZmaWNlLWNvbm5lY3Rpb24vcG9zdHdhci1yZWhlYXJzYWwtY2hpbGQtc291cmNlLm1qcwpAQCAtMTIwLDIzICsxMjAsNDQg
+          QEAgZXhwb3J0IGFzeW5jIGZ1bmN0aW9uIHByZXBhcmVSZWhlYXJzYWxDaGlsZFNvdXJjZSh7CiAgICAgICBhd2FpdCBzYXZlKCdt
+          YW5pZmVzdC5qc29uJywgbWFuaWZlc3QpOwogICAgICAgcmV0dXJuIG1hbmlmZXN0OwogICAgIH0KLSAgICBjb25zdCB2ZXJpZmlj
+          YXRpb24gPQotICAgICAgY2FuZGlkYXRlTW9kdWxlLnZlcmlmeVBvc3R3YXJCZW5lZmljaWFsSG91c2luZ1JlbnRDYW5kaWRhdGUo
+          eworICAgIGNvbnN0IHJlYWQgPSAoZmlsZSkgPT4gcmVhZEZpbGUocGF0aC5qb2luKHJvb3QsIGZpbGUpLCAndXRmOCcpOworICAg
+          IGNvbnN0IHBvbGljaWVzID0gYXN5bmMgKCkgPT4gKHsKKyAgICAgIHBvbGljeUJ5dGVzOiBhd2FpdCByZWFkKCdjb25maWcvcG9z
+          dHdhci1nZW5lc2lzL2RheS1vbmUtZngudjEuanNvbicpLAorICAgICAgdXNlclJlY2VpcHRCeXRlczogYXdhaXQgcmVhZCgKKyAg
+          ICAgICAgJ2RvY3MvZ292ZXJuYW5jZS9vd25lci1pbnB1dHMvMjAyNi0xMC0yOS9EQVlfT05FX0ZYX1VTRVJfQURPUFRJT04ub3Jp
+          Z2luYWwuanNvbicsCisgICAgICApLAorICAgIH0pOworICAgIGNvbnN0IG9mZmxpbmUgPQorICAgICAgcHJvY2Vzcy5lbnYuRUNP
+          Tk1JTkRfT0ZGTElORV9DSElMRF9PTkNFX1RFU1RfT05MWSA9PT0gJzEnCisgICAgICAgID8gYXdhaXQgY2FuZGlkYXRlTW9kdWxl
+          LmRlcml2ZVZlcmlmaWVkT2ZmbGluZUNoaWxkRGF0YUZvclRlc3QoeworICAgICAgICAgICAgcGFyZW50U2VlZDogcGFyZW50LAor
+          ICAgICAgICAgICAgY2FuZGlkYXRlLAorICAgICAgICAgICAgLi4uKGF3YWl0IHBvbGljaWVzKCkpLAorICAgICAgICAgIH0pCisg
+          ICAgICAgIDogbnVsbDsKKyAgICBjb25zdCB2ZXJpZmljYXRpb24gPSBvZmZsaW5lCisgICAgICA/IG9mZmxpbmUudmVyaWZpY2F0
+          aW9uCisgICAgICA6IGNhbmRpZGF0ZU1vZHVsZS52ZXJpZnlQb3N0d2FyQmVuZWZpY2lhbEhvdXNpbmdSZW50Q2FuZGlkYXRlKHsK
+          KyAgICAgICAgICBwYXJlbnRTZWVkOiBwYXJlbnQsCisgICAgICAgICAgc2VlZDogY2FuZGlkYXRlLnNlZWQsCisgICAgICAgICAg
+          cmVjZWlwdHM6IGNhbmRpZGF0ZS5yZWNlaXB0cywKKyAgICAgICAgfSk7CisgICAgYXdhaXQgc2F2ZSgnZnVsbC1jb3JlLXZlcmlm
+          aWNhdGlvbi5qc29uJywgdmVyaWZpY2F0aW9uKTsKKyAgICBhd2FpdCBzdGFnZSgnQ09NUExFVEVfUEFSRU5UX0NISUxEX0NPUkVf
+          VkVSSUZJQ0FUSU9OJywgdmVyaWZpY2F0aW9uKTsKKyAgICBsZXQgZGVyaXZhdGlvbjsKKyAgICBpZiAob2ZmbGluZSkgeworICAg
+          ICAgZGVyaXZhdGlvbiA9IG9mZmxpbmUuZGVyaXZhdGlvbjsKKyAgICB9IGVsc2UgeworICAgICAgcHJlcGFyYXRpb24gPSBzb3Vy
+          Y2VNb2R1bGUucHJlcGFyZUJlbmVmaWNpYWxIb3VzaW5nUmVudFNvdXJjZSh7CiAgICAgICAgIHBhcmVudFNlZWQ6IHBhcmVudCwK
+          ICAgICAgICAgc2VlZDogY2FuZGlkYXRlLnNlZWQsCiAgICAgICAgIHJlY2VpcHRzOiBjYW5kaWRhdGUucmVjZWlwdHMsCiAgICAg
+          ICB9KTsKLSAgICBhd2FpdCBzYXZlKCdmdWxsLWNvcmUtdmVyaWZpY2F0aW9uLmpzb24nLCB2ZXJpZmljYXRpb24pOwotICAgIGF3
+          YWl0IHN0YWdlKCdDT01QTEVURV9QQVJFTlRfQ0hJTERfQ09SRV9WRVJJRklDQVRJT04nLCB2ZXJpZmljYXRpb24pOwotICAgIHBy
+          ZXBhcmF0aW9uID0gc291cmNlTW9kdWxlLnByZXBhcmVCZW5lZmljaWFsSG91c2luZ1JlbnRTb3VyY2UoewotICAgICAgcGFyZW50
+          U2VlZDogcGFyZW50LAotICAgICAgc2VlZDogY2FuZGlkYXRlLnNlZWQsCi0gICAgICByZWNlaXB0czogY2FuZGlkYXRlLnJlY2Vp
+          cHRzLAotICAgIH0pOwotICAgIGNvbnN0IGRlcml2YXRpb24gPSBkZXJpdmVQb3N0d2FyQmVuZWZpY2lhbENoaWxkRmluYW5jZVNv
+          Y2lhbFNvdXJjZXMoewotICAgICAgc2VlZDogY2FuZGlkYXRlLnNlZWQsCi0gICAgICBwcmVwYXJhdGlvbiwKLSAgICB9KTsKKyAg
+          ICAgIGRlcml2YXRpb24gPSBkZXJpdmVQb3N0d2FyQmVuZWZpY2lhbENoaWxkRmluYW5jZVNvY2lhbFNvdXJjZXMoeworICAgICAg
+          ICBzZWVkOiBjYW5kaWRhdGUuc2VlZCwKKyAgICAgICAgcHJlcGFyYXRpb24sCisgICAgICB9KTsKKyAgICB9CiAgICAgYXdhaXQg
+          c2F2ZSgnY291bnRyeS1vcmlnaW5hbHMuanNvbicsIGRlcml2YXRpb24uY291bnRyaWVzKTsKICAgICBhd2FpdCBzYXZlKCdmaW5h
+          bmNlLXNvY2lhbC1tYW5pZmVzdC5qc29uJywgewogICAgICAgY2xhc3NpZmljYXRpb246ICdPRkZMSU5FX0RFUklWQVRJT05fTk9U
+          X1JVTlRJTUVfQURNSVNTSU9OJywKQEAgLTE1MCwxNSArMTcxLDEzIEBAIGV4cG9ydCBhc3luYyBmdW5jdGlvbiBwcmVwYXJlUmVo
+          ZWFyc2FsQ2hpbGRTb3VyY2UoewogICAgICAgICBkZXJpdmVkU2hhMjU2LAogICAgICAgfSkpLAogICAgIH0pOwotICAgIGNvbnN0
+          IHJlYWQgPSAoZmlsZSkgPT4gcmVhZEZpbGUocGF0aC5qb2luKHJvb3QsIGZpbGUpLCAndXRmOCcpOwotICAgIGNvbnN0IGZ4ID0g
+          Y3JlYXRlUG9zdHdhckRheU9uZUZ4UG9saWN5KHsKLSAgICAgIHNlZWQ6IGNhbmRpZGF0ZS5zZWVkLAotICAgICAgc3RhcnR1cEJl
+          bmVmaWNpYWxIb3VzaW5nUmVudFNvdXJjZTogcHJlcGFyYXRpb24sCi0gICAgICBwb2xpY3lCeXRlczogYXdhaXQgcmVhZCgnY29u
+          ZmlnL3Bvc3R3YXItZ2VuZXNpcy9kYXktb25lLWZ4LnYxLmpzb24nKSwKLSAgICAgIHVzZXJSZWNlaXB0Qnl0ZXM6IGF3YWl0IHJl
+          YWQoCi0gICAgICAgICdkb2NzL2dvdmVybmFuY2Uvb3duZXItaW5wdXRzLzIwMjYtMTAtMjkvREFZX09ORV9GWF9VU0VSX0FET1BU
+          SU9OLm9yaWdpbmFsLmpzb24nLAotICAgICAgKSwKLSAgICB9KTsKKyAgICBjb25zdCBmeCA9IG9mZmxpbmUKKyAgICAgID8gb2Zm
+          bGluZS5meAorICAgICAgOiBjcmVhdGVQb3N0d2FyRGF5T25lRnhQb2xpY3koeworICAgICAgICAgIHNlZWQ6IGNhbmRpZGF0ZS5z
+          ZWVkLAorICAgICAgICAgIHN0YXJ0dXBCZW5lZmljaWFsSG91c2luZ1JlbnRTb3VyY2U6IHByZXBhcmF0aW9uLAorICAgICAgICAg
+          IC4uLihhd2FpdCBwb2xpY2llcygpKSwKKyAgICAgICAgfSk7CiAgICAgYXdhaXQgc2F2ZSgnZGF5LW9uZS1meC1wb2xpY3kuanNv
+          bicsIGZ4KTsKICAgICAvLyBWYWxpZGF0ZSBhZG9wdGVkIG9yaWdpbmFscyBvbmx5LiBUaGVpciBwdWJsaWNhdGlvbiBwYWNrZXQg
+          bmVlZHMgdGhlCiAgICAgLy8gZnV0dXJlIHJlYWwgYWRtaXNzaW9uIHJlZmVyZW5jZTsgbm8gcGxhY2Vob2xkZXIgcmVmZXJlbmNl
+          IGlzIGlzc3VlZC4K
+          OFFLINE_PATCH
+          test "$(wc -c < "$patch_file")" -eq 7887
+          printf '%s  %s\n' 679f4ac8665a1dc9120ed9ca92edf75a71eb68d93c6808710fdd6f123d8de2b0 "$patch_file" | sha256sum -c - > /dev/null
+          (
+            cd "$offline" || exit 1
+            test "$(pwd -P)" = "$offline" || exit 1
+            test "$(git rev-parse HEAD)" = "$expected_commit"
+            test -z "$(git status --porcelain)"
+            git apply --check "$patch_file"
+            git apply "$patch_file"
+            git diff --check
+            test "$(git diff --name-only)" = "$(printf '%s\n' 'apps/world-worker/src/preparation/postwar-beneficial-housing-rent-candidate.ts' 'tools/office-connection/postwar-rehearsal-child-source.mjs')"
+            pnpm install --offline --frozen-lockfile
+            pnpm --filter @econmind/core build
+            pnpm --filter @econmind/world-worker build
+            test "$(realpath apps/world-worker/dist)" = "$offline/apps/world-worker/dist"
+            test "$(realpath packages/core/dist)" = "$offline/packages/core/dist"
+          ) > "$RUNNER_TEMP/offline-child-build.log" 2>&1
+          phase OFFLINE_ISOLATED_BUILD_READY
+          phase OFFLINE_PARENT_START
           (set -euo pipefail
             env -i PATH="$PATH" HOME="$HOME" ECONMIND_ENV=ci NODE_ENV=test \
               node tools/office-connection/postwar-gcu-opening.mjs \
                 --world WORLD_POSTWAR_GCU_OPENING_20261029_V1 --seed SEED_POSTWAR_GCU_OPENING_20261029_V1 \
                 --value-date 2026-10-29 --out "$parent" || exit 1
             echo "ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f  $parent/final-seed.json" | sha256sum -c - || exit 1
-            env -i PATH="$PATH" HOME="$HOME" ECONMIND_ENV=ci NODE_ENV=test \
+            phase OFFLINE_CHILD_START >&3
+            cd "$offline" || exit 1
+            test "$(pwd -P)" = "$offline" || exit 1
+            test "$(realpath apps/world-worker/dist)" = "$offline/apps/world-worker/dist" || exit 1
+            env -i PATH="$PATH" HOME="$HOME" ECONMIND_ENV=ci NODE_ENV=test ECONMIND_OFFLINE_CHILD_ONCE_TEST_ONLY=1 \
               node tools/office-connection/postwar-rehearsal-child-source.mjs --parent "$parent/final-seed.json" --out "$child" || exit 1
             echo "835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f  $child/candidate-seed.json" | sha256sum -c - || exit 1
             echo "7d37e721da1021b290d8a1464e4fec096046efe623c2a5d12ee719a28fba5ae6  $child/receipts.json" | sha256sum -c - || exit 1
-            ) > "$evidence_src_log" 2>&1 || { echo 'REGISTERED_V2_DRIVER_LOCKED_SOURCE_FAILED' >&2; exit 1; }
+            ) 3>&1 > "$evidence_src_log" 2>&1 || { echo 'REGISTERED_V2_DRIVER_LOCKED_SOURCE_FAILED' >&2; exit 1; }
+          python3 - "$child" "$expected_commit" <<'OFFLINE_PROOF'
+          import pathlib,json,hashlib,sys
+          d=pathlib.Path(sys.argv[1])
+          expect={'candidate-seed.json': {'bytes': 125315829, 'sha256': '835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f'}, 'receipts.json': {'bytes': 644672, 'sha256': '7d37e721da1021b290d8a1464e4fec096046efe623c2a5d12ee719a28fba5ae6'}, 'full-core-verification.json': {'bytes': 612, 'sha256': 'bf8c34a01ba707f925a272726158ea69808e05e852a51c044a931d11aa4db58f'}, 'country-originals.json': {'bytes': 10491368, 'sha256': 'c0db4b22b7c3a6ef65478cc6f8eea270f1798c0270933a212bbf9bdf961f5d16'}, 'finance-social-manifest.json': {'bytes': 21416, 'sha256': '7dc24a99d3d57d4a3a29b38bcfb5f9581f5667f343cb0f7549195cd975cd1a89'}, 'day-one-fx-policy.json': {'bytes': 115386, 'sha256': '7256f648c1cdde4a884e15d257b0b8c7ab38f84afbca92e42cad9c0171aa79ca'}}
+          m=json.loads((d/'manifest.json').read_text())
+          assert not (d/'failure.json').exists()
+          assert m['repositoryCommit']==sys.argv[2]
+          assert m['status']=='ACTUAL_SOURCE_DERIVED_AND_VERIFIED_NOT_RUNTIME_ADMITTED'
+          assert m['parentRawSha256']=='ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f'
+          assert m['countries']==70 and m['exactLegalHouseholdClaims'] is True and m['exactNonHouseholdAccounts'] is True
+          assert m['databaseOperations']==m['sourcePublications']==0 and m['runtimeAdmission']=='NOT_RUN' and m['WorldClockStarted'] is False
+          assert m['files']==expect
+          for n,digest in expect.items():
+              p=d/n
+              assert p.stat().st_size==digest['bytes']
+              with p.open('rb') as f:assert hashlib.file_digest(f,'sha256').hexdigest()==digest['sha256']
+          progress=json.loads((d/'progress.json').read_text())
+          assert [row['name'] for row in progress]==['GENUINE_PARENT_PARSED','CHILD_DERIVED_FROM_UNMODIFIED_PARENT','COMPLETE_PARENT_CHILD_CORE_VERIFICATION','OFFICE_INPUTS_DERIVED_WITHOUT_ADMISSION']
+          print('REGISTERED_V2_OFFLINE_SIX_ARTIFACTS_FOUR_STAGES_VERIFIED')
+          OFFLINE_PROOF
+          git worktree remove --force "$offline" > "$RUNNER_TEMP/offline-child-cleanup.log" 2>&1
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD)" = "$expected_commit"
+          phase OFFLINE_HASHES_VERIFIED
       - name: Prove two authorized registered receipts and exact held V2 shadow with existing single writer
         shell: bash
         timeout-minutes: 62
