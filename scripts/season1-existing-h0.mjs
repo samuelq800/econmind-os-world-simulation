@@ -78,16 +78,17 @@ export function reviewPrograms(input) {
     registrar,
     writer,
     reader,
+    sourceReader,
     expires,
     admissionOid,
   } = input;
   requireProof(
     [before, blocked, target, binding].every(sha) &&
       before !== blocked &&
-      [registrar, writer, reader, admissionOid].every(
+      [registrar, writer, reader, sourceReader, admissionOid].every(
         (v) => Number.isInteger(v) && v > 0 && v <= 4294967295,
       ) &&
-      new Set([registrar, writer, reader]).size === 3 &&
+      new Set([registrar, writer, reader, sourceReader]).size === 4 &&
       typeof expires === 'string' &&
       new Date(expires).toISOString() === expires,
     'REGISTRATION',
@@ -210,6 +211,46 @@ grant select on world_v2.opening_seed,world_v2.world_head to world_v2_season1_h0
     'exists (select 1 from world_v2.runtime_opening_admission r where r.world_id = p_world)',
     'not (' + held + ')',
   );
+  // The receipt definer calls source internally. Check the original login
+  // and its effective EXECUTE rights, never the nested definer's current_user.
+  // The signed permit keeps the H0 receipt reader. The reviewed attachment
+  // separately binds the normal source consumer by OID on this exact target.
+  const readScope = `select r.oid from pg_roles r
+    where r.oid in (${reader}::oid,${sourceReader}::oid)
+      and (r.rolname = 'world_v2_season1_h0_reader') = (r.oid = ${reader}::oid)
+      and r.rolcanlogin and not (r.rolsuper or r.rolbypassrls or r.rolcreaterole
+        or r.rolcreatedb or r.rolreplication or r.rolinherit)
+      and not exists(select from pg_auth_members m where r.oid in (m.member,m.roleid))
+      and has_schema_privilege(r.oid,'world_v2','USAGE')
+      and not has_schema_privilege(r.oid,'world_v2','CREATE')
+      and has_function_privilege(r.oid,'world_v2.read_season1_simulation_source(text)','EXECUTE') = (r.oid = ${sourceReader}::oid)
+      and has_function_privilege(r.oid,'world_v2.read_season1_simulation_receipt(text)','EXECUTE') = (r.oid = ${reader}::oid)
+      and not has_function_privilege(r.oid,'world_v2.read_season1_simulation_source(text)','EXECUTE WITH GRANT OPTION')
+      and not has_function_privilege(r.oid,'world_v2.read_season1_simulation_receipt(text)','EXECUTE WITH GRANT OPTION')
+      and not has_function_privilege(r.oid,'world_v2.read_season1_simulation_permit(text)','EXECUTE')
+      and not has_function_privilege(r.oid,'world_v2.import_season1_simulation_source(text,text,text)','EXECUTE')
+      and not exists(select from pg_class c where c.relnamespace='world_v2'::regnamespace
+        and c.relkind in ('r','p','v','m','f') and (
+          has_table_privilege(r.oid,c.oid,'DELETE,TRUNCATE,TRIGGER,MAINTAIN')
+          or has_any_column_privilege(r.oid,c.oid,'INSERT,UPDATE,REFERENCES')
+          or ((r.oid=${reader}::oid or c.relname in ('opening_seed_simulation_source','season1_simulation_permit'))
+            and has_any_column_privilege(r.oid,c.oid,'SELECT'))))`;
+  const separated = `(select count(*) from (${readScope}) scoped) = 2`;
+  // Refuse a misbound or unusable receipt path before the import can write.
+  body = once(
+    body,
+    "coalesce(a->>'readerRole', '') in ('', a->>'publisherRole')",
+    `a->>'readerRole' is distinct from 'world_v2_season1_h0_reader'
+     or a->>'readerRole' = a->>'publisherRole' or not ${separated}`,
+  );
+  body = once(
+    body,
+    "world_v2.season1_simulation_caller_allowed(a->>'readerRole') is distinct from true",
+    `a->>'readerRole' is distinct from 'world_v2_season1_h0_reader'
+     or session_user::text = a->>'publisherRole'
+     or not exists (${readScope}
+       and world_v2.season1_simulation_caller_allowed(r.rolname::text))`,
+  );
   const attach =
     `lock table only world_v2.runtime_opening_admission in share row exclusive mode;
  do $existing$ begin
@@ -224,7 +265,13 @@ grant select on world_v2.opening_seed,world_v2.world_head to world_v2_season1_h0
     body +
     transfer +
     '\n' +
-    forward.slice(tail);
+    forward.slice(tail) +
+    `
+do $readers$ begin
+      if not ${separated} then
+        raise exception 'SEASON1_SEPARATE_READERS_REQUIRED' using errcode='42501';
+      end if;
+    end $readers$;`;
   return Object.freeze({ observe, enroll, attach });
 }
 // Additional, domain-separated review gate. Never accepts the old signed SQL.

@@ -311,6 +311,7 @@ const args = {
   ),
   writer: 1,
   reader: 2,
+  sourceReader: await oid('fixture_api'),
   expires: new Date(Date.now() + 300000).toISOString(),
 };
 const { observe } = reviewPrograms(args);
@@ -433,6 +434,17 @@ assert.equal(first.state, 'ABSENT');
 args.writer = first.writerOid;
 args.reader = first.readerOid;
 const { enroll, attach } = reviewPrograms(args);
+for (const sourceReader of [
+  undefined,
+  args.reader,
+  args.writer,
+  args.registrar,
+]) {
+  assert.throws(
+    () => reviewPrograms({ ...args, sourceReader }),
+    /REGISTRATION/u,
+  );
+}
 await denied(
   reviewPrograms({ ...args, blocked: hash('wrong') }).enroll,
   /CONTROL_DENIED/u,
@@ -496,8 +508,8 @@ const apiQuery = (
 )
   .split('export const POSTGRES_OPENING_HEAD_FACTS_QUERY = `')[1]
   .split('`.trim()')[0];
-async function verifyApi() {
-  await transaction(api).transaction(async (tx) => {
+async function verifyApi(connection = api) {
+  await transaction(connection).transaction(async (tx) => {
     await tx.query('set transaction isolation level repeatable read read only');
     const { rows } = await tx.query(apiQuery, [world]);
     assert.equal(rows.length, 1);
@@ -645,7 +657,7 @@ await denied(
 console.log(
   'PASS mismatched admission object identity rejected before installation',
 );
-const install = async (rollback) => {
+const install = async (rollback, overlap = false) => {
   await registrar.query(
     'begin; set local search_path=pg_catalog,pg_temp; lock table world_v2.schema_release in share row exclusive mode',
   );
@@ -662,7 +674,9 @@ const install = async (rollback) => {
     // Fixture analog of the separately signed OS outer registrar splice.
     await registrar.query(`grant execute on function world_v2.read_season1_simulation_permit(text),
  world_v2.import_season1_simulation_source(text,text,text) to fixture_publisher;
- grant execute on function world_v2.read_season1_simulation_source(text), world_v2.read_season1_simulation_receipt(text) to world_v2_season1_h0_reader;
+ grant execute on function world_v2.read_season1_simulation_source(text) to fixture_api;
+ grant execute on function world_v2.read_season1_simulation_receipt(text) to world_v2_season1_h0_reader;
+ ${overlap ? 'grant execute on function world_v2.read_season1_simulation_source(text) to world_v2_season1_h0_reader;' : ''}
  set local role world_v2_season1_490_bootstrap;
  grant world_v2_season1_490_release to session_user with set true, inherit false, admin false;
  set local role world_v2_season1_490_release;`);
@@ -684,6 +698,13 @@ const install = async (rollback) => {
     throw error;
   }
 };
+await assert.rejects(install(true, true), {
+  code: '42501',
+  message: 'SEASON1_SEPARATE_READERS_REQUIRED',
+});
+console.log(
+  'PASS overlapping source + receipt EXECUTE rejected before commit (42501)',
+);
 await install(true);
 assert.equal(
   await scalar(
@@ -785,33 +806,87 @@ for (const [record] of expected) {
 }
 assert.equal(groups.size, 70);
 for (const categories of groups.values()) assert.equal(categories.size, 7);
-const fresh = await open('world_v2_season1_h0_reader');
-const readerOnly = worker.createSeason1SimulationImport({
-  ...input,
-  publisher: undefined,
-  reader: transaction(fresh),
-});
-let firstTime;
-for (const batch of [undefined, reference]) {
-  const result = await readerOnly.readback(batch);
+// No SET ROLE. The regular head/source consumer and the independent
+// receipt verifier connect separately and have no publisher transport.
+async function splitReaders(source, receipt) {
+  const connect = (tx) =>
+    worker.createSeason1SimulationImport({
+      ...input,
+      publisher: undefined,
+      reader: transaction(tx),
+    });
+  const identities = await Promise.all(
+    [source, receipt].map((tx) =>
+      tx
+        .query(
+          `select session_user, pg_backend_pid() as pid
+      where session_user=current_user and current_setting('role')='none'`,
+        )
+        .then(({ rows }) => rows[0]),
+    ),
+  );
+  assert.equal(identities[0].session_user, 'fixture_api');
+  assert.equal(identities[1].session_user, common.readerRole);
+  assert.notEqual(identities[0].pid, identities[1].pid);
+  const consumer = connect(source);
+  const verifier = connect(receipt);
+  await assert.rejects(verifier.readback(), {
+    code: '42501',
+    message: 'permission denied for function read_season1_simulation_source',
+  });
+  await assert.rejects(consumer.readback(reference), {
+    code: '42501',
+    message: 'permission denied for function read_season1_simulation_receipt',
+  });
+  for (const tx of [source, receipt]) {
+    for (const sql of [
+      'select rows_jsonl from world_v2.opening_seed_simulation_source',
+      'update world_v2.opening_seed_simulation_source set rows_jsonl=null where false',
+      'delete from world_v2.opening_seed_simulation_source where false',
+      'insert into world_v2.opening_seed_simulation_source(world_id) select null where false',
+      'select * from world_v2.read_season1_simulation_permit($1)',
+      "select world_v2.import_season1_simulation_source($1,'','')",
+    ])
+      await assert.rejects(
+        tx.query(sql, sql.includes('$1') ? [reference] : []),
+        { code: '42501' },
+      );
+  }
+  await assert.rejects(receipt.query(apiQuery, [world]), { code: '42501' });
+  console.log(
+    'PASS separate logins and backends, receipt denied source and API SQL, source denied receipt, both denied base SELECT/INSERT/UPDATE/DELETE, permit and import (42501)',
+  );
+  return { consumer, verifier };
+}
+const fresh = await open(common.readerRole);
+const { consumer, verifier } = await splitReaders(api, fresh);
+function checkRecords(result) {
   assert.equal(result.targetSha256, target);
   assert.equal(result.releaseManifestSha256, hash(releaseManifest));
   assert.equal(result.worldVersion, '0');
   assert.equal(result.eventSequence, '0');
   assert.equal(result.admitted, false);
   assert.deepEqual(result.records, expected);
-  if (batch) {
-    firstTime = result.writtenAt;
-    assert.equal(result.batchId, reference);
-    assert.match(result.writtenAt, /\.\d{6}Z$/u);
-  }
-  console.log(
-    'PASS real Worker',
-    batch ? 'receipt + database time + batch' : 'source',
-    '490/490 ordered, 70x7, missing=0 duplicate=0 mismatch=0, H0 0/0, admitted=false',
-  );
 }
-await assert.rejects(readerOnly.readback('OTHER_BATCH'), /MISMATCH/u);
+const firstReceipt = await verifier.readback(reference);
+checkRecords(firstReceipt);
+assert.equal(firstReceipt.batchId, reference);
+assert.match(firstReceipt.writtenAt, /\.\d{6}Z$/u);
+console.log(
+  'PASS real Worker independent receipt 490/490 ordered, 70x7, missing=0 duplicate=0 mismatch=0, H0 0/0, admitted=false, batch=%s writtenAt=%s',
+  firstReceipt.batchId,
+  firstReceipt.writtenAt,
+);
+const firstSource = await consumer.readback();
+checkRecords(firstSource);
+assert(
+  !Object.hasOwn(firstSource, 'batchId') &&
+    !Object.hasOwn(firstSource, 'writtenAt'),
+);
+console.log(
+  'PASS real Worker source 490/490 ordered, 70x7, missing=0 duplicate=0 mismatch=0, H0 0/0, admitted=false',
+);
+await assert.rejects(verifier.readback('OTHER_BATCH'), /MISMATCH/u);
 assert.equal(submits, 1);
 assert.equal(used.size, 5);
 for (const mutate of [
@@ -923,31 +998,26 @@ execFileSync('docker', [
   '-ec',
   'for i in {1..80}; do pg_isready -h 127.0.0.1 -q -U fixture_admin -d postgres && exit 0; sleep .25; done; exit 1',
 ]);
-const reopened = await open('world_v2_season1_h0_reader');
+const reopened = await open(common.readerRole);
 assert.notEqual(
   await scalar(reopened, 'select pg_postmaster_start_time()::text'),
   epoch,
 );
-const recovered = worker.createSeason1SimulationImport({
-  ...input,
-  publisher: undefined,
-  reader: transaction(reopened),
-});
-const finalReceipt = await recovered.readback(reference);
-assert.deepEqual(finalReceipt.records, expected);
-assert.equal(finalReceipt.admitted, false);
-assert.equal(finalReceipt.writtenAt, firstTime);
-assert.equal(submits, 1);
+const reopenedSource = await open('fixture_api');
+await verifyApi(reopenedSource);
+const recovered = await splitReaders(reopenedSource, reopened);
+async function verifyRecovery() {
+  assert.deepEqual(await recovered.verifier.readback(reference), firstReceipt);
+  assert.deepEqual(await recovered.consumer.readback(), firstSource);
+  assert.equal(submits, 1);
+}
+await verifyRecovery();
 console.log(
-  'PASS fresh PostgreSQL process: same target, receipt, time and 490 ordered hashes, no reimport',
+  'PASS fresh PostgreSQL process: same target, release, batch, database time and 490 ordered hashes on independent paths, no reimport',
 );
 const legacyAdmin = await open('fixture_admin');
 await checkLegacy(legacyAdmin, true);
-for (const batch of [undefined, reference]) {
-  const result = await recovered.readback(batch);
-  assert.equal(result.admitted, false);
-  assert.deepEqual(result.records, expected);
-}
+await verifyRecovery();
 console.log(
   'PASS fixed source and receipt still readable after unrelated publication and revocation',
 );
