@@ -1,0 +1,100 @@
+name: W-S1-01 PR 241 isolated reader verification
+on:
+  push:
+    branches: [ci-w-s1-01-241-7b2b99ae]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'samuelq800/econmind-os-world-simulation' && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          path: verifier
+          sparse-checkout: .github/workflows
+          persist-credentials: false
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: refs/pull/241/head
+          fetch-depth: 2
+          path: candidate
+          persist-credentials: false
+      - name: Bind the only verifier parent to the exact live PR head and reviewed tree
+        run: |
+          set -euo pipefail
+          test "$(git -C verifier rev-parse HEAD)" = "$GITHUB_SHA"
+          head=$(git -C candidate rev-parse HEAD)
+          test "$(git -C verifier log -1 --format=%P)" = "$head"
+          test "$(git -C verifier diff --name-status HEAD^ HEAD)" = $'A\t.github/workflows/w-s1-01-241-review.yml'
+          test "$(git -C candidate log -1 --format=%P)" = 93efa4851f55cc61e2ab41bae8d833c45f659f2c
+          test "$(git -C candidate rev-parse HEAD^{tree})" = 7b2b99ae92610b99a64e74d6dbffd953891a0d70
+          git -C candidate diff --check HEAD^ HEAD
+          echo "PR 241 head=$head tree=$(git -C candidate rev-parse HEAD^{tree}) verifier=$GITHUB_SHA"
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          path: frozen
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24.20.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: '12.3.4'
+          run_install: false
+      - name: Restore both lockfiles without install scripts and preload pinned PostgreSQL
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          test "$(node -v)" = v24.20.0
+          test "$(pnpm --version)" = 12.3.4
+          for dir in frozen candidate; do
+            (cd "$dir" && pnpm install --frozen-lockfile --ignore-scripts --registry=https://registry.npmjs.org)
+          done
+          docker pull postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+      - name: Reconstruct the exact offline-only child seed
+        working-directory: frozen
+        run: |
+          set -euo pipefail
+          input="$RUNNER_TEMP/isolated-h0"
+          mkdir -m 700 "$input"
+          for component in packages/core apps/world-worker; do
+            env -i PATH="$PATH" node_modules/.bin/tsc -p "$component/tsconfig.build.json"
+          done
+          env -i PATH="$PATH" node --max-old-space-size=5500 tools/office-connection/postwar-gcu-opening.mjs \
+            --world WORLD_POSTWAR_GCU_OPENING_20261029_V1 --seed SEED_POSTWAR_GCU_OPENING_20261029_V1 \
+            --value-date 2026-10-29 --out "$input/parent" > "$input/parent.log"
+          printf '%s  %s\n' ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f \
+            "$input/parent/final-seed.json" | sha256sum --check --status
+          env -i PATH="$PATH" node --max-old-space-size=5500 tools/office-connection/postwar-rehearsal-child-source.mjs \
+            --parent "$input/parent/final-seed.json" --out "$input/child" --candidate-only > "$input/child.log"
+          printf '%s  %s\n' 835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f \
+            "$input/child/candidate-seed.json" | sha256sum --check --status
+      - name: Test both restricted PostgreSQL logins and legacy publication in disposable databases
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain --untracked-files=no)"
+          seed="$RUNNER_TEMP/isolated-h0/child/candidate-seed.json"
+          env -i PATH="$PATH" bash tests/support/run-season1-existing-h0.sh ../frozen "$seed" baseline
+          env -i PATH="$PATH" bash tests/support/run-season1-existing-h0.sh ../frozen "$seed"
+      - name: Check the reviewed compiler, Worker, permits and source regressions
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/isolated-home"
+          clean=(env -i PATH="$PWD/node_modules/.bin:$PATH" HOME="$RUNNER_TEMP/isolated-home" CI=true NO_COLOR=1)
+          "${clean[@]}" eslint scripts/season1-existing-h0.mjs tests/support/season1-existing-h0.mjs
+          "${clean[@]}" prettier --check scripts/season1-existing-h0.mjs tests/support/season1-existing-h0.mjs database/proposals/season1-existing-h0/README.md
+          for component in packages/core apps/world-worker apps/world-api; do
+            "${clean[@]}" tsc -p "$component/tsconfig.build.json"
+          done
+          "${clean[@]}" vitest run tests/world-core/{postwar-schema-delta,season1-simulation-permit-enrollment,runtime-admission-publication-sql,official-opening-admission-publication}.test.ts
+          (cd docs/reports/world-connection/season1-adr21-conversion && "${clean[@]}" python3 -B -m unittest -v)
