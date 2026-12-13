@@ -1,0 +1,302 @@
+// Offline World proposal compiler. No production registration or connection.
+// Inputs to this module must originate in separately protected OS enrollment.
+import { createHash, verify } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+const hash = (x) => createHash('sha256').update(x).digest('hex');
+const requireProof = (ok, code) => {
+  if (!ok) throw Error('EXISTING_H0_' + code);
+};
+function pinned(name, pin) {
+  const raw = readFileSync(
+    new URL('../database/proposals/' + name, import.meta.url),
+    'utf8',
+  );
+  requireProof(hash(raw) === pin, 'SOURCE');
+  return raw;
+}
+const local = (name, pin) =>
+  pinned('season1-existing-h0/' + name + '.sql', pin);
+export const profile = local(
+  'profile',
+  'fc4bb1107ebd8501bc097229deb4b1bb8eb762739e177c58af0d53dbede2e699',
+);
+const closed = local(
+  'closed-state',
+  'f97cf97f9be6cb1593e51cdbcf899f023650059459cde12db43aa1b6f8041cf1',
+);
+const controls = local(
+  'closed',
+  '3372cdefcaf89e3dad0b23d61ca3767ec9a3d79050e96ea8d09bdceeb6202e8a',
+);
+const prefix = local(
+  'forward',
+  'cb0524f907b796ea9248400652cc345f7765a03b10cf9077e26fa623372b900f',
+);
+const observer = pinned(
+  'season1-h0-observer/install.sql',
+  '31f5023aa546a14b90c9d1fb77d918a1f97b2ff8aa86baa92474c794aeae4d71',
+);
+const h0 = pinned(
+  'season1-fixed-h0-initialization.sql',
+  'e92e1e00215d0470260fa53b7b460a655ee7503d2f7f72822ce421ebf2dda4e7',
+);
+const companion = pinned(
+  'season1-fixed-h0-enrollment-companion.sql',
+  '111e68b61e1f9a9caf43b28f9f14523f632bed0c43f1174d6ec4bb7afb8e29a9',
+);
+const forward = pinned(
+  'season1-490-forward/install.sql',
+  '62cae5ba9c5506934737630755c9dc6bf5e378deb8f7d43a039c5f0a4a1521ff',
+);
+const sha = (x) => typeof x === 'string' && /^[0-9a-f]{64}$/u.test(x);
+const once = (sql, token, replacement) => {
+  const parts = sql.split(token);
+  requireProof(parts.length === 2, 'BOUNDARY');
+  return parts.join(replacement);
+};
+const fill = (sql, values) =>
+  sql.replace(/@([A-Z_]+)@/gu, (_, k) => {
+    requireProof(Object.hasOwn(values, k), 'TOKEN');
+    return String(values[k]);
+  });
+const gap = (sql, test) =>
+  once(
+    sql.replace(
+      /^ +or to_regclass\('world_v2\.(runtime_read_seat|world_command_execution_registration)'\) is not null\n/gmu,
+      '',
+    ),
+    "or to_regclass('world_v2.runtime_opening_admission') is not null",
+    'or ' + test,
+  );
+const veto = '(' + closed + ') is distinct from true';
+export function reviewPrograms(input) {
+  const {
+    before,
+    blocked,
+    target,
+    binding,
+    registrar,
+    writer,
+    reader,
+    expires,
+    admissionOid,
+  } = input;
+  requireProof(
+    [before, blocked, target, binding].every(sha) &&
+      before !== blocked &&
+      [registrar, writer, reader, admissionOid].every(
+        (v) => Number.isInteger(v) && v > 0 && v <= 4294967295,
+      ) &&
+      new Set([registrar, writer, reader]).size === 3 &&
+      typeof expires === 'string' &&
+      new Date(expires).toISOString() === expires,
+    'REGISTRATION',
+  );
+  const beforeTest = '(' + profile + ") is distinct from '" + before + "'";
+  const afterTest =
+    '(' + profile + ") is distinct from '" + blocked + "' or " + veto;
+  const args = {
+    TARGET: target,
+    TARGET_SHA: target,
+    REGISTRAR_OID: registrar,
+    OBSERVER_BINDING: binding,
+    WRITER_OID: writer,
+    READER_OID: reader,
+    EXPIRES_AT: expires,
+    LEDGER_SHA:
+      '530cc4522fe42567d2308f7b514c62c40baf2c076b5171b68d0073cc0af9ed43',
+  };
+  const marker = 'create function world_v2.observe_season1_h0_enrollment()';
+  const [initial, observed] = observer.split(marker);
+  const seedEmpty =
+    " or pg_relation_size('world_v2.opening_seed'::regclass) is distinct from 0::bigint";
+  const observe = fill(
+    gap(initial, beforeTest + seedEmpty) +
+      marker +
+      gap(
+        observed,
+        '(case when h0_owner is null then ' +
+          beforeTest +
+          ' else ' +
+          afterTest +
+          ' end)' +
+          seedEmpty,
+      ),
+    args,
+  );
+  const control = fill(controls, { PROFILE: profile, BEFORE: before });
+  const install = once(
+    gap(
+      once(
+        h0,
+        `grant select on world_v2.schema_release, world_v2.world_head, world_v2.opening_seed,
+  world_v2.command_submission, world_v2.authoritative_event, world_v2.world_writer_lease
+  to world_v2_season1_h0_owner;`,
+        `grant select
+  on world_v2.schema_release to world_v2_season1_h0_owner;
+grant select(world_id) on world_v2.command_submission,world_v2.authoritative_event,
+  world_v2.world_writer_lease to world_v2_season1_h0_owner;
+grant select on world_v2.opening_seed,world_v2.world_head to world_v2_season1_h0_owner;`,
+      ),
+      afterTest,
+    ),
+    'begin;',
+    `begin;
+ set local search_path=pg_catalog,pg_temp;
+ set local lock_timeout='3s';
+ ${control}
+ do $control$ begin
+ if ${afterTest}${seedEmpty} or exists(select from world_v2.world_head)
+ then raise exception 'SEASON1_CONTROL_DENIED'; end if; end $control$;`,
+  );
+  const mark =
+    'revoke create on schema world_v2 from world_v2_season1_h0_owner;';
+  const enroll = once(
+    once(install, mark, mark + '\n' + fill(companion, args)),
+    '  if not empty_target and (',
+    `  if empty_target and pg_relation_size('world_v2.opening_seed'::regclass) is distinct from 0::bigint
+  then raise exception 'SEASON1_HIDDEN_SEED'; end if;
+  if not empty_target and (`,
+  );
+  // Preserve the OS ownership splice marker and the original permit guard.
+  // The OS outer transaction must still supply the target, catalog, receipt,
+  // permit, runtime EXECUTE bindings and the 24th release entry.
+  const start = forward.indexOf('set local createrole_self_grant');
+  const end = forward.indexOf(
+    '-- Forward revision of runtime-read-binding-storage.sql',
+  );
+  const simulation = forward.indexOf(
+    '-- Forward revision of season1-opening-simulation-source.sql',
+  );
+  const transfer = '-- Complete ownership transfers after ACL and RLS DDL.';
+  const tail = forward.indexOf(
+    'alter table world_v2.season1_simulation_permit owner',
+  );
+  requireProof(
+    start > 0 &&
+      end > start &&
+      simulation > end &&
+      tail > forward.indexOf(transfer) &&
+      forward.indexOf(transfer) > simulation,
+    'FORWARD',
+  );
+  // A validated, local CHECK on the same ordinary heap is an exclusion
+  // proof for this one World even when other Worlds publish. Forbid child
+  // relations. The installation and import gates still demand global quiet.
+  const held = `select exists(
+    select from pg_class c join pg_constraint k on k.conrelid=c.oid
+    where c.oid=${admissionOid}::oid
+      and c.oid='world_v2.runtime_opening_admission'::regclass
+      and c.relkind='r' and c.relpersistence='p'
+      and not c.relispartition and not c.relhassubclass
+      and not exists(select from pg_inherits where inhparent=c.oid or inhrelid=c.oid)
+      and k.conname='season1_block_admission_until_review'
+      and k.contype='c' and k.convalidated and k.conislocal
+      and pg_get_expr(k.conbin,k.conrelid) = '(world_id <> ''WORLD_POSTWAR_GCU_OPENING_20261029_V1''::text)'
+  )`;
+  let body = forward.slice(simulation, forward.indexOf(transfer));
+  body = once(
+    body,
+    "exists (select 1 from world_v2.runtime_opening_admission where world_id = a->>'worldId')",
+    veto,
+  );
+  body = once(
+    body,
+    'if a is null or observed_target is null',
+    'if not (' + held + ') or a is null or observed_target is null',
+  );
+  body = once(
+    body,
+    'exists (select 1 from world_v2.runtime_opening_admission r where r.world_id = p_world)',
+    'not (' + held + ')',
+  );
+  const attach =
+    `lock table only world_v2.runtime_opening_admission in share row exclusive mode;
+ do $existing$ begin
+ if ${afterTest} or not (${held}) or current_user<>session_user or current_user<>'postgres'
+ or not exists(select from pg_roles where rolname=session_user and oid=${registrar} and not rolsuper)
+ or world_v2.season1_h0_target_sha256() is distinct from '${target}'
+ or clock_timestamp()>='${expires}'::timestamptz
+ then raise exception 'SEASON1_FORWARD_DENIED'; end if; end $existing$;
+ ` +
+    forward.slice(start, end) +
+    prefix +
+    body +
+    transfer +
+    '\n' +
+    forward.slice(tail);
+  return Object.freeze({ observe, enroll, attach });
+}
+// Additional, domain-separated review gate. Never accepts the old signed SQL.
+// Supports no dynamic role, SQL, signer or operation from a dispatch payload.
+export function approvalBytes(operation, program, scope) {
+  const {
+    run,
+    attempt,
+    actor,
+    trigger,
+    approver,
+    approvedRun,
+    job,
+    check,
+    os,
+    world,
+    approval,
+    ticket,
+    witness,
+    target,
+  } = scope;
+  requireProof(
+    ['observe', 'enroll', 'attach', 'initialize', 'import'].includes(
+      operation,
+    ) &&
+      [run, job, check].every((x) => Number.isSafeInteger(x) && x > 0) &&
+      attempt === 1 &&
+      actor === 134145263 &&
+      trigger === actor &&
+      approver === 258837680 &&
+      approvedRun === run &&
+      [approval, ticket, witness, target].every(sha) &&
+      [os, world].every(
+        (x) => typeof x === 'string' && /^[0-9a-f]{40}$/u.test(x),
+      ),
+    'RUN',
+  );
+  return Buffer.from(
+    'EconMindWorld/season1-existing-h0/v1\n' +
+      JSON.stringify([
+        operation,
+        hash(program),
+        hash(readFileSync(new URL(import.meta.url))),
+        run,
+        attempt,
+        actor,
+        trigger,
+        approver,
+        approvedRun,
+        job,
+        check,
+        os,
+        world,
+        approval,
+        ticket,
+        witness,
+        target,
+      ]),
+  );
+}
+export function verifyApproval(operation, program, scope, trust, signatures) {
+  const bytes = approvalBytes(operation, program, scope);
+  const keys = ['native', 'issuer', 'witness'].map((role) => {
+    const key = trust[role];
+    requireProof(
+      key?.type === 'public' &&
+        key.asymmetricKeyType === 'ed25519' &&
+        verify(null, bytes, key, signatures[role]),
+      'SIGNATURE',
+    );
+    return hash(key.export({ type: 'spki', format: 'der' }));
+  });
+  requireProof(new Set(keys).size === keys.length, 'INDEPENDENCE');
+  return hash(bytes);
+}
