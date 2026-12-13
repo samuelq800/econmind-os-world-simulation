@@ -1,0 +1,165 @@
+name: 'World 241 ab7493c1 existing H0 + 490 (TEST ONLY)'
+'on':
+  push:
+    branches: [test/world-4gib-rehearsal-20261211]
+    paths: [.github/workflows/world-241-ab7493-test-only.yml]
+permissions:
+  contents: read
+jobs:
+  verify-241:
+    if: github.repository == 'samuelq800/econmind-os-world-simulation' && github.event_name == 'push' && github.ref == 'refs/heads/test/world-4gib-rehearsal-20261211' && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 52
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: ab7493c1f31e7b1f4803a253efd5a4744af8f69a
+          fetch-depth: 3
+          persist-credentials: false
+          path: review
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: 4831f00cb0006141f19d28a1e8b51dd0dbabbefd
+          fetch-depth: 1
+          persist-credentials: false
+          path: frozen
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: 777e88085ce6657128e77e49491c96f477f27ad0
+          fetch-depth: 1
+          persist-credentials: false
+          path: generator
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061
+        with:
+          version: 12.3.4
+          run_install: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24.20.0
+          package-manager-cache: false
+      - name: Verify ancestry and frozen runtime; preload locked dependencies and disposable PostgreSQL
+        shell: bash
+        timeout-minutes: 13
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_ENVIRONMENT" = github-hosted && "$RUNNER_OS" = Linux && "$RUNNER_ARCH" = X64 ]]
+          [[ "$(node -v)" = v24.20.0 && "$(pnpm -v)" = 12.3.4 ]]
+          d="$RUNNER_TEMP/test241"; mkdir -m700 "$d"
+          gitpin() {
+            test "$(git -C "$1" rev-parse HEAD)" = "$2"
+            test "$(git -C "$1" rev-parse 'HEAD^{tree}')" = "$3"
+            test -z "$(git -C "$1" status --porcelain)"
+            test ! -e "$1/node_modules"
+            test ! -e "$1/packages/core/dist"
+          }
+          gitpin review ab7493c1f31e7b1f4803a253efd5a4744af8f69a 7b2b99ae92610b99a64e74d6dbffd953891a0d70
+          gitpin frozen 4831f00cb0006141f19d28a1e8b51dd0dbabbefd 5834dae953f6962057e8ab1469d7549619a979e8
+          gitpin generator 777e88085ce6657128e77e49491c96f477f27ad0 de548f3d2550dd7b1c7a7ffa85b3a2cc24336871
+          test "$(git -C review rev-parse HEAD^)" = 93efa4851f55cc61e2ab41bae8d833c45f659f2c
+          test "$(git -C review rev-parse HEAD^^)" = 6fdf2efd21310e820068b271a908e6890bfad001
+          test "$(git -C review rev-parse HEAD:tests/support/season1-existing-h0.mjs)" = 229cb40128a76ea1a0a293a16a16513d7b888699
+          test "$(git -C review rev-parse HEAD:tests/support/run-season1-existing-h0.sh)" = b8968f268b6a8c2bc8a7f782986fa39f7293210a
+          test "$(git -C review rev-parse HEAD:scripts/season1-existing-h0.mjs)" = bb78bfbf14f7f6fde773c4dff74a089379da52b5
+          test "$(git -C frozen rev-parse HEAD:pnpm-lock.yaml)" = 645b408ef086bb4302f2fe2d3dcfa5bb591339d7
+          echo 'bc062e4253463c26fedb4677e695cbfb6aa904ffd1840ec5b7e6d3babe2d8a55  generator/pnpm-lock.yaml' | sha256sum -c -
+          test -S /var/run/docker.sock
+          sudo unshare -n -- bash -euc 'ip link set lo up; test "$(ip -o link show | wc -l)" -eq 1; sudo -u "$1" -- env -i PATH=/usr/bin:/bin docker info --format "{{.ServerVersion}}"' preflight "$(id -un)"
+          docker pull postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9 >/dev/null
+          for src in frozen generator; do
+            (cd "$src"; pnpm install --frozen-lockfile --ignore-scripts; pnpm --filter @econmind/core build)
+          done
+          (cd generator; pnpm --filter @econmind/world-worker build)
+          (cd frozen; test "$(node -p "require('pg/package.json').version")" = 8.16.3)
+          test -f frozen/packages/core/dist/index.js
+          find frozen/packages/core/dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$d/core.sha"
+          sha256sum "$d/core.sha"
+          for src in review frozen generator; do test -z "$(git -C "$src" status --porcelain)"; done
+      - name: Reproduce exact candidate fixture only without network or admission
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          umask 077
+          d="$RUNNER_TEMP/test241"
+          cd generator
+          sudo unshare -n -- bash -euc '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            exec sudo -u "$1" -- env -i PATH="$2" HOME="$3" ECONMIND_ENV=ci NODE_ENV=test bash -euo pipefail -s -- "$3"
+          ' generate "$(id -un)" "$PATH" "$d" <<'OFFLINE'
+          test "$(node -v)" = v24.20.0
+          parent="$1/parent"; child="$1/child"
+          node tools/office-connection/postwar-gcu-opening.mjs --world WORLD_POSTWAR_GCU_OPENING_20261029_V1 --seed SEED_POSTWAR_GCU_OPENING_20261029_V1 --value-date 2026-10-29 --out "$parent" >"$1/parent.log" 2>&1
+          echo "ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f  $parent/final-seed.json" | sha256sum -c -
+          node tools/office-connection/postwar-rehearsal-child-source.mjs --parent "$parent/final-seed.json" --out "$child" --candidate-only >"$1/child.log" 2>&1
+          echo "835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f  $child/candidate-seed.json" | sha256sum -c -
+          echo "7d37e721da1021b290d8a1464e4fec096046efe623c2a5d12ee719a28fba5ae6  $child/receipts.json" | sha256sum -c -
+          OFFLINE
+          test -z "$(git status --porcelain)"
+      - name: Run pristine baseline and split-login replay with disposable PG17.12 only
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          umask 077
+          d="$RUNNER_TEMP/test241"
+          sha256sum -c "$d/core.sha" >/dev/null
+          test -z "$(git -C review status --porcelain)"
+          test "$(git -C review rev-parse HEAD)" = ab7493c1f31e7b1f4803a253efd5a4744af8f69a
+          test -z "$(docker ps -aq --filter label=purpose=world-canonical-review)"
+          docker volume ls -q | LC_ALL=C sort > "$d/volumes"
+          for mode in baseline canonical; do
+            echo "START_241 $mode"
+            args=()
+            if [[ "$mode" = baseline ]]; then args+=(baseline); fi
+            result=0
+            sudo unshare -n -- bash -euc '
+              ip link set lo up
+              test "$(ip -o link show | wc -l)" -eq 1
+              cd review
+              exec sudo -u "$1" -- env -i PATH="$2" bash tests/support/run-season1-existing-h0.sh "${@:3}"
+            ' validate "$(id -un)" "$PATH" "$PWD/frozen" "$d/child/candidate-seed.json" "${args[@]}" >"$d/$mode.log" 2>&1 || result=$?
+            test -z "$(docker ps -aq --filter label=purpose=world-canonical-review)"
+            docker volume ls -q | LC_ALL=C sort | cmp - "$d/volumes"
+            if [[ "$result" != 0 ]]; then
+              echo "FAIL_241 $mode exit=$result completed_markers=$(grep -c '^PASS ' "$d/$mode.log" || true)"
+              exit 1
+            fi
+          done
+          sha256sum -c "$d/core.sha" >/dev/null
+          for src in review frozen generator; do test -z "$(git -C "$src" status --porcelain)"; done
+          python3 -I - "$d" <<'PROOF'
+          import sys,re,pathlib
+          d=pathlib.Path(sys.argv[1])
+          initial='PASS pinned PG17.12 isolated container, internal loopback, no host ports'
+          legacy='PASS original publication for other world, rolled back; invalid and revoked authorizations refused. HOLD present: '
+          end='PASS removed disposable container'
+          def proof(mode,expected):
+              lines=[s for s in (d/(mode+'.log')).read_text().splitlines() if s.startswith('PASS ')]
+              if len(lines)!=len(expected):raise SystemExit('unexpected proof length '+mode+' '+str(len(lines)))
+              for n,(s,q) in enumerate(zip(lines,expected)):
+                  if isinstance(q,str) and q==s:continue
+                  if not isinstance(q,str) and q.fullmatch(s):continue
+                  raise SystemExit('unexpected proof '+mode+' '+str(n))
+          proof('baseline',[initial,legacy+'false',end])
+          split='PASS separate logins and backends, receipt denied source and API SQL, source denied receipt, both denied base SELECT/INSERT/UPDATE/DELETE, permit and import (42501)'
+          proof('canonical',[initial,
+              'PASS six original relations, 23 rows, scoped observer and companion. Wrong target, ACL drift and control mismatch rejected',
+              'PASS H0 initializer, independent audit + real API head facts SQL: one exact seed, version/event 0/0',
+              'PASS mismatched admission object identity rejected before installation',
+              'PASS overlapping source + receipt EXECUTE rejected before commit (42501)',
+              'PASS scoped 490 installer rollback, clean reconstitution, fresh Worker permit signature, fixture-only 24th entry',
+              split,
+              re.compile(r'PASS real Worker independent receipt 490/490 ordered, 70x7, missing=0 duplicate=0 mismatch=0, H0 0/0, admitted=false, batch=ISOLATED_CANONICAL_490 writtenAt=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z'),
+              'PASS real Worker source 490/490 ordered, 70x7, missing=0 duplicate=0 mismatch=0, H0 0/0, admitted=false',
+              'PASS Worker rejected missing, duplicate, wrong hash and mismatched batch',
+              'PASS missing attachment rejected by permit guard and exact attachment still rejected by original admission guard',
+              'PASS no retry after simulated lost ACK, six original objects/ACL/RLS/trigger set preserved plus reviewed veto and permit guard; no admission, lease, seat, event or posting',
+              split,
+              'PASS fresh PostgreSQL process: same target, release, batch, database time and 490 ordered hashes on independent paths, no reimport',
+              legacy+'true',
+              'PASS valid permit path to fixed World refused by the scoped HOLD',
+              'PASS fixed source and receipt still readable after unrelated publication and revocation',end])
+          print('WORLD_241_DISPOSABLE_VERIFIED head=ab7493c1f31e7b1f4803a253efd5a4744af8f69a tree=7b2b99ae92610b99a64e74d6dbffd953891a0d70 pg=170012 receipt=490 source=490 split_denials_before_after=true restart=true lost_ack_no_retry=true other_world=rolled_back cleanup=true TEST_ONLY_NOT_AUTHORITY_NOT_CAPACITY')
+          PROOF
