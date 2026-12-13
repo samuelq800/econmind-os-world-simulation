@@ -1,0 +1,93 @@
+name: Stock registered-node image check (isolated)
+on:
+  push:
+    branches: [test/world-4gib-rehearsal-20261211]
+    paths: [.github/workflows/world-stock-registered-image-check.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/world-4gib-rehearsal-20261211' && github.repository == 'samuelq800/econmind-os-world-simulation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      WORLD_REVISION: 6fdf2efd21310e820068b271a908e6890bfad001
+      COMPANION_REVISION: 6013c9f8aa0a74b186691b34705adb7370211051
+      IMAGE_PLATFORM: linux/amd64
+      BASE_IMAGE: node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.WORLD_REVISION }}
+          path: stock-world
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: samuelq800/econmind-os
+          ref: ${{ env.COMPANION_REVISION }}
+          path: stock-os
+          persist-credentials: false
+      - name: Verify parents, build stock context, and prove offline behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C stock-world rev-parse HEAD)" = "$WORLD_REVISION"
+          test "$(git -C stock-world rev-parse 'HEAD^{tree}')" = 468ba06ccfef5753d9ac62e78552458f5d50b45b
+          test -z "$(git -C stock-world status --porcelain --untracked-files=all)"
+          test "$(git -C stock-os rev-parse HEAD)" = "$COMPANION_REVISION"
+          test "$(git -C stock-os rev-parse 'HEAD^{tree}')" = ea2d1c921bedd98fe765c9a09671a43ff7ec0fb7
+          test -z "$(git -C stock-os status --porcelain --untracked-files=all)"
+          cd stock-world
+          printf '%s  %s\n' 005b1bfe008e1d64d3dfd51e44a295f9485fb539cc464fb07497f7b3d69f1803 deploy/registered-node/Dockerfile | sha256sum --check --strict
+          grep -Fqx "FROM $BASE_IMAGE AS node-base" deploy/registered-node/Dockerfile
+          work=$(mktemp -d "$RUNNER_TEMP/stock-registered.XXXXXXXX")
+          image="registered-node-stock-proof:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'docker image rm "$image" >/dev/null 2>&1 || true; rm -rf -- "$work"' EXIT
+          verify_manifest_sha() {
+            # Some Buildx versions add one CLI terminator after printing a raw document.
+            python3 -c 'import hashlib, pathlib, sys
+          raw = pathlib.Path(sys.argv[1]).read_bytes()
+          allowed = (raw, raw[:-1]) if raw.endswith(b"\n") else (raw,)
+          if not any("sha256:" + hashlib.sha256(v).hexdigest() == sys.argv[2] for v in allowed):
+              raise SystemExit("registry manifest digest mismatch")' "$1" "$2"
+          }
+          docker buildx imagetools inspect --raw "$BASE_IMAGE" > "$work/base-index.json"
+          verify_manifest_sha "$work/base-index.json" "${BASE_IMAGE##*@}"
+          platform_digest=$(jq -er '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest] | if length == 1 and (.[0] | test("^sha256:[0-9a-f]{64}$")) then .[0] else error("base manifest ambiguous") end' "$work/base-index.json")
+          docker buildx imagetools inspect --raw "${BASE_IMAGE%@*}@$platform_digest" > "$work/base-platform.json"
+          verify_manifest_sha "$work/base-platform.json" "$platform_digest"
+          deploy/registered-node/context.sh "$WORLD_REVISION" |
+            tee "$work/context.tar" |
+            docker build --platform "$IMAGE_PLATFORM" --pull --progress=plain -f deploy/registered-node/Dockerfile --build-arg WORLD_REVISION="$WORLD_REVISION" --build-arg COMPANION_REVISION="$COMPANION_REVISION" -t "$image" - 2>&1 |
+            tee "$work/build.log"
+          grep -Fq "$BASE_IMAGE" "$work/build.log"
+          docker image inspect "$image" > "$work/image.json"
+          jq -e --arg world "$WORLD_REVISION" --arg companion "$COMPANION_REVISION" '
+            length == 1 and (.[0] |
+            (.Id | test("^sha256:[0-9a-f]{64}$")) and .Os == "linux" and .Architecture == "amd64" and
+            (.Config | .User == "node" and .WorkingDir == "/app" and
+              .Entrypoint == ["node", "apps/world-api/dist/registered-main.js"] and
+              .Cmd == ["/run/econmind/node.json"] and .StopSignal == "SIGTERM" and
+              (.ExposedPorts | keys) == ["4101/tcp"] and
+              .Labels["org.opencontainers.image.revision"] == $world and
+              .Labels["io.econmind.companion.revision"] == $companion and
+              ([.Env[] | select(startswith("ECONMIND_"))] == ["ECONMIND_REGISTERED_NODE_REVISION=" + $world]) and
+              (.Env | index("NODE_ENV=production") != null)))' "$work/image.json" >/dev/null
+          opts=(--rm --read-only --cap-drop ALL --security-opt no-new-privileges --network none)
+          docker run "${opts[@]}" --entrypoint node "$image" --input-type=module -e '
+            import assert from "node:assert/strict";
+            import {loadPostwarSourceContext} from "./apps/world-worker/dist/preparation/postwar-source-context.js";
+            assert.equal(process.version, "v24.20.0");
+            assert.notEqual(process.getuid(), 0);
+            const c = await loadPostwarSourceContext(process.cwd());
+            assert.equal(c.loaded.validatedFiles.length, 93);
+            assert.equal(Object.keys(c.loaded.inputs.source.datasets).length, 34);'
+          status=0
+          docker run "${opts[@]}" "$image" > "$work/startup.log" 2>&1 || status=$?
+          test "$status" -eq 1
+          test "$(cat "$work/startup.log")" = '{"event":"REGISTERED_NODE_STARTUP_FAILED","code":"STARTUP_DEPENDENCY_FAILED"}'
+          image_id=$(jq -er '.[0].Id' "$work/image.json")
+          context_sha=$(sha256sum "$work/context.tar" | cut -d' ' -f1)
+          jq -cn --arg world "$WORLD_REVISION" --arg companion "$COMPANION_REVISION" --arg imageId "$image_id" \
+            --arg contextSha256 "$context_sha" --arg baseIndex "${BASE_IMAGE##*@}" --arg basePlatform "$platform_digest" \
+            '{scope:"OFFLINE_STOCK_IMAGE_ONLY",world:$world,companionLabel:$companion,imageId:$imageId,contextSha256:$contextSha256,baseIndex:$baseIndex,basePlatform:$basePlatform,platform:"linux/amd64",validatedFiles:93,datasets:34,nonRoot:true,noConfigFailClosed:true}'
