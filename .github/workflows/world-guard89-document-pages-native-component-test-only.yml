@@ -1,0 +1,226 @@
+name: 'World: document pagination native SQL only (synthetic, not H137 or capacity)'
+'on':
+  push:
+    branches:
+    - test/world-4gib-rehearsal-20261211
+    paths:
+    - .github/workflows/world-guard89-document-pages-native-component-test-only.yml
+permissions: {}
+jobs:
+  synthetic-doc-pages:
+    if: github.repository == 'samuelq800/econmind-os-world-simulation' && github.ref == 'refs/heads/test/world-4gib-rehearsal-20261211' && github.event_name == 'push' && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+    - name: Stage sealed document SQL pairs and reduced synthetic fixture
+      shell: bash
+      run: |
+        set -euo pipefail
+        umask 077
+        [[ "$HOST_KIND" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+        p="$RUNNER_TEMP/pg-doc89-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        mkdir -m 700 "$p"
+        base64 --decode <<'CHUNK' | gzip -dc >"$p/test.sql"
+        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
+        1v8DAqN3cbjsAAA=
+        CHUNK
+      env:
+        HOST_KIND: ${{ runner.environment }}
+    - name: Offline PG16.15 paired functions, restore catalog and dispose
+      shell: bash
+      run: |
+        set -euo pipefail
+        umask 077
+        [[ "$HOST_KIND" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+        p="$RUNNER_TEMP/pg-doc89-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        [[ "$(sha256sum "$p/test.sql" | cut -d' ' -f1)" == 'd70a86d3b0274300dc54ce4e5e49ef6917a6a70c460b190ed8668212ebdc1fa9' ]]
+        [[ -S /var/run/docker.sock ]]
+        dock(){ docker --host unix:///var/run/docker.sock "$@"; }
+        image='postgres@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c'
+        iid='sha256:74d436cb49d3398cf7b5d7b33635d43623d9e4da4b93c22db453f7d5d81181b1'
+        timeout 200 docker --host unix:///var/run/docker.sock pull --platform linux/amd64 "$image" >"$p/pull" 2>&1
+        [[ "$(dock image inspect "$image" --format '{{.Id}}|{{.Os}}|{{.Architecture}}')" == "$iid|linux|amd64" ]]
+        label="world.doc89.synthetic=$(cat /proc/sys/kernel/random/uuid)"
+        id=""
+        remove(){
+          [[ "$id" =~ ^[0-9a-f]{64}$ ]] || return 1
+          local match
+          match=$(dock ps -aq --no-trunc --filter "label=$label") || return 1
+          [[ "$match" == "$id" ]] || return 1
+          dock rm -fv "$id" >/dev/null || return 1
+          match=$(dock ps -aq --no-trunc --filter "label=$label") || return 1
+          [[ -z "$match" ]] || return 1
+        }
+        onexit(){
+          s=$?
+          trap - EXIT INT TERM
+          if [[ -n "$id" ]]; then remove || s=2; fi
+          if [[ "$s" -ne 0 ]]; then echo 'DOC89_COMPONENT_HOLD_NO_ACCEPTANCE'; fi
+          exit "$s"
+        }
+        trap onexit EXIT
+        trap 'exit 2' INT TERM
+        id=$(dock create -i --label "$label" --network none --read-only --user postgres --cap-drop ALL \
+         --security-opt no-new-privileges --pids-limit 96 --memory 1g --memory-swap 1g \
+         --tmpfs /scratch:rw,nosuid,nodev,mode=1777,size=512m \
+         --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,mode=1777,size=16m \
+         --entrypoint /bin/bash "$image" -euc '
+           umask 077
+           cd /scratch
+           mkdir -m 700 t
+           cd t
+           cat >input.sql
+           initdb -D /scratch/t/data -U postgres --no-sync --encoding=UTF8 --auth-local=trust --auth-host=scram-sha-256 >init.log
+           pg_ctl -D /scratch/t/data -l /scratch/t/pg.log -o "-c listen_addresses= -k /scratch/t -c jit=off -c shared_buffers=64MB" -w start >start.log
+           createdb -h /scratch/t -U postgres doc89_synthetic_only
+           psql -X -qAt -v ON_ERROR_STOP=1 -h /scratch/t -U postgres -d doc89_synthetic_only -f input.sql
+           pg_ctl -D /scratch/t/data -m fast -w stop >stop.log
+         ')
+        [[ "$id" =~ ^[0-9a-f]{64}$ ]]
+        dock inspect "$id" >"$p/inspect"
+        python3 -I - "$p/inspect" "$id" "$iid" "$label" <<'VERIFY'
+        import sys,json
+        path,obj,pin,tag=sys.argv[1:]
+        c,=json.load(open(path))
+        h=c['HostConfig']
+        if not (c['Id']==obj and c['Image']==pin and c['State']['Status']=='created' and
+                c['Config']['User']=='postgres' and c['Config']['Labels'].get('world.doc89.synthetic')==tag.split('=')[1] and
+                h['NetworkMode']=='none' and h['ReadonlyRootfs'] and not h['Privileged'] and not h['Binds'] and not h['PortBindings'] and
+                not h['CapAdd'] and 'ALL' in h['CapDrop'] and h['Memory']==1073741824 and h['MemorySwap']==1073741824 and
+                set(h['Tmpfs'])=={'/scratch','/var/lib/postgresql/data'} and
+                all(m['Type']=='tmpfs' and m['Destination'] in h['Tmpfs'] for m in c['Mounts'])):
+            raise SystemExit("HOLD_ISOLATION")
+        VERIFY
+        timeout --kill-after=10s 300s docker --host unix:///var/run/docker.sock start -ai "$id" <"$p/test.sql" >"$p/result" 2>"$p/private-errors"
+        [[ "$(dock inspect "$id" --format '{{.State.Status}}:{{.State.ExitCode}}:{{.State.OOMKilled}}')" == exited:0:false ]]
+        remove
+        id=""
+        python3 -I - "$p/result" <<'NUMBERS'
+        import sys,json,statistics
+        with open(sys.argv[1],encoding="ascii") as stream:
+            raw=stream.read(8193)
+        if len(raw)>8192 or len(raw.splitlines())!=2 or raw.splitlines()[1]!='STOCK_RESTORED':
+            raise SystemExit("HOLD_OUTPUT")
+        values=json.loads(raw.splitlines()[0])
+        if type(values)!=list or len(values)!=5 or values[1:]!=[362,48,8,2] or not all(type(x)==int for x in values[1:]):
+            raise SystemExit("HOLD_COUNTS")
+        v=values[0]
+        if type(v)!=list or len(v)!=320 or not all(type(x)==int and 1<=x<=10000000 for x in v):
+            raise SystemExit("HOLD_TIMINGS")
+        bins=[1,2,3,4,5,6,7,25,100,250]
+        order='ABBABAABBAABABBA'
+        def summary(xs):
+            a,b=[[x for x,tag in zip(xs,order) if tag==arm] for arm in 'AB']
+            paired=[(x-y if tag=='A' else y-x) for x,y,tag in zip(xs[::2],xs[1::2],order[::2])]
+            return [statistics.median(a),statistics.median(b),statistics.median(paired),min(paired),max(paired)]
+        allseries=[v[i:i+16] for i in range(0,len(v),16)]
+        classes={name:{str(n):summary(allseries[j*10+i]) for i,n in enumerate(bins)} for j,name in enumerate(('finance','trade'))}
+        totals={name:summary(list(map(sum,zip(*(x for i,x in enumerate(allseries) if bins[i%10] in include))))) for name,include in (('small14',bins[:7]),('large6',bins[7:]),('balanced20',bins))}
+        print("DOC89_NATIVE_COMPONENT_VERIFIED",json.dumps(dict(scope="TEST_ONLY_SYNTHETIC_DOCS_NOT_ACTUAL_H137_NOT_CAPACITY",pg=160015,sql="d70a86d3b0274300dc54ce4e5e49ef6917a6a70c460b190ed8668212ebdc1fa9",stock=["455e7f51f73dcf5da2d25082194d51582b8206fa1e41d9904586ed656d44a2ca", "26a485843da1fda3653af11463e31566a4bd21b1ebab1701f001c977107934ab"],candidate=["ab5e87def04eb255b2671dac6c04dd1cdef3a36fda1589ab2c318c7957f35fcb", "1a34d77ed645d6a3d1ccf3cb761a442cefceadc3813efede7722e69a53e92016"],
+            exactTrials=362,denials=48,directRoleDenied=8,accountingCorruptionDenied=2,restored=True,disconnected=True,disposed=True,ownerRls=True,metadataStable=True,
+            order=order,columnsUs=["Amed","Bmed","pairedAminusBmed","pairedLow","pairedHigh"],document=classes,balancedSyntheticSums=totals,
+            production=False,capacityAccepted=False),separators=(",",":")))
+
+        NUMBERS
+      env:
+        HOST_KIND: ${{ runner.environment }}
