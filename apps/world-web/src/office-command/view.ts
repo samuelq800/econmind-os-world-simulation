@@ -99,6 +99,9 @@ export function installOfficeCommand(
   let controller = factory(null, currentView),
     trigger: HTMLButtonElement | null = null,
     dialog: HTMLDialogElement | null = null;
+  let dispatchPulse: HTMLElement | null = null,
+    dispatchHint: HTMLElement | null = null,
+    awaitingDispatch = false;
   let generation = 0,
     reconciling = false;
   const listeners = new Set<() => void>();
@@ -154,6 +157,11 @@ export function installOfficeCommand(
     surface.replaceChildren();
   }
   function removePrivateShell() {
+    dispatchPulse?.remove();
+    dispatchHint?.remove();
+    dispatchPulse = null;
+    dispatchHint = null;
+    awaitingDispatch = false;
     const surface = dialog;
     dialog = null;
     if (surface) {
@@ -985,14 +993,80 @@ export function installOfficeCommand(
   function notify() {
     for (const fn of [...listeners]) fn();
   }
+  function playDispatchPulse() {
+    dispatchPulse?.remove();
+    if (typeof host.matchMedia !== 'function' ||
+        host.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const pulse = document.createElement('span');
+    if (typeof pulse.animate !== 'function') return;
+    pulse.setAttribute('aria-hidden', 'true');
+    Object.assign(pulse.style, {
+      position: 'fixed',
+      inset: '0',
+      zIndex: '30',
+      pointerEvents: 'none',
+      background:
+        'linear-gradient(111deg, transparent 36%, #35e5e238 48%, #a5fff987 50%, #35e5e238 52%, transparent 64%)',
+    });
+    dispatchPulse = pulse;
+    document.body.append(pulse);
+    const animation = pulse.animate(
+      [
+        { transform: 'translateX(-96%)', opacity: 0 },
+        { opacity: 1, offset: 0.27 },
+        { transform: 'translateX(96%)', opacity: 0 },
+      ],
+      { duration: 640, easing: 'cubic-bezier(.22,.75,.3,1)' },
+    );
+    const dispose = () => {
+      pulse.remove();
+      if (dispatchPulse === pulse) dispatchPulse = null;
+    };
+    void animation.finished.then(dispose, dispose);
+  }
+
   function changed() {
     const state = controller.getState();
+    const sameView = root !== null && root === document.querySelector('.country-game');
+    if (state.status === 'SUBMITTING' && sameView)
+      awaitingDispatch = dialog?.open === true;
+    const dispatched =
+      awaitingDispatch &&
+      sameView &&
+      state.status === 'QUEUE_ACK' &&
+      state.acknowledgement?.status === 'QUEUED';
+    if (state.status !== 'SUBMITTING') awaitingDispatch = false;
     if (
       state.intent &&
       (state.status === 'SUBMITTING' || state.acknowledgement)
     )
       tabRecovery?.remember(state.intent);
     reconcile(true);
+    if (dispatched && trigger) {
+      const surface = dialog;
+      if (surface?.open) {
+        surface.close();
+        clearPrivateContent(surface);
+        trigger.focus();
+      }
+      if (!dispatchHint) {
+        dispatchHint = node('small', '');
+        dispatchHint.setAttribute('role', 'status');
+        dispatchHint.setAttribute('aria-live', 'polite');
+        trigger.after(dispatchHint);
+      }
+      dispatchHint.textContent = '指令已发出 · 可继续操作';
+      playDispatchPulse();
+    } else if (dispatchHint) {
+      if (state.receipt?.outcome === 'COMMITTED')
+        dispatchHint.textContent = '指令已生效';
+      else if (state.receipt?.outcome === 'REJECTED' ||
+               state.receipt?.outcome === 'AUTHORIZATION_REVOKED' ||
+               state.status === 'REJECTED')
+        dispatchHint.textContent = '指令未生效 · 查看详情';
+      else if (state.status === 'UNKNOWN' || state.status === 'UNAVAILABLE')
+        dispatchHint.textContent = '结果待核对 · 查看原指令';
+    }
     notify();
   }
   let stop = controller.subscribe(changed);
