@@ -35,6 +35,7 @@ import {
 import { renderDecisionResult } from '../office-projection/decision-result-view.js';
 import { renderOfficeReadout } from '../office-projection/readout-view.js';
 import { row } from '../production-read/contract.js';
+import { LANGUAGE_EVENT } from '../world-preview/locale.js';
 
 /** Only the already licensed first-day CREATE subset of Social-10 is bound.
  * The zero budget is an actual local-currency licence constraint, not a general
@@ -101,6 +102,7 @@ export function installOfficeCommand(
     dialog: HTMLDialogElement | null = null;
   let dispatchPulse: HTMLElement | null = null,
     dispatchHint: HTMLElement | null = null,
+    dispatchText: { zh: string; en: string } | null = null,
     awaitingDispatch = false;
   let generation = 0,
     reconciling = false;
@@ -156,11 +158,23 @@ export function installOfficeCommand(
     surface.textContent = '';
     surface.replaceChildren();
   }
-  function removePrivateShell() {
+  function syncDispatchHint() {
+    if (!dispatchHint || !dispatchText) return;
+    const text =
+      document.documentElement?.dataset.language === 'en'
+        ? dispatchText.en
+        : dispatchText.zh;
+    if (dispatchHint.textContent !== text) dispatchHint.textContent = text;
+  }
+  function clearDispatchFeedback() {
     dispatchPulse?.remove();
     dispatchHint?.remove();
     dispatchPulse = null;
     dispatchHint = null;
+    dispatchText = null;
+  }
+  function removePrivateShell() {
+    clearDispatchFeedback();
     awaitingDispatch = false;
     const surface = dialog;
     dialog = null;
@@ -995,8 +1009,11 @@ export function installOfficeCommand(
   }
   function playDispatchPulse() {
     dispatchPulse?.remove();
-    if (typeof host.matchMedia !== 'function' ||
-        host.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (
+      typeof host.matchMedia !== 'function' ||
+      host.matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return;
     const pulse = document.createElement('span');
     if (typeof pulse.animate !== 'function') return;
     pulse.setAttribute('aria-hidden', 'true');
@@ -1027,14 +1044,20 @@ export function installOfficeCommand(
 
   function changed() {
     const state = controller.getState();
-    const sameView = root !== null && root === document.querySelector('.country-game');
-    if (state.status === 'SUBMITTING' && sameView)
-      awaitingDispatch = dialog?.open === true;
+    const sameView =
+      root !== null && root === document.querySelector('.country-game');
+    // Closing the drawer can re-notify SUBMITTING. Keep the same in-flight
+    // confirmation armed, but only dismiss a drawer still open at the ACK.
+    if (state.status === 'SUBMITTING' && sameView && dialog?.open)
+      awaitingDispatch = true;
     const dispatched =
       awaitingDispatch &&
       sameView &&
+      dialog?.open === true &&
       state.status === 'QUEUE_ACK' &&
-      state.acknowledgement?.status === 'QUEUED';
+      state.acknowledgement?.status === 'QUEUED' &&
+      state.acknowledgement.source === 'NEW' &&
+      state.acknowledgement.submitted;
     if (state.status !== 'SUBMITTING') awaitingDispatch = false;
     if (
       state.intent &&
@@ -1042,6 +1065,7 @@ export function installOfficeCommand(
     )
       tabRecovery?.remember(state.intent);
     reconcile(true);
+    if (dispatchHint && !state.acknowledgement) clearDispatchFeedback();
     if (dispatched && trigger) {
       const surface = dialog;
       if (surface?.open) {
@@ -1053,20 +1077,33 @@ export function installOfficeCommand(
         dispatchHint = node('small', '');
         dispatchHint.setAttribute('role', 'status');
         dispatchHint.setAttribute('aria-live', 'polite');
+        dispatchHint.setAttribute('data-no-translate', '');
         trigger.after(dispatchHint);
       }
-      dispatchHint.textContent = '指令已发出 · 可继续操作';
+      dispatchText = {
+        zh: '指令已发出 · 可继续操作',
+        en: 'Command queued · You can continue',
+      };
       playDispatchPulse();
     } else if (dispatchHint) {
       if (state.receipt?.outcome === 'COMMITTED')
-        dispatchHint.textContent = '指令已生效';
-      else if (state.receipt?.outcome === 'REJECTED' ||
-               state.receipt?.outcome === 'AUTHORIZATION_REVOKED' ||
-               state.status === 'REJECTED')
-        dispatchHint.textContent = '指令未生效 · 查看详情';
+        dispatchText = { zh: '指令已生效', en: 'Command committed' };
+      else if (
+        state.receipt?.outcome === 'REJECTED' ||
+        state.receipt?.outcome === 'AUTHORIZATION_REVOKED' ||
+        state.status === 'REJECTED'
+      )
+        dispatchText = {
+          zh: '指令未生效 · 查看详情',
+          en: 'Command not applied · View details',
+        };
       else if (state.status === 'UNKNOWN' || state.status === 'UNAVAILABLE')
-        dispatchHint.textContent = '结果待核对 · 查看原指令';
+        dispatchText = {
+          zh: '结果待核对 · 查看原指令',
+          en: 'Result unconfirmed · Check original command',
+        };
     }
+    syncDispatchHint();
     notify();
   }
   let stop = controller.subscribe(changed);
@@ -1154,6 +1191,7 @@ export function installOfficeCommand(
     attributes: true,
     attributeFilter: ['data-country', 'data-office'],
   });
+  host.addEventListener(LANGUAGE_EVENT, syncDispatchHint);
   host.addEventListener('pagehide', () => {
     retire();
     reconcile();
