@@ -995,8 +995,11 @@ export function installOfficeCommand(
   }
   function playDispatchPulse() {
     dispatchPulse?.remove();
-    if (typeof host.matchMedia !== 'function' ||
-        host.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (
+      typeof host.matchMedia !== 'function' ||
+      host.matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return;
     const pulse = document.createElement('span');
     if (typeof pulse.animate !== 'function') return;
     pulse.setAttribute('aria-hidden', 'true');
@@ -1027,7 +1030,8 @@ export function installOfficeCommand(
 
   function changed() {
     const state = controller.getState();
-    const sameView = root !== null && root === document.querySelector('.country-game');
+    const sameView =
+      root !== null && root === document.querySelector('.country-game');
     if (state.status === 'SUBMITTING' && sameView)
       awaitingDispatch = dialog?.open === true;
     const dispatched =
@@ -1060,9 +1064,11 @@ export function installOfficeCommand(
     } else if (dispatchHint) {
       if (state.receipt?.outcome === 'COMMITTED')
         dispatchHint.textContent = '指令已生效';
-      else if (state.receipt?.outcome === 'REJECTED' ||
-               state.receipt?.outcome === 'AUTHORIZATION_REVOKED' ||
-               state.status === 'REJECTED')
+      else if (
+        state.receipt?.outcome === 'REJECTED' ||
+        state.receipt?.outcome === 'AUTHORIZATION_REVOKED' ||
+        state.status === 'REJECTED'
+      )
         dispatchHint.textContent = '指令未生效 · 查看详情';
       else if (state.status === 'UNKNOWN' || state.status === 'UNAVAILABLE')
         dispatchHint.textContent = '结果待核对 · 查看原指令';
