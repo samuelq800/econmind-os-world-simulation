@@ -1,0 +1,415 @@
+name: World native publisher instrumentation smoke (synthetic only)
+'on':
+  push:
+    branches: [test/world-native-bundle-spans-component-20261216]
+    paths: [.github/workflows/world-native-bundle-spans-component-test-only.yml]
+permissions:
+  contents: read
+jobs:
+  component-smoke:
+    if: github.repository == 'samuelq800/econmind-os-world-simulation' && github.ref == 'refs/heads/test/world-native-bundle-spans-component-20261216'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: 6fdf2efd21310e820068b271a908e6890bfad001
+          persist-credentials: false
+          path: pinned
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24.20.0
+          package-manager-cache: false
+      - name: Check pinned native PostgreSQL component in a disposable Unix-only database
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/world-component.XXXXXX)
+          chmod 700 "$work"
+          cd "$work"
+          export WORK_ROOT="$work" PINNED_INPUT="$GITHUB_WORKSPACE/pinned/database/proposals/postwar-current-countries-bundle.sql"
+          npm pack --ignore-scripts @embedded-postgres/linux-x64@16.15.0-beta.19 >/dev/null
+          echo 'f9d535c2568b5acbc64d08af6534ff1264d59e01d8f412132f08b4da744a9aed  embedded-postgres-linux-x64-16.15.0-beta.19.tgz' | sha256sum -c
+          tar -xzf embedded-postgres-linux-x64-16.15.0-beta.19.tgz --no-same-owner --no-same-permissions
+          native="$work/package/native"
+          export LD_LIBRARY_PATH="$native/lib"
+          for lib in icudata icui18n icuuc; do ln -sfn "lib${lib}.so.60.2" "$native/lib/lib${lib}.so.60"; done
+          cleanup() { "$native/bin/pg_ctl" -D "$work/pgdata" -m immediate -w stop >/dev/null 2>&1 || true; rm -rf -- "$work"; }
+          trap cleanup EXIT
+          "$native/bin/initdb" -D "$work/pgdata" --no-locale --encoding UTF8 --auth-local=trust --auth-host=reject -U postgres >/dev/null
+          "$native/bin/pg_ctl" -D "$work/pgdata" -l "$work/postgres.log" -o "-c listen_addresses='' -c unix_socket_directories=$work -c unix_socket_permissions=0700" -w start
+          cat > package.json <<'END_PACKAGE_JSON'
+          {
+            "dependencies": {
+              "pg": "8.16.3"
+            }
+          }
+          END_PACKAGE_JSON
+          cat > package-lock.json <<'END_PACKAGE_LOCK_JSON'
+          {
+            "name": "socket-client",
+            "lockfileVersion": 3,
+            "requires": true,
+            "packages": {
+              "": {
+                "dependencies": {
+                  "pg": "8.16.3"
+                }
+              },
+              "node_modules/pg": {
+                "version": "8.16.3",
+                "resolved": "https://registry.npmjs.org/pg/-/pg-8.16.3.tgz",
+                "integrity": "sha512-enxc1h0jA/aq5oSDMvqyW3q89ra6XIIDZgCX9vkMrnz5DFTw/Ny3Li2lFQ+pt3L6MCgm/5o2o8HW9hiJji+xvw==",
+                "license": "MIT",
+                "dependencies": {
+                  "pg-connection-string": "^2.9.1",
+                  "pg-pool": "^3.10.1",
+                  "pg-protocol": "^1.10.3",
+                  "pg-types": "2.2.0",
+                  "pgpass": "1.0.5"
+                },
+                "engines": {
+                  "node": ">= 16.0.0"
+                },
+                "optionalDependencies": {
+                  "pg-cloudflare": "^1.2.7"
+                },
+                "peerDependencies": {
+                  "pg-native": ">=3.0.1"
+                },
+                "peerDependenciesMeta": {
+                  "pg-native": {
+                    "optional": true
+                  }
+                }
+              },
+              "node_modules/pg-cloudflare": {
+                "version": "1.4.1",
+                "resolved": "https://registry.npmjs.org/pg-cloudflare/-/pg-cloudflare-1.4.1.tgz",
+                "integrity": "sha512-6PQbsFWZcp9EmJEwy5cGQ2La+AMWpP46lgbb8X+U/XsHIUweYDNCpeuKck5RxL2MdVFi7krbbEi5nX4Zh7JhrQ==",
+                "license": "MIT",
+                "optional": true
+              },
+              "node_modules/pg-connection-string": {
+                "version": "2.14.1",
+                "resolved": "https://registry.npmjs.org/pg-connection-string/-/pg-connection-string-2.14.1.tgz",
+                "integrity": "sha512-qR3kGNPBLpCNtz0evbKA0Y/MRFXwSSdT+pTJvYp/bXTcReZbvX1kzF0IyTc1QnxqF7AZbOeBhNL8R5mYQZV/MA==",
+                "license": "MIT"
+              },
+              "node_modules/pg-int8": {
+                "version": "1.0.1",
+                "resolved": "https://registry.npmjs.org/pg-int8/-/pg-int8-1.0.1.tgz",
+                "integrity": "sha512-WCtabS6t3c8SkpDBUlb1kjOs7l66xsGdKpIPZsg4wR+B3+u9UAum2odSsF9tnvxg80h4ZxLWMy4pRjOsFIqQpw==",
+                "license": "ISC",
+                "engines": {
+                  "node": ">=4.0.0"
+                }
+              },
+              "node_modules/pg-pool": {
+                "version": "3.14.0",
+                "resolved": "https://registry.npmjs.org/pg-pool/-/pg-pool-3.14.0.tgz",
+                "integrity": "sha512-gKtPkFdQPU3DksooVLi9LsjZxrsBUZIpa+7aVx+LV5pNh0KzP4Zleud2po+ConrxbuXGBJ6Hfer6hdgpIBpBaw==",
+                "license": "MIT",
+                "peerDependencies": {
+                  "pg": ">=8.0"
+                }
+              },
+              "node_modules/pg-protocol": {
+                "version": "1.16.1",
+                "resolved": "https://registry.npmjs.org/pg-protocol/-/pg-protocol-1.16.1.tgz",
+                "integrity": "sha512-p9VOFMiHB/ZbJATetbg+99PxssTVSQRnyuPSQ67mN1+1KBOjZaZ83ZQzltnxPhJwSsC3nwVjJ10DVJlerbFzLg==",
+                "license": "MIT"
+              },
+              "node_modules/pg-types": {
+                "version": "2.2.0",
+                "resolved": "https://registry.npmjs.org/pg-types/-/pg-types-2.2.0.tgz",
+                "integrity": "sha512-qTAAlrEsl8s4OiEQY69wDvcMIdQN6wdz5ojQiOy6YRMuynxenON0O5oCpJI6lshc6scgAY8qvJ2On/p+CXY0GA==",
+                "license": "MIT",
+                "dependencies": {
+                  "pg-int8": "1.0.1",
+                  "postgres-array": "~2.0.0",
+                  "postgres-bytea": "~1.0.0",
+                  "postgres-date": "~1.0.4",
+                  "postgres-interval": "^1.1.0"
+                },
+                "engines": {
+                  "node": ">=4"
+                }
+              },
+              "node_modules/pgpass": {
+                "version": "1.0.5",
+                "resolved": "https://registry.npmjs.org/pgpass/-/pgpass-1.0.5.tgz",
+                "integrity": "sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug==",
+                "license": "MIT",
+                "dependencies": {
+                  "split2": "^4.1.0"
+                }
+              },
+              "node_modules/postgres-array": {
+                "version": "2.0.0",
+                "resolved": "https://registry.npmjs.org/postgres-array/-/postgres-array-2.0.0.tgz",
+                "integrity": "sha512-VpZrUqU5A69eQyW2c5CA1jtLecCsN2U/bD6VilrFDWq5+5UIEVO7nazS3TEcHf1zuPYO/sqGvUvW62g86RXZuA==",
+                "license": "MIT",
+                "engines": {
+                  "node": ">=4"
+                }
+              },
+              "node_modules/postgres-bytea": {
+                "version": "1.0.1",
+                "resolved": "https://registry.npmjs.org/postgres-bytea/-/postgres-bytea-1.0.1.tgz",
+                "integrity": "sha512-5+5HqXnsZPE65IJZSMkZtURARZelel2oXUEO8rH83VS/hxH5vv1uHquPg5wZs8yMAfdv971IU+kcPUczi7NVBQ==",
+                "license": "MIT",
+                "engines": {
+                  "node": ">=0.10.0"
+                }
+              },
+              "node_modules/postgres-date": {
+                "version": "1.0.7",
+                "resolved": "https://registry.npmjs.org/postgres-date/-/postgres-date-1.0.7.tgz",
+                "integrity": "sha512-suDmjLVQg78nMK2UZ454hAG+OAW+HQPZ6n++TNDUX+L0+uUlLywnoxJKDou51Zm+zTCjrCl0Nq6J9C5hP9vK/Q==",
+                "license": "MIT",
+                "engines": {
+                  "node": ">=0.10.0"
+                }
+              },
+              "node_modules/postgres-interval": {
+                "version": "1.2.0",
+                "resolved": "https://registry.npmjs.org/postgres-interval/-/postgres-interval-1.2.0.tgz",
+                "integrity": "sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==",
+                "license": "MIT",
+                "dependencies": {
+                  "xtend": "^4.0.0"
+                },
+                "engines": {
+                  "node": ">=0.10.0"
+                }
+              },
+              "node_modules/split2": {
+                "version": "4.2.0",
+                "resolved": "https://registry.npmjs.org/split2/-/split2-4.2.0.tgz",
+                "integrity": "sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==",
+                "license": "ISC",
+                "engines": {
+                  "node": ">= 10.x"
+                }
+              },
+              "node_modules/xtend": {
+                "version": "4.0.2",
+                "resolved": "https://registry.npmjs.org/xtend/-/xtend-4.0.2.tgz",
+                "integrity": "sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==",
+                "license": "MIT",
+                "engines": {
+                  "node": ">=0.4"
+                }
+              }
+            }
+          }
+          END_PACKAGE_LOCK_JSON
+          cat > generate.mjs <<'END_GENERATE_MJS'
+          // Local generation only, no DB access. CLI emits a guarded test-clone installer.
+          import {readFileSync} from 'node:fs';
+          import {hash} from 'node:crypto';
+          import assert from 'node:assert/strict';
+          export const sha=s=>hash('sha256',s);
+          const raw=readFileSync(process.env.PINNED_INPUT,'utf8');
+          assert.equal(sha(raw),'e52ae17a39230a9bca26b8f6d90d373e57eb09650b3f5838a295b01d3214a9a1');
+          const signature='world_v2.publish_postwar_current_countries_bundle(text,jsonb)';
+          const marker='WORLD_BUNDLE89_PHASE_TEST_ONLY';
+          const b=raw.indexOf('create function '+signature.split('(')[0]+'('),e=raw.indexOf('end;$$;',b)+7;
+          export const stock=raw.slice(b,e);
+          export const body=s=>s.split('as $$')[1].split('$$;')[0];
+          const one=(s,a,b)=>{assert.equal(s.split(a).length,2,a);return s.replace(a,()=>b);};
+          const expr=(start,last)=>"((extract(epoch from ("+last+"-"+start+"))*1000000)::bigint)";
+          let built=one(stock,';cid text;',
+           ";cid text;\n d_started timestamptz;d_prefix_start timestamptz;d_prefix_end timestamptz;d_call timestamptz;d_finished timestamptz;d_lock bigint:=0;d_family bigint:=0;d_countries integer:=0;d_families integer:=0;");
+          built=one(built,'begin\n effective:=','begin\n d_started:=pg_catalog.clock_timestamp();\n effective:=');
+          built=one(built," select * into strict prefix from world_v2.postwar_paged_mixed_current_prefix(p_world,p_bundles->0->>'countryId');", " d_prefix_start:=pg_catalog.clock_timestamp();\n select * into strict prefix from world_v2.postwar_paged_mixed_current_prefix(p_world,p_bundles->0->>'countryId');\n d_prefix_end:=pg_catalog.clock_timestamp();");
+          built=one(built,'  perform world_v2.lock_postwar_paged_current_publication(p_world,cid);',
+           "  d_call:=pg_catalog.clock_timestamp();\n  perform world_v2.lock_postwar_paged_current_publication(p_world,cid);\n  d_lock:=d_lock+"+expr('d_call','pg_catalog.clock_timestamp()')+";d_countries:=d_countries+1;");
+          const families=[...built.matchAll(/^ +return query select '[A-Z]+'.+;$/gm)].map(m=>m[0]);
+          assert.equal(families.length,5);
+          for(const line of families){
+           const at=line.match(/^ +/)[0];
+           built=one(built,line,at+"d_call:=pg_catalog.clock_timestamp();\n"+line+"\n"+at+"d_family:=d_family+"+expr('d_call','pg_catalog.clock_timestamp()')+";d_families:=d_families+1;");
+          }
+          built=one(built,' end loop;\nend;$$;',
+           " end loop;\n d_finished:=pg_catalog.clock_timestamp();\n RAISE NOTICE USING ERRCODE='01000',MESSAGE=pg_catalog.format('"+marker+":%s:%s:%s:%s:%s:%s',d_countries,d_families,"+
+           expr('d_started','d_finished')+","+expr('d_prefix_start','d_prefix_end')+",d_lock,d_family);\nend;$$;");
+          export const candidate=one(built,'create function','create or replace function');
+          export const facts=Object.freeze({scope:'TEST_ONLY_BUNDLE_PHASE_NO_CAPACITY',function:signature,before:sha(body(stock)),after:sha(body(candidate)),types:[
+           'countries','familyCalls','serverUs','prefixUs','outerCountryLocksUs','familyCallsUs']});
+          export function parseNotice(msg){
+           const prefix=marker+':';
+           if(typeof msg?.message!=='string'||!msg.message.startsWith(prefix))return null;
+           assert(msg.message.length<=90&&msg.code==='01000');
+           const a=msg.message.slice(prefix.length).split(':');assert(a.length===6&&a.every(s=>/^(?:0|[1-9][0-9]{0,8})$/.test(s)));
+           const [countries,called,server,prefixUs,locks,families]=a.map(Number);
+           assert(countries>=1&&countries<=70&&called>=2*countries&&called<=5*countries);
+           assert(server<=120000000&&prefixUs+locks+families<=server+512);
+           return Object.freeze(Object.fromEntries(facts.types.map((k,i)=>[k,Number(a[i])])));
+          }
+          export const installer=`-- Never run on production. Scoped to the owned disconnected PG16.15 clone before boot.
+          do $bundle89_install$
+          declare item record; expected constant text:='${facts.before}'; optimized constant text:='${facts.after}'; current_oid oid; metadata jsonb;
+          begin
+           if current_setting('server_version_num') is distinct from '160015' or current_setting('server_encoding') is distinct from 'UTF8'
+           or current_setting('econmind.bundle89_phase_test_only',true) is distinct from '1'
+           or current_setting('econmind.guard89_test_only',true) is distinct from '1'
+           or current_database()!~'^postwar_clone_rent_child_acceptance_[a-f0-9]{10}$'
+           or current_setting('econmind.fixture_db',true) is distinct from current_database()
+           or current_setting('econmind.fixture_system',true) is distinct from (pg_catalog.pg_control_system()).system_identifier::text
+           or session_user<>current_user or current_user<>'postgres' or current_setting('is_superuser') is distinct from 'on'
+           or current_setting('transaction_read_only') is distinct from 'off' or current_setting('transaction_isolation') is distinct from 'repeatable read'
+           or current_setting('search_path') is distinct from 'pg_catalog' or current_setting('listen_addresses') is distinct from ''
+           or pg_catalog.inet_server_addr() is not null or pg_catalog.inet_client_addr() is not null
+           then raise exception 'BUNDLE89_DISCONNECTED_TEST_ENV_REQUIRED' using errcode='55000';end if;
+           if exists(select from world_v2.command_receipt) or exists(select from world_v2.command_submission) or exists(select from world_v2.authoritative_event)
+           or not exists(select from world_v2.world_head where world_id='WORLD_POSTWAR_GCU_OPENING_20261029_V1' and world_version=0 and event_sequence=0)
+           then raise exception 'BUNDLE89_OWNED_EMPTY_CLONE_REQUIRED' using errcode='55000';end if;
+           select p.oid,p.prosrc,to_jsonb(p)-'prosrc' attrs into strict item from pg_catalog.pg_proc p
+           where p.oid='${signature}'::regprocedure and p.proowner='world_v2_postwar_projection_owner'::regrole
+           and p.prosecdef and p.proconfig=array['search_path=pg_catalog']
+           and not exists(select from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) ae
+             where ae.grantee not in (p.proowner,'world_v2_postwar_projection_publisher'::regrole)
+                or ((ae.grantee<>p.proowner) is true and ae.is_grantable))
+           and has_function_privilege('world_v2_postwar_projection_publisher',p.oid,'EXECUTE')
+           and not has_function_privilege('world_v2_postwar_projection_reader',p.oid,'EXECUTE')
+           and not pg_has_role('world_v2_postwar_projection_publisher',p.proowner,'MEMBER');
+           if encode(sha256(convert_to(item.prosrc,'UTF8')),'hex') is distinct from expected then raise exception 'BUNDLE89_UNEXPECTED_PREDECESSOR' using errcode='55000'; end if;
+           current_oid:=item.oid;metadata:=item.attrs;
+           execute $bundle89_body$${candidate}$bundle89_body$;
+           select p.oid,p.prosrc,to_jsonb(p)-'prosrc' attrs into strict item from pg_catalog.pg_proc p where p.oid='${signature}'::regprocedure;
+           if item.oid is distinct from current_oid or item.attrs is distinct from metadata or encode(sha256(convert_to(item.prosrc,'UTF8')),'hex') is distinct from optimized
+           then raise exception 'BUNDLE89_CATALOG_DRIFT' using errcode='55000';end if;
+          end;$bundle89_install$;
+          `;
+          if(process.argv[1]&&import.meta.filename===process.argv[1]){
+           const sel=process.argv[2];assert(process.argv.length===3&&['--facts','--ddl'].includes(sel));
+           console.log(sel==='--ddl'?installer:JSON.stringify(facts));
+          }
+          END_GENERATE_MJS
+          cat > native-smoke.mjs <<'END_NATIVE_SMOKE_MJS'
+          // Isolated PG16.4 WASM. Exact bundle executes; five subordinate providers
+          // append synthetic trace and return typed synthetic docs; not World H137 corpus.
+          import pg from 'pg';
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {body,candidate,facts,installer,parseNotice,sha,stock} from './generate.mjs';
+          if(process.argv.length!==2||process.env.GITHUB_ACTIONS!=='true'||!/^[/]tmp[/]world-component[.][a-zA-Z0-9]+$/.test(process.env.WORK_ROOT??'')||process.env.NODE_ENV==='production')throw Error('TEST_ONLY_LOCAL');
+          assert.equal(readFileSync(new URL('./TEST-ONLY.install.sql',import.meta.url),'utf8'),installer+'\n');
+          const owner='world_v2_postwar_projection_owner',publisher='world_v2_postwar_projection_publisher',reader='world_v2_postwar_projection_reader';
+          const aliases=[['captain','CAPTAIN',1],['financial','FINANCIAL',10],['social','SOCIAL',2],['trade','TRADE',2],['industry_labour','INDUSTRY',1]];
+          const c=new pg.Client({host:process.env.WORK_ROOT, user:'postgres',database:'postgres'});
+          await c.connect();
+          const {rows:[guard]}=await c.query("select current_setting('server_version_num') v,current_setting('listen_addresses') listen,inet_client_addr() is null and inet_server_addr() is null as unix_only");
+          assert.deepEqual(guard,{v:'160015',listen:'',unix_only:true});
+          const db={exec:s=>c.query(s), close:()=>c.end(), async query(s,params,options){
+            const handler=options?.onNotice;
+            if(handler)c.on('notice',handler);
+            try{return await c.query(s,params);}finally{if(handler)c.removeListener('notice',handler);}
+          }};
+          const q=(s,p=[],o)=>db.query(s,p,o).then(r=>r.rows);
+          const field=(kind)=>kind.toLowerCase();
+          const familyName=name=>'publish_postwar_'+(name==='industry_labour'?'':'paged_')+name+'_current_from_verified';
+          try {
+          await db.exec(`
+          create role ${owner} nologin nosuperuser nobypassrls;
+          create role ${publisher} nologin nosuperuser nobypassrls;
+          create role ${reader} nologin nosuperuser nobypassrls;
+          create role trusted_publisher_member nologin in role ${publisher};
+          create role dual_reader_publisher nologin in role ${reader},${publisher};
+          create role dual_owner_publisher nologin in role ${owner},${publisher};
+          create schema world_v2;
+          grant usage on schema world_v2 to ${owner},${publisher},${reader};
+          grant create on schema world_v2 to ${owner};
+          create table world_v2.trace(ix bigint generated always as identity, stage text not null, country text not null, primary key(ix));
+          create table world_v2.synth_head(w text primary key,h text not null,e text not null);
+          insert into world_v2.synth_head values('LOCAL_SYNTH','137','409');
+          alter table world_v2.trace owner to ${owner};
+          alter table world_v2.synth_head owner to ${owner};
+          create type world_v2.postwar_current_verified_prefix as (h text,e text);
+          alter type world_v2.postwar_current_verified_prefix owner to ${owner};
+          revoke all on type world_v2.postwar_current_verified_prefix from public;
+          create function world_v2.postwar_paged_mixed_current_prefix(text,text) returns world_v2.postwar_current_verified_prefix
+          language plpgsql as $$declare p world_v2.postwar_current_verified_prefix;begin
+           insert into world_v2.trace(stage,country) values('PREFIX',$2);
+           select h,e into strict p.h,p.e from world_v2.synth_head where w=$1 for share;
+           return p;
+          end$$;
+          alter function world_v2.postwar_paged_mixed_current_prefix(text,text) owner to ${owner};
+          revoke all on function world_v2.postwar_paged_mixed_current_prefix(text,text) from public;
+          create function world_v2.lock_postwar_paged_current_publication(text,text) returns void language plpgsql as $$begin
+           insert into world_v2.trace(stage,country) values('LOCK',$2);
+           perform h from world_v2.synth_head where w=$1 for share;
+          end$$;
+          alter function world_v2.lock_postwar_paged_current_publication(text,text) owner to ${owner};
+          revoke all on function world_v2.lock_postwar_paged_current_publication(text,text) from public;
+          ${aliases.map(([name,kind,n])=>`
+          create function world_v2.${familyName(name)}(text,text,text,world_v2.postwar_current_verified_prefix)
+          returns table(world_version text,event_sequence text,document_ref text,source_version text)
+          language plpgsql as $$begin
+           if $3 is distinct from '${field(kind)}' and $3 is distinct from 'industry' then raise exception 'SYNTHETIC_ASSERTION_MISMATCH' using errcode='23514';end if;
+           insert into world_v2.trace(stage,country) values('${kind}',$2);
+           return query select $4.h,$4.e,$2||':'||'${kind}'||':'||i::text,'sha256:'||encode(sha256(convert_to($2||':'||'${kind}'||':'||i::text,'UTF8')),'hex') from generate_series(1,${n}) i;
+          end$$;
+          alter function world_v2.${familyName(name)}(text,text,text,world_v2.postwar_current_verified_prefix) owner to ${owner};
+          revoke all on function world_v2.${familyName(name)}(text,text,text,world_v2.postwar_current_verified_prefix) from public;
+          `).join('')}
+          ${stock}
+          alter function ${facts.function} owner to ${owner};
+          revoke all on function ${facts.function} from public;
+          grant execute on function ${facts.function} to ${publisher};
+          revoke create on schema world_v2 from ${owner};
+          `);
+          const catalog=async()=>{const [r]=await q(`select to_jsonb(p)-'prosrc' meta, prosrc,
+           has_function_privilege('${publisher}',p.oid,'EXECUTE') as publisher_only,
+           not has_function_privilege('${reader}',p.oid,'EXECUTE') as reader_denied
+           from pg_proc p where oid='${facts.function}'::regprocedure`);
+           assert(r.publisher_only&&r.reader_denied&&r.meta.prosecdef);return {fingerprint:sha(r.prosrc),meta:r.meta};};
+          const exact=await catalog(),clean=async()=>assert.deepEqual(await q('select count(*)::int n from world_v2.trace'),[{n:0}]);assert.equal(exact.fingerprint,facts.before);
+          const countries=['CP01','CP02','CP10'];
+          const dataset=countries.map(countryId=>({countryId,captain:'captain',financial:'financial',social:'social',trade:'trade',industry:'industry'}));
+          const cmd='select * from world_v2.publish_postwar_current_countries_bundle($1,$2::jsonb)';
+          async function run(i,payload,role,expectedLen){
+           const notices=[];
+           await db.exec('begin isolation level repeatable read');
+           try {
+            if(i){await db.exec(candidate);assert.deepEqual(await catalog(),{...exact,fingerprint:facts.after});}
+            await db.exec('set local role '+role);
+            const sent=performance.now();
+            const rows=await q(cmd,['LOCAL_SYNTH',JSON.stringify(payload)],{onNotice:n=>{const t=parseNotice(n);if(t)notices.push(t)}});
+            const clientMs=performance.now()-sent;
+            assert.equal(rows.length,expectedLen);assert(rows.every(x=>x.world_version==='137'&&x.event_sequence==='409'));
+            assert.equal(new Set(rows.map(r=>r.document_ref)).size,rows.length);
+            await db.exec('reset role');
+            const sequence=await q('select stage,country from world_v2.trace order by ix');
+            assert.equal(notices.length,i);
+            return {rows,sequence,clientMs,notice:notices[0]};
+           }catch(e){if(!e.code||!/^[0-9A-Z]{5}$/.test(e.code))throw e;assert.equal(notices.length,0);return {denied:[e.code,e.message]}}
+           finally{await db.exec('rollback');assert.deepEqual(await catalog(),exact);await clean();}
+          }
+          const compare=async (payload,role,expectedLen,expectedCode)=>{
+           const x=await run(0,payload,role,expectedLen),y=await run(1,payload,role,expectedLen);
+           if(expectedCode){assert.deepEqual(y,x);assert.equal(x.denied[0],expectedCode);return}
+           assert.equal(x.denied,undefined,JSON.stringify(x));assert.equal(y.denied,undefined,JSON.stringify(y));assert.deepEqual(x.rows,y.rows);assert.deepEqual(x.sequence,y.sequence);return y;
+          };
+          const f=await compare(dataset,'trusted_publisher_member',48);
+          assert.equal(f.notice.countries,3);assert.equal(f.notice.familyCalls,15);
+          assert.deepEqual(f.sequence.map(x=>[x.stage,x.country]), [['PREFIX',countries[0]],...countries.flatMap(c=>['LOCK',...aliases.map(x=>x[1])].map(kind=>[kind,c]))]);
+          const g=await compare(dataset.map(p=>({...p,captain:null,trade:null,industry:null})),'trusted_publisher_member',36);
+          assert.equal(g.notice.familyCalls,6);
+          for(const [p,r,code]of [[dataset,reader,'42501'],[dataset,'dual_reader_publisher','42501'],[dataset,'dual_owner_publisher','42501'],[[],publisher,'22023'],[{},publisher,'22023'],[[dataset[0],dataset[0]],publisher,'22023'],[[...dataset.slice(0,2),{...dataset[2],social:'bad'}],publisher,'23514']])await compare(p,r,-1,code);
+          // The native installer must deny the synthetic runtime: no guard removed.
+          await db.exec('begin isolation level repeatable read');
+          await assert.rejects(db.exec(installer),{code:'55000'});await db.exec('rollback');assert.deepEqual(await catalog(),exact);await clean();
+          for(const wrong of ['3:15:-1:1:2:3','3:15:800:900:900:900','3:16:10:0:0:0','0:1:10:0:0:0','03:12:100:0:0:0','3:15:100:0:0:0:token','3:15:100:0:0:0:','3:15:100:0:0:secret','3:15:999999999:0:0:0'])assert.throws(()=>parseNotice({message:'WORLD_BUNDLE89_PHASE_TEST_ONLY:'+wrong,code:'01000'}));
+          console.log(JSON.stringify({scope:'EXACT_BUNDLE_NATIVE_PG16_SYNTHETIC_MAPPERS_NOT_CAPACITY',pg:(await q('show server_version'))[0].server_version, facts,positive:2,roleScopeAndRollbackDenials:8,malformedNoticeDenials:9,
+           full:{returnedDocs:f.rows.length,preservesCallOrder:true,notice:f.notice,clientMs:f.clientMs},
+           subset:{returnedDocs:g.rows.length,notice:g.notice,clientMs:g.clientMs},catalogStable:true,cleanup:true}));
+          }finally{await db.close();}
+          END_NATIVE_SMOKE_MJS
+          npm ci --ignore-scripts --no-audit --no-fund
+          node generate.mjs --ddl > TEST-ONLY.install.sql
+          node native-smoke.mjs
+          "$native/bin/pg_ctl" -D "$work/pgdata" -m fast -w stop
+          echo WORLD_NATIVE_COMPONENT_STOPPED_NOT_CAPACITY
