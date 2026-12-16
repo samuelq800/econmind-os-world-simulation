@@ -1,0 +1,56 @@
+name: World native publication receipt and timing (TEST ONLY)
+'on':
+  push:
+    branches: [test/world-native-publication-join-20261216]
+permissions:
+  contents: read
+jobs:
+  native-commit:
+    if: github.repository == 'samuelq800/econmind-os-world-simulation' && github.ref == 'refs/heads/test/world-native-publication-join-20261216' && github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24.20.0
+          package-manager-cache: false
+      - name: Pin inputs and isolate one synthetic transaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" == github-hosted/Linux/X64 ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse HEAD^)" == "9034f5e5b2cfbc08b7051a307551a6aaac45a5a6" ]]
+          [[ -z "$(git status --porcelain)" && "$(node -v)" == v24.20.0 ]]
+          echo "NATIVE_JOIN_SOURCE sha=$GITHUB_SHA tree=$(git rev-parse 'HEAD^{tree}') parent=$(git rev-parse HEAD^) run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT platform=$RUNNER_OS/$RUNNER_ARCH image=$ImageVersion"
+          dir=tests/support/native-publication-join-test-only
+          work=$(mktemp -d /tmp/world-join.XXXXXXXX)
+          test "$(stat -c %a "$work")" = 700
+          python3 -I "$dir/prepare.py" "$work"
+          cp "$dir"/{native.mjs,isolated.sh} "$work/"
+          cd "$work"
+          sha256sum *.mjs *.sql package-lock.json isolated.sh
+          # The only dependency traffic is to the npm registry, before the DB exists.
+          npm_only() { env -i HOME="$work" PATH="$PATH" npm_config_userconfig=/dev/null npm_config_registry=https://registry.npmjs.org npm "$@"; }
+          npm_only pack --ignore-scripts --silent @embedded-postgres/linux-x64@16.15.0-beta.19
+          echo 'f9d535c2568b5acbc64d08af6534ff1264d59e01d8f412132f08b4da744a9aed  embedded-postgres-linux-x64-16.15.0-beta.19.tgz' | sha256sum -c -
+          tar -xzf embedded-postgres-linux-x64-16.15.0-beta.19.tgz --no-same-owner --no-same-permissions
+          for lib in icudata icui18n icuuc; do ln -sfn "lib$lib.so.60.2" "package/native/lib/lib$lib.so.60"; done
+          npm_only ci --ignore-scripts --no-audit --no-fund
+          # Only namespace creation is privileged. The whole fixture runs as the runner,
+          # with no inherited variables, supplementary groups, or routable interfaces.
+          sudo -n /usr/bin/unshare --net -- /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i PATH="$PATH" HOME="$work" LC_ALL=C TZ=UTC /bin/bash --noprofile --norc ./isolated.sh
+          test ! -e "$work/data/postmaster.pid"
+          test -z "$(find "$work" -maxdepth 1 -name '.s.PGSQL.*' -print -quit)"
+          # Work directory belongs to this job alone. Nothing is persisted or uploaded.
+          [[ "$PWD" == "$work" && "$work" =~ ^/tmp/world-join\.[A-Za-z0-9]{8}$ && -O "$work" ]]
+          cd /
+          rm -rf -- "$work"
+          test ! -e "$work"
+          echo NATIVE_JOIN_DISPOSED
