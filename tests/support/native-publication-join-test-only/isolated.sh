@@ -2,10 +2,17 @@
 # TEST_ONLY. Run after dropping privileges in an empty network namespace.
 set -euo pipefail
 umask 077
-[[ "$PWD" == "$HOME" && "$PWD" =~ ^/tmp/world-join\.[A-Za-z0-9]{8}$ ]]
+trap 'echo "NATIVE_JOIN_PREFLIGHT_STOP line=$LINENO" >&2' ERR
+[[ "$HOME" =~ ^/tmp/world-join\.[A-Za-z0-9]{8}$ ]]
+cd "$HOME"
+[[ "$PWD" == "$HOME" && -O "$PWD" && -r "$PWD/native.mjs" ]]
 test "$(id -u)" != 0
-test "$(awk 'NR>2{print $1}' /proc/net/dev)" = lo:
-test "$(wc -l < /proc/net/route)" -eq 1
+test "$(ip -o link show | wc -l)" -eq 1
+ip link show dev lo >/dev/null
+routes=$(ip route)
+routes6=$(ip -6 route show default)
+[[ -z "$routes" && -z "$routes6" ]]
+echo "NATIVE_JOIN_PREFLIGHT_DONE node=$(node -v) net=lo uid_nonroot=true"
 test "$(node -v)" = v24.20.0
 export LD_LIBRARY_PATH="$PWD/package/native/lib"
 export PINNED_INPUT="$PWD/pinned.sql"

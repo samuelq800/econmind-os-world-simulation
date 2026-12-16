@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           umask 077
           [[ "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" == github-hosted/Linux/X64 ]]
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse HEAD^)" == "9034f5e5b2cfbc08b7051a307551a6aaac45a5a6" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse HEAD^)" == "f77e81b8f3467016464ce9136d9f9ddea44561a6" && "$(git rev-parse HEAD^^)" == "9034f5e5b2cfbc08b7051a307551a6aaac45a5a6" ]]
           [[ -z "$(git status --porcelain)" && "$(node -v)" == v24.20.0 ]]
           echo "NATIVE_JOIN_SOURCE sha=$GITHUB_SHA tree=$(git rev-parse 'HEAD^{tree}') parent=$(git rev-parse HEAD^) run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT platform=$RUNNER_OS/$RUNNER_ARCH image=$ImageVersion"
           dir=tests/support/native-publication-join-test-only
@@ -44,8 +44,16 @@ jobs:
           npm_only ci --ignore-scripts --no-audit --no-fund
           # Only namespace creation is privileged. The whole fixture runs as the runner,
           # with no inherited variables, supplementary groups, or routable interfaces.
-          sudo -n /usr/bin/unshare --net -- /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
-            /usr/bin/env -i PATH="$PATH" HOME="$work" LC_ALL=C TZ=UTC /bin/bash --noprofile --norc ./isolated.sh
+          node_dir="$(dirname "$(node -p 'process.execPath')")"
+          sudo -n /usr/bin/unshare --net -- /bin/bash -euc '
+            export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            echo NATIVE_JOIN_NAMESPACE_CREATED
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              /usr/bin/env -i PATH="$3:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$4" LC_ALL=C TZ=UTC \
+              /bin/bash --noprofile --norc "$4/isolated.sh"
+          ' isolated "$(id -u)" "$(id -g)" "$node_dir" "$work"
           test ! -e "$work/data/postmaster.pid"
           test -z "$(find "$work" -maxdepth 1 -name '.s.PGSQL.*' -print -quit)"
           # Work directory belongs to this job alone. Nothing is persisted or uploaded.
