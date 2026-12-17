@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { createOfficeCommandController } from '../../apps/world-web/src/office-command/controller.js';
 import { createOfficeCommandClient } from '../../apps/world-web/src/office-command/client.js';
 import { installOfficeCommand } from '../../apps/world-web/src/office-command/view.js';
+import { LANGUAGE_EVENT } from '../../apps/world-web/src/world-preview/locale.js';
 import { officeCommandFixture } from './office-command-fixture.js';
 import { HostDocument, type HostElement } from './trusted-host-dom.js';
 
@@ -322,7 +323,10 @@ describe('three manual Office families / shipped clients / OFFLINE TEST_ONLY', (
 describe('actual installed drawer / OFFLINE TEST_ONLY DOM', () => {
   it('explicit review/confirm calls actual client and clears closed/revoked DOM', async () => {
     const f = officeCommandFixture(),
-      doc = new HostDocument('captain');
+      doc = Object.assign(new HostDocument('captain'), {
+        documentElement: { dataset: { language: 'zh' } },
+      }),
+      host = new EventTarget();
     const mutations: (() => void)[] = [];
     vi.stubGlobal(
       'MutationObserver',
@@ -335,7 +339,7 @@ describe('actual installed drawer / OFFLINE TEST_ONLY DOM', () => {
     );
     const api = installOfficeCommand(
       doc as unknown as Document,
-      { addEventListener() {} } as unknown as Window,
+      host as unknown as Window,
       (b, view) =>
         createOfficeCommandController(b, view, {
           fetcher: f.fetcher,
@@ -343,10 +347,10 @@ describe('actual installed drawer / OFFLINE TEST_ONLY DOM', () => {
         }),
     );
     api.connect(f.binding);
-    doc.tools
+    const entry = doc.tools
       .all()
-      .find((e) => Object.hasOwn(e.dataset, 'officeCommandEntry'))!
-      .click();
+      .find((e) => Object.hasOwn(e.dataset, 'officeCommandEntry'))!;
+    entry.click();
     const dialog = doc.root
       .all()
       .find((e) => Object.hasOwn(e.dataset, 'officeCommandDialog'))!;
@@ -369,15 +373,35 @@ describe('actual installed drawer / OFFLINE TEST_ONLY DOM', () => {
     click('review');
     click('confirm');
     await expect.poll(() => api.getState().status).toBe('QUEUE_ACK');
+    expect(api.getState().receipt).toBeNull();
+    expect(dialog.open).toBe(false);
+    expect(dialog.textContent).toBe('');
+    expect(doc.activeElement).toBe(entry);
+    expect(doc.tools.textContent).toContain('指令已发出');
+    doc.documentElement.dataset.language = 'en';
+    host.dispatchEvent(new Event(LANGUAGE_EVENT));
+    expect(doc.tools.textContent).toContain('Command queued');
+    entry.click();
+    expect(dialog.open).toBe(true);
+    expect(api.getState().intent).toEqual(f.request);
     expect(dialog.textContent).toContain('TEST_COMMAND');
     dialog.close();
     expect(dialog.textContent).toBe('');
-    doc.tools
-      .all()
-      .find((e) => Object.hasOwn(e.dataset, 'officeCommandEntry'))!
-      .click();
+    entry.click();
     expect(dialog.textContent).toContain('TEST_COMMAND');
+    expect(api.getState().canConfirm).toBe(false);
+    click('confirm');
+    click('final');
+    await expect.poll(() => api.getState().status).toBe('FINAL_VERIFIED');
+    expect(api.getState().receipt).toMatchObject({
+      outcome: 'COMMITTED',
+      commandId: f.request.request.commandId,
+    });
+    expect(doc.tools.textContent).toContain('Command committed');
+    expect(f.commands.map((c) => c.body)).toEqual([f.request]);
     f.f.invalidate();
+    expect(api.getState().receipt).toBeNull();
+    expect(doc.tools.textContent).not.toContain('Command committed');
     expect(doc.body.textContent).not.toContain('TEST_COMMAND');
     doc.root.dataset.country = '02';
     for (const fn of mutations) fn();

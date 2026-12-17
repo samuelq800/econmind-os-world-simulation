@@ -472,6 +472,7 @@ describe('Captain current runtime browser-safe wire and view', () => {
         .find((e) => Object.hasOwn(e.dataset, 'captainCapitalStage'))!
         .click();
       expect(api.getState().status).toBe('REVIEW_REQUIRED');
+      const original = api.getState().intent!;
       expect(api.getState().intent?.request.payload).toMatchObject({
         fromBucket: fields.fromBucket,
         reasonFactRef: fields.reasonFactRef,
@@ -491,6 +492,16 @@ describe('Captain current runtime browser-safe wire and view', () => {
         .click();
       await expect.poll(() => api.getState().status).toBe('QUEUE_ACK');
       expect(api.getState().receipt).toBeNull();
+      expect(dialog.open).toBe(false);
+      expect(dialog.textContent).toBe('');
+      expect(doc.tools.textContent).toContain('指令已发出');
+      doc.tools
+        .all()
+        .find((e) => Object.hasOwn(e.dataset, 'officeCommandEntry'))!
+        .click();
+      expect(dialog.open).toBe(true);
+      expect(api.getState().intent).toEqual(original);
+      expect(api.getState().canConfirm).toBe(false);
       expect(dialog.textContent).not.toContain('COMMITTED');
       dialog
         .all()
@@ -501,7 +512,17 @@ describe('Captain current runtime browser-safe wire and view', () => {
         .toBe('COMMITTED');
       expect(dialog.textContent).toContain('COMMITTED');
       expect(f.requests).toHaveLength(1);
+      expect(f.requests[0]).toEqual(original);
+      expect(f.recoveries.map((r) => r.request.originalRequest)).toEqual([
+        original,
+      ]);
+      expect(api.getState().receipt?.commandId).toBe(
+        original.request.commandId,
+      );
       f.invalidate();
+      expect(api.getState().status).toBe('MISSING');
+      expect(api.getState().receipt).toBeNull();
+      expect(doc.root.textContent).not.toContain('指令已生效');
       click();
       expect(prevented).toBe(1);
       expect(doc.root.textContent).not.toContain('Recorded basis / section 1');
