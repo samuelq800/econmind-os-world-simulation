@@ -114,3 +114,62 @@ jobs:
           name: official-pnpm-check-${{ github.sha }}
           path: official-pnpm-check.log
           if-no-files-found: error
+
+  resident-native-review:
+    name: TEST_ONLY resident across an independently empty queue
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'samuelq800/econmind-os-world-simulation' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'review-world-p2-p4-resident-20261216' &&
+      github.event.pull_request.base.sha == 'e9db382a2c15f277f5d197f8c17c3eef64d16167' &&
+      github.event.pull_request.head.ref == 'review-world-test244-resident-pg-20261217'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm application parent and three-file test tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = "e9db382a2c15f277f5d197f8c17c3eef64d16167 682c214aecb9f96cec985d625f7fdef68ac9bb51"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 8f683e74e863ac78f7be967d8f669d53ca79c2f4
+          # Verify the test-only tree with just this workflow change
+          # excluded from the comparison. Never modify the working tree.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/resident-review.index"
+          git read-tree HEAD
+          git restore --staged --source=HEAD^ -- .github/workflows/v09-postgres.yml
+          test "$(git write-tree)" = da8d03744dc5b1d3817ff50c8ae074ff3838f6a2
+          git diff --exit-code HEAD^ HEAD -- apps database packages deploy pnpm-lock.yaml
+          git log -1 --format='review-head=%H parent=%P tree=%T'
+          git write-tree
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 12.3.4
+          run_install: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24.20.0
+          package-manager-cache: false
+      - name: Build pinned workspace and verify archive before running tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api build
+          curl --proto '=https' --fail --show-error --silent --max-time 120 \
+            'https://registry.npmjs.org/@embedded-postgres/linux-x64/-/linux-x64-16.15.0-beta.19.tgz' -o "$RUNNER_TEMP/pg16.tgz"
+          echo "f9d535c2568b5acbc64d08af6534ff1264d59e01d8f412132f08b4da744a9aed  $RUNNER_TEMP/pg16.tgz" | sha256sum -c -
+      - name: Isolated resident lifecycle with two durable originals
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/test-registered-resident.sh "$RUNNER_TEMP/pg16.tgz"
