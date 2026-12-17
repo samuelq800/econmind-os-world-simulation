@@ -28,6 +28,14 @@ export class HostElement {
       this.children.push(child);
     }
   }
+  after(child: HostElement) {
+    const parent = this.parent;
+    if (!parent) return;
+    const index = parent.children.indexOf(this);
+    if (index < 0) return;
+    child.parent = parent;
+    parent.children.splice(index + 1, 0, child);
+  }
   replaceChildren(...children: HostElement[]) {
     for (const child of this.children) child.parent = null;
     this.children = [];

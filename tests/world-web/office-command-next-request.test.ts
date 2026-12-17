@@ -426,11 +426,12 @@ describe('budget submission and automatic receipt recovery', () => {
   });
 
   it.each([
-    ['SET_ENVELOPE', null, '设定预算额度'],
-    ['APPROVE_NEW_LINE', 'LINE_TEST_ONLY_HEALTH', '新增预算科目'],
+    ['SET_ENVELOPE', null, '设定预算额度', 'NEW'],
+    ['SET_ENVELOPE', null, '设定预算额度', 'EXISTING'],
+    ['APPROVE_NEW_LINE', 'LINE_TEST_ONLY_HEALTH', '新增预算科目', 'NEW'],
   ] as const)(
-    'renders the original %s scope before confirmation and keeps the receipt on read failure',
-    async (operation, lineRef, action) => {
+    'renders the original %s scope (%s, %s) and keeps the %s receipt on read failure',
+    async (operation, lineRef, action, source) => {
       vi.stubGlobal(
         'MutationObserver',
         class {
@@ -447,7 +448,19 @@ describe('budget submission and automatic receipt recovery', () => {
         { addEventListener() {} } as unknown as Window,
         (b, view) => {
           c = createOfficeCommandController(b, view, {
-            fetcher: f.fetcher,
+            fetcher: async (input, init) => {
+              const response = await f.fetcher(input, init);
+              if (
+                source === 'NEW' ||
+                new URL(String(input)).pathname !== '/v1/office-command'
+              )
+                return response;
+              const body = await response.json();
+              return Response.json(
+                { ...body, state: { ...body.state, source, submitted: false } },
+                { status: response.status },
+              );
+            },
             requestId: () => f.request.requestId,
           });
           return c;
@@ -489,8 +502,26 @@ describe('budget submission and automatic receipt recovery', () => {
       f.recover('final');
       f.read('unavailable');
       const confirmed = c.confirm();
+      if (operation === 'APPROVE_NEW_LINE') {
+        find('close')!.click();
+        find('open')!.click();
+        expect(c.getState().status).toBe('SUBMITTING');
+        expect(dialog.open).toBe(true);
+        expect(doc.root.textContent).not.toContain('指令已发出');
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(c.getState().status).toBe('QUEUE_ACK');
+      expect(dialog.open).toBe(source === 'EXISTING');
+      expect(doc.root.textContent.includes('指令已发出')).toBe(
+        source === 'NEW',
+      );
       await vi.advanceTimersByTimeAsync(500);
       await confirmed;
+      expect(c.getState().receipt?.outcome).toBe('COMMITTED');
+      expect(doc.root.textContent.includes('指令已生效')).toBe(
+        source === 'NEW',
+      );
+      if (source === 'NEW') find('open')!.click();
       expect(doc.root.textContent).toContain('预算申请已生效，当前页暂不可用');
       expect(find('refresh')?.textContent).toContain('刷新页面');
       expect(find('next-request')).toBeUndefined();
@@ -498,6 +529,9 @@ describe('budget submission and automatic receipt recovery', () => {
       f.read('empty');
       await c.refresh();
       expect(find('next-request')?.textContent).toContain('准备下一笔');
+      await c.beginNextRequest();
+      expect(c.getState().previousFinal?.receipt.outcome).toBe('COMMITTED');
+      expect(doc.root.textContent).not.toContain('指令已生效');
       f.invalidate();
       expect(doc.root.textContent).not.toContain('100 LC_TEST');
       expect(writes(f)).toBe(1);
