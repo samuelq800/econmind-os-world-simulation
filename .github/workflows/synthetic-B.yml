@@ -1,0 +1,55 @@
+name: Synthetic evidence B 7ce531f41e71
+on:
+  push:
+    branches: ['b-synthetic-7ce531f41e71']
+permissions: {}
+jobs:
+  read-B:
+    if: github.actor == 'Lagesan' && github.triggering_actor == 'Lagesan'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      id-token: write
+    steps:
+      - name: Verify immutable synthetic envelope
+        shell: bash
+        run: |
+          set -eu
+          node --input-type=module <<'NODE'
+          import {createHash,createPublicKey,verify,randomUUID} from 'node:crypto';
+          import {strict as assert} from 'node:assert';
+          const base='https://econmind-b-test-7ce531f41e71.observer-lagesan.workers.dev/v1/evidence', role='B', expected='9faf66a505d1e13c3e3b87ea92331920e14b392f3736585e5fccb1463ef76586';
+          const pk=createPublicKey({key:Buffer.from('MCowBQYDK2VwAyEAQO1kR0NxX1Pt95ZgnO01ds4JG/mnfJcf9i1ATeKuAEA=','base64'),format:'der',type:'spki'});
+          const env=process.env;
+          const req=new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);
+          req.searchParams.set('audience',base+'#'+role);
+          const common={redirect:'error',signal:AbortSignal.timeout(25000)};
+          const issued=await fetch(req,{...common,headers:{Authorization:'Bearer '+env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}});
+          if(issued.status!==200) throw Error('OIDC unavailable');
+          const jwt=(await issued.json()).value;
+          if(!jwt) throw Error('missing identity');
+          const headers={Authorization:'Bearer '+jwt,'Cache-Control':'no-store','X-Request-Id':randomUUID()};
+          for(const [where,h] of [[base,{}],[base+'/',headers],[base+'?other=1',headers]]){
+           const resp=await fetch(where,{...common,headers:h});
+           if(![401,404].includes(resp.status)||(await resp.arrayBuffer()).byteLength)throw Error('negative control');
+          }
+          const res=await fetch(base,{...common,headers});
+          const data=Buffer.from(await res.arrayBuffer());
+          assert.equal(res.headers.get('cache-control'),'private, no-store');
+          assert.equal(res.headers.get('x-request-id'),headers['X-Request-Id']);
+          assert.equal(res.headers.get('x-reader'),role);
+          const revoked=role==='A' && res.status===403 && Number(env.GITHUB_RUN_ATTEMPT)>1;
+          if(revoked){
+           assert.equal(data.length,0);
+           assert.match(res.headers.get('x-revocation-id')||'',/^[1-9][0-9]+$/);
+           console.log('DENIED A HTTP 403 status-id='+res.headers.get('x-revocation-id')+' fresh='+headers['X-Request-Id']);
+          }else{
+           assert.equal(res.status,200);
+           assert.equal(data.length,293);
+           const sha=createHash('sha256').update(data).digest('hex');
+           assert.equal(sha,expected);
+           const {payload,signature}=JSON.parse(data);
+           assert.ok(verify(null,Buffer.from(payload,'base64'),pk,Buffer.from(signature,'base64')));
+           console.log('PASS '+role+' HTTP 200 bytes='+data.length+' SHA256='+sha+' Ed25519=valid controls=3 fresh='+headers['X-Request-Id']);
+          }
+          NODE
