@@ -3,8 +3,9 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   COMMAND_SCHEMA_VERSION,
@@ -31,11 +32,13 @@ import {
   legalEntityId,
   parseAuthoritativeEvent,
   parseCanonicalCommand,
+  parseWorldWriterLease,
   workerId,
   worldId,
   worldWriterLeaseRequest,
   type Sha256Hex,
 } from '@econmind/core';
+import { createRegisteredResident } from '../../apps/world-api/src/runtime/registered-resident-consumer.js';
 import {
   AtomicTransitionRepository,
   prepareAtomicTransitionCandidate,
@@ -402,6 +405,157 @@ postgresDescribe(
         'Command claim must bind the exact active World writer lease holder and fencing token',
       );
     }, 30_000);
+
+    it.each([
+      'CONTROL',
+      'QUEUE',
+      'STALE',
+      'REVOKED',
+      'DUE_EXPIRED',
+      'DB_EXPIRED',
+      'UNKNOWN',
+    ] as const)(
+      'refreshes a live resident lease once or fails closed at the renewal margin (%s)',
+      async (scenario) => {
+        const world = worldId('WORLD_REFRESH_' + scenario);
+        const controller = new AbortController();
+        await database.query(
+          'insert into world_v2.world_head (world_id) values ($1)',
+          [world],
+        );
+        async function changeLease(at: string) {
+          const { rows } = await database.query<{
+            acquisition_kind: string;
+            fencing_token: string;
+            acquired_at_real: Date;
+            renewed_at_real: Date;
+            lease_expires_at_real: Date;
+          }>(
+            'select * from world_v2.acquire_world_writer_lease($1,$2,$3,60000)',
+            [world, WORKER, at],
+          );
+          const [row] = rows;
+          if (!row) throw Error('TEST_LEASE_MISSING');
+          expect(row.acquisition_kind).toBe(
+            at === AT_0 ? 'ACQUIRED' : 'RENEWED',
+          );
+          return parseWorldWriterLease({
+            schemaVersion: 'world-writer-lease-v1',
+            worldId: world,
+            holderId: WORKER,
+            fencingToken: row.fencing_token,
+            acquiredAtReal: row.acquired_at_real.toISOString(),
+            renewedAtReal: row.renewed_at_real.toISOString(),
+            expiresAtReal: row.lease_expires_at_real.toISOString(),
+          });
+        }
+        const original = await changeLease(AT_0);
+        // Use explicit observation times and a deterministic elapsed timer.
+        // Acquire and renew against PostgreSQL. No live clock or business work.
+        let elapsed = 0,
+          reads = 0;
+        const renew = vi.fn(async (at: string) => {
+          expect(at).toBe(AT_1);
+          expect(resident.commandRecoveryRequired()).toBe(true);
+          return changeLease(at);
+        });
+        const check = vi.fn(async () => {
+          elapsed = 1000;
+          if (scenario === 'UNKNOWN') throw Error('TEST_DUE_UNKNOWN');
+          return {
+            state: 'CURRENT' as const,
+            checkInMs: scenario === 'DUE_EXPIRED' ? 1000 : 5000,
+          };
+        });
+        const consumeOnce = vi.fn(async () => {
+          controller.abort();
+          return { status: 'IDLE' as const };
+        });
+        const resident = createRegisteredResident({
+          worldId: world,
+          workerId: WORKER,
+          registrationRef: 'TEST_REFRESH',
+          fencingToken: '1',
+          idleMinMs: 10,
+          idleMaxMs: 20,
+          renewBeforeMs: 59000,
+          lease: {
+            status: () => ({ ready: true, lastConfirmedLease: original }),
+            renew,
+            drain: async () => {},
+          },
+          observe: async () => {
+            if (++reads > 2) throw Error('TEST_REPEATED_READ');
+            if (reads === 2) {
+              expect(resident.commandRecoveryRequired()).toBe(true);
+              if (scenario === 'REVOKED') throw Error('TEST_REVOKED');
+            }
+            if (scenario === 'CONTROL') elapsed = 1000;
+            return {
+              worldId: world,
+              workerId: WORKER,
+              registrationRef: 'TEST_REFRESH',
+              revision: '1',
+              executionMode: 'CONTINUOUS',
+              mode: 'RUNNING',
+              intake: 'ELIGIBLE',
+              recovery: 'CLEAR',
+              observedAtReal:
+                reads === 1 || scenario === 'STALE'
+                  ? AT_0
+                  : scenario === 'DB_EXPIRED'
+                    ? '2026-09-12T00:00:05.000Z'
+                    : AT_1,
+              checkInMs: 5000,
+            };
+          },
+          advanceAndStage: check,
+        });
+        const ok = scenario === 'CONTROL' || scenario === 'QUEUE';
+        const time = vi
+          .spyOn(performance, 'now')
+          .mockImplementation(() => elapsed);
+        try {
+          const result = resident.run({
+            worldId: world,
+            signal: controller.signal,
+            ready: () => true,
+            consumer: { consumeOnce },
+            report: vi.fn(),
+          });
+          if (ok) await result;
+          else
+            await expect(result).rejects.toThrow(
+              scenario === 'REVOKED'
+                ? 'TEST_REVOKED'
+                : scenario === 'UNKNOWN'
+                  ? 'TEST_DUE_UNKNOWN'
+                  : 'REGISTERED_RESIDENT_STALE_OBSERVATION',
+            );
+        } finally {
+          time.mockRestore();
+        }
+        expect(reads).toBe(
+          scenario === 'DUE_EXPIRED' || scenario === 'UNKNOWN' ? 1 : 2,
+        );
+        expect(check).toHaveBeenCalledTimes(1);
+        expect(renew).toHaveBeenCalledTimes(ok ? 1 : 0);
+        expect(consumeOnce).toHaveBeenCalledTimes(ok ? 1 : 0);
+        expect(resident.commandRecoveryRequired()).toBe(true);
+        const state = await database.query(
+          `select holder_id, fencing_token::text, acquired_at_real, renewed_at_real from world_v2.world_writer_lease where world_id=$1`,
+          [world],
+        );
+        expect(state.rows).toEqual([
+          {
+            holder_id: WORKER,
+            fencing_token: '1',
+            acquired_at_real: new Date(AT_0),
+            renewed_at_real: new Date(ok ? AT_1 : AT_0),
+          },
+        ]);
+      },
+    );
 
     it('executes two V29 same-World Worker deliveries on disposable native PG16 with lost acknowledgement and restart/retry', async () => {
       const evidence = await assertV29NativePostgresTwoDelivery(database);
