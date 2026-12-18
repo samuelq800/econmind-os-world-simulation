@@ -1,0 +1,76 @@
+name: TEST_ONLY resident b023565
+on:
+  pull_request:
+    branches: [review-world-244-lease-refresh-20261217]
+    paths: [.github/workflows/test-only-resident-b023565.yml]
+permissions:
+  contents: read
+jobs:
+  resident-native-review:
+    name: TEST_ONLY resident across an independently empty queue
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'samuelq800/econmind-os-world-simulation' &&
+      github.event.pull_request.number > 0 &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'review-world-244-lease-refresh-20261217' &&
+      github.event.pull_request.head.ref == 'test-only/world-resident-b023565'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify event, ordered parents and pinned TEST_ONLY tree before setup
+        shell: bash
+        env:
+          EVENT_BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Make a stale event fail visibly instead of skipping the whole job.
+          verify_resident_pin() {
+            if [[ "$2" != "$3" ]]; then
+              printf '::error::%s mismatch, expected [%s], got [%s]\n' "$1" "$2" "$3"
+              exit 1
+            fi
+          }
+          base=b0235651491d6a4d1e1abf7ea90e1c7996b9efed
+          verify_resident_pin event-base "$base" "$EVENT_BASE"
+          verify_resident_pin event-head "$EVENT_HEAD" "$(git rev-parse HEAD)"
+          verify_resident_pin parent "$base" "$(git show -s --format=%P HEAD)"
+          verify_resident_pin application-tree 0076a1bd533193334714b436a45545bdcafde7d3 "$(git rev-parse 'HEAD^1^{tree}')"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/resident-review.index"
+          git read-tree HEAD
+          git update-index --force-remove .github/workflows/test-only-resident-b023565.yml
+          verify_resident_pin test-tree 2e13017bafbe8c6221a478a91e7bc8942c3de13d "$(git write-tree)"
+          git log -2 --format='review-head=%H parent=%P tree=%T'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 12.3.4
+          run_install: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24.20.0
+          package-manager-cache: false
+      - name: Build pinned workspace and verify archive before running tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api build
+          curl --proto '=https' --fail --show-error --silent --max-time 120 \
+            'https://registry.npmjs.org/@embedded-postgres/linux-x64/-/linux-x64-16.15.0-beta.19.tgz' -o "$RUNNER_TEMP/pg16.tgz"
+          echo "f9d535c2568b5acbc64d08af6534ff1264d59e01d8f412132f08b4da744a9aed  $RUNNER_TEMP/pg16.tgz" | sha256sum -c -
+      - name: Isolated resident lifecycle with two durable originals
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/test-registered-resident.sh "$RUNNER_TEMP/pg16.tgz"
