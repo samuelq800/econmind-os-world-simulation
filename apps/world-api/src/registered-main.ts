@@ -34,6 +34,15 @@ async function main() {
   const { configurationPath, action } = parseRegisteredNodeArguments(
     process.argv.slice(2),
   );
+  if (action.kind === 'CONSUME_RESIDENT') {
+    const { runConfiguredRegisteredResident } =
+      await import('./runtime/registered-resident-entry.js');
+    await runConfiguredRegisteredResident(
+      configurationPath,
+      consumerStop.signal,
+    );
+    return;
+  }
   if (action.kind === 'ISOLATED_RENT_RECOVERY') {
     const { runConfiguredIsolatedRentRecovery } =
       await import('@econmind/world-worker/isolated-rent-recovery');

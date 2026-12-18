@@ -1,10 +1,11 @@
-/** Explicit bounded operator choices. No caller supplies a water amount,
+/** Explicit operator choices. Resident requires a separate host binding. No caller supplies a water amount,
  * entitlement, actor or clock; the registered publisher derives all of them. */
 import { commandId } from '@econmind/core';
 import { launchDecisionTime } from './registered-node-launch-check.js';
 
 export type RegisteredNodeAction =
   | Readonly<{ kind: 'HTTP' }>
+  | Readonly<{ kind: 'CONSUME_RESIDENT' }>
   | Readonly<{ kind: 'ISOLATED_RENT_RECOVERY' }>
   | Readonly<{ kind: 'PUBLISH_LAUNCH_CHECK' }>
   | Readonly<{
@@ -36,6 +37,8 @@ export function parseRegisteredNodeArguments(
   if (!configurationPath?.startsWith('/'))
     throw Error('ABSOLUTE_NODE_CONFIGURATION_PATH_REQUIRED');
   if (args.length === 1) return { configurationPath, action: { kind: 'HTTP' } };
+  if (args.length === 2 && args[1] === '--consume-resident')
+    return { configurationPath, action: { kind: 'CONSUME_RESIDENT' } };
   if (args.length === 2 && args[1] === '--publish-launch-check')
     return { configurationPath, action: { kind: 'PUBLISH_LAUNCH_CHECK' } };
   if (
