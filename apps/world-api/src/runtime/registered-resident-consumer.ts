@@ -154,6 +154,17 @@ export function createRegisteredResident(input: RegisteredResidentInput) {
     const { signal } = host;
     signal.addEventListener('abort', invalidate, { once: true });
     let idle = min;
+    // Only the soft renewal margin may prompt a single fresh observation.
+    // Never extend the original control, queue or lease deadlines.
+    let refresh:
+      | {
+          revision: bigint;
+          lease: Lease;
+          deadline: number;
+          observedDeadline: number;
+          checked: Awaited<ReturnType<typeof advanceAndStage>> | undefined;
+        }
+      | undefined;
     try {
       while (!signal.aborted) {
         if (host.ready() !== true)
@@ -194,7 +205,15 @@ export function createRegisteredResident(input: RegisteredResidentInput) {
           until = 0;
         revision = BigInt(current.revision);
         previousAt = now;
+        const prior = refresh;
+        refresh = undefined;
         let deadline = started + milliseconds(current.checkInMs);
+        if (prior)
+          deadline = Math.min(
+            deadline,
+            prior.deadline,
+            started + (prior.observedDeadline - now),
+          );
         until = Math.min(until, deadline);
         if (performance.now() >= deadline || host.ready() !== true)
           throw Error('REGISTERED_RESIDENT_STALE_OBSERVATION');
@@ -214,7 +233,17 @@ export function createRegisteredResident(input: RegisteredResidentInput) {
           started + (instant(confirmed.expiresAtReal) - now)
         )
           throw Error('REGISTERED_RESIDENT_STALE_OBSERVATION');
-        if (instant(confirmed.expiresAtReal) - now <= margin) {
+        const renewNow = instant(confirmed.expiresAtReal) - now <= margin;
+        if (
+          prior &&
+          (!renewNow ||
+            revision !== prior.revision ||
+            confirmed.acquiredAtReal !== prior.lease.acquiredAtReal ||
+            confirmed.renewedAtReal !== prior.lease.renewedAtReal ||
+            confirmed.expiresAtReal !== prior.lease.expiresAtReal)
+        )
+          throw Error('REGISTERED_RESIDENT_STALE_OBSERVATION');
+        if (renewNow) {
           until = 0;
           const renewed = validateLease(
             await lease.renew(current.observedAtReal),
@@ -232,17 +261,39 @@ export function createRegisteredResident(input: RegisteredResidentInput) {
         const leaseWindow = instant(confirmed.expiresAtReal) - now - margin;
         if (leaseWindow <= 0)
           throw Error('REGISTERED_RESIDENT_RENEWAL_WINDOW_INVALID');
-        deadline = Math.min(deadline, started + leaseWindow);
-        until = Math.min(until, deadline);
-        if (performance.now() >= deadline)
+        const refreshAt = started + leaseWindow;
+        deadline = Math.min(deadline, refreshAt + margin);
+        until = Math.min(until, refreshAt);
+        const beforeQueue = performance.now();
+        if (beforeQueue >= deadline)
           throw Error('REGISTERED_RESIDENT_STALE_OBSERVATION');
-        const due = await advanceAndStage(current, confirmed);
-        if (generation !== epoch || signal.aborted) continue;
-        if (!['CURRENT', 'BACKLOG', 'HOLD'].includes(due.state))
-          throw Error('REGISTERED_RESIDENT_DUE_UNCONFIRMED');
-        deadline = Math.min(deadline, started + milliseconds(due.checkInMs));
-        if (performance.now() >= deadline || host.ready() !== true)
+        // Never repeat advanceAndStage for a confirmed CURRENT result. The
+        // original deadline also bounds the fresh read and the renewal.
+        let due = prior?.checked;
+        if (!due && beforeQueue < refreshAt) {
+          due = await advanceAndStage(current, confirmed);
+          if (generation !== epoch || signal.aborted) continue;
+          if (!['CURRENT', 'BACKLOG', 'HOLD'].includes(due.state))
+            throw Error('REGISTERED_RESIDENT_DUE_UNCONFIRMED');
+          deadline = Math.min(deadline, started + milliseconds(due.checkInMs));
+        }
+        const afterQueue = performance.now();
+        if (afterQueue >= deadline || host.ready() !== true)
           throw Error('REGISTERED_RESIDENT_STALE_OBSERVATION');
+        if (!due || afterQueue >= refreshAt) {
+          until = 0;
+          if (renewNow || (due && due.state !== 'CURRENT'))
+            throw Error('REGISTERED_RESIDENT_STALE_OBSERVATION');
+          refresh = {
+            revision,
+            lease: confirmed,
+            deadline,
+            observedDeadline: now + (deadline - started),
+            checked: due && { ...due },
+          };
+          continue;
+        }
+        deadline = Math.min(deadline, refreshAt);
         until = due.state === 'CURRENT' && intake === 'ELIGIBLE' ? deadline : 0;
         let processed = false;
         if (due.state !== 'HOLD') {
