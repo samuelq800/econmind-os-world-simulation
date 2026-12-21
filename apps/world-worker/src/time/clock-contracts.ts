@@ -1,6 +1,7 @@
 // UNREGISTERED ISOLATED MECHANICS. Every parsed value is data, NOT authority.
 import { createHash } from 'node:crypto';
 import {
+  startSimulationSeason,
   advanceClockInput,
   advanceRunningSimulationScheduler,
   pauseSimulationSeason,
@@ -17,7 +18,13 @@ export const CLOCK_SCOPE = 'TEST_ONLY_ISOLATED' as const;
 export const CLOCK_MAX_INTEGER = 9_223_372_036_854_775_807n;
 export const CLOCK_MAX_BYTES = 262_144;
 export const CLOCK_MAX_RECORDS = 4096;
-export const CLOCK_KINDS = ['INIT', 'ADVANCE', 'PAUSE', 'RESUME'] as const;
+export const CLOCK_KINDS = [
+  'INIT',
+  'ADVANCE',
+  'PAUSE',
+  'RESUME',
+  'TEST_ONLY_START',
+] as const;
 export type ClockKind = (typeof CLOCK_KINDS)[number];
 export function clockFail(code: string): never {
   throw new Error(code);
@@ -319,6 +326,15 @@ export function deriveClockRecord(input: {
   let active = '0';
   if (intent.kind === 'INIT') {
     if (at !== binding.baseRealMs) clockFail('CLOCK_INIT_OBSERVATION_MISMATCH');
+  } else if (intent.kind === 'TEST_ONLY_START') {
+    if (
+      binding.worldId !== 'CLOCK_ISOLATED_START_250' ||
+      intent.expectedRevision !== '1' ||
+      !/^START_TEST_[A-F0-9]{64}$/u.test(intent.operationId) ||
+      !/^OBS_START_[A-F0-9]{64}$/u.test(intent.sourceRef)
+    )
+      clockFail('CLOCK_TEST_START_SCOPE');
+    state = startSimulationSeason(state);
   } else if (intent.kind === 'RESUME') {
     state = resumeSimulationSeason(state); // does not accumulate paused interval
   } else {
