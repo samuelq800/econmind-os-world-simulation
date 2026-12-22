@@ -11,6 +11,7 @@ on:
       - 'tests/support/continuous-direct-worker-role-pg17.mjs'
       - 'tests/support/continuous-pinned-worker-pg17.mjs'
       - 'apps/world-api/src/runtime/registered-pinned-worker.ts'
+      - 'apps/world-api/src/runtime/registered-node-service.ts'
       - 'apps/world-worker/src/persistence/postwar-social-position-runtime.ts'
 permissions:
   contents: read
