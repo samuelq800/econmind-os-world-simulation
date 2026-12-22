@@ -18,6 +18,7 @@ import {
 } from './registered-continuous-clock.js';
 import { restoreSimulationSchedulerState } from '@econmind/core';
 import { createRegisteredContinuousScheduleCompaction } from './registered-continuous-schedule-compaction.js';
+import { createRegisteredConsumerRecovery } from './registered-consumer-recovery.js';
 import { createRegisteredAdditionalDuePublisher } from './registered-continuous-additional-due-publisher.js';
 
 type Database=Parameters<typeof createRegisteredContinuousClockPort>[0]['database'];
@@ -50,6 +51,7 @@ export async function bindContinuousResidentWithIndustry(input:{
     c.workerId!==input.industry.socialConnection.workerId)
     throw Error('CONTINUOUS_RESIDENT_EXACT_BOUNDED_SCOPE_REQUIRED');
   const scope={worldId:c.worldId,registrationRef:c.registrationRef,database:input.database};
+  const recovery=createRegisteredConsumerRecovery(scope);
   const pulse=createRegisteredContinuousHostPulse({...scope,expectedReleaseSha256:input.expectedReleaseSha256});
   const industry=await createRegisteredContinuousIndustryDuePublisher({...scope,publisher:input.industry});
   try{
@@ -83,7 +85,9 @@ export async function bindContinuousResidentWithIndustry(input:{
           // This pulse is not readiness itself: missing source/lease/domain
           // proof is denied in the actual database. No catch/retry fallback.
           await pulse();
-          return c.observe();
+          const observation=await c.observe();
+          const checked=await recovery.read();
+          return Object.freeze({...observation,recovery:observation.recovery==='CLEAR'?checked:observation.recovery});
         },
       }),
       checkQueue:clock.advanceAndStage,
@@ -91,7 +95,7 @@ export async function bindContinuousResidentWithIndustry(input:{
         let service:Awaited<ReturnType<RegisteredResidentHost['open']>>;
         try{service=await input.open(ports);}
         catch(e){await industry.close();throw e;}
-        return Object.freeze({...service,
+        return Object.freeze({...service,consumer:recovery.wrap(service.consumer),
           async shutdown(){
             const outcomes=await Promise.allSettled([industry.close(),service.shutdown()]);
             const failures=outcomes.filter(x=>x.status==='rejected');
