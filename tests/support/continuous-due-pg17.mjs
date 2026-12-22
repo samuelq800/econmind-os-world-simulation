@@ -754,8 +754,14 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
   );
   await admin.query(`create role world_v2_industry_source_owner nologin;
  create role world_v2_industry_source_reader nologin;
- create role world_v2_industry_source_publisher login noinherit password '${password}';
+ create role world_v2_industry_source_publisher nologin;
+ create role continuous_due_industry_publisher login noinherit password '${password}';
+ create role world_v2_revocation_fence_owner nologin;
  grant world_v2_industry_source_reader to business_worker;
+ grant world_v2_industry_source_publisher to continuous_due_industry_publisher with set true,inherit false;
+ grant usage,create on schema world_v2 to world_v2_industry_source_owner,world_v2_revocation_fence_owner;
+ grant usage on schema world_v2 to world_v2_industry_source_publisher,continuous_due_industry_publisher;
+ grant world_v2_industry_source_owner,world_v2_revocation_fence_owner to postgres with set true,inherit false;
  create function world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text)
  returns text language sql security definer as $$select 'FIXTURE_ONLY_NOT_QUALIFICATION'::text$$;
  alter function world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text) owner to world_v2_industry_source_owner;
@@ -764,8 +770,31 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
  create function world_v2.read_postwar_industry_work_publication_for_run(text,text,text,text) returns text language sql as $$select 'FIXTURE_ONLY'::text$$;
  create table world_v2.postwar_industry_first_day_source(world_id text,country_id text,facility_id text,source_ref text,source_sha256 text,source_text text,registration_ref text,seed_id text,seed_fingerprint text,admission_ref text);
  create table world_v2.postwar_industry_first_day_source_revocation(world_id text,source_ref text);
- create table world_v2.postwar_industry_original_revocation(world_id text,registration_ref text);`);
-  industryPublisher = c('world_v2_industry_source_publisher');
+ create table world_v2.postwar_industry_original_revocation(world_id text,registration_ref text);
+ do $$declare n text;begin foreach n in array array['postwar_industry_first_day_source','postwar_industry_first_day_source_revocation','postwar_industry_original_revocation'] loop
+ execute format('alter table world_v2.%I owner to world_v2_industry_source_owner',n);
+ execute format('alter table world_v2.%I enable row level security',n);
+ execute format('alter table world_v2.%I force row level security',n);
+ execute format('create policy fixture_industry_scope on world_v2.%I to world_v2_industry_source_owner using(world_id=current_setting(''econmind.industry_source_world'',true))',n);
+ end loop;end$$;
+ create table world_v2.postwar_source_revocation_fence(world_id text primary key,revision int);
+ insert into world_v2.postwar_source_revocation_fence values('${world}',0);
+ alter table world_v2.postwar_source_revocation_fence owner to world_v2_revocation_fence_owner;
+ alter table world_v2.postwar_source_revocation_fence enable row level security;
+ alter table world_v2.postwar_source_revocation_fence force row level security;
+ create policy fixture_fence on world_v2.postwar_source_revocation_fence to world_v2_revocation_fence_owner using(world_id=current_setting('econmind.revocation_fence_world',true));
+ create function world_v2.advance_postwar_revocation_fence() returns trigger language plpgsql security definer as $$begin update world_v2.postwar_source_revocation_fence set revision=revision+1 where world_id=coalesce(to_jsonb(new)->>'world_id','${world}');return new;end$$;
+ do $$declare n text;begin foreach n in array array['runtime_admission_publication_revocation','postwar_industry_first_day_source_revocation','postwar_industry_original_revocation'] loop
+ execute format('create trigger a00_postwar_revocation_fence before insert on world_v2.%I for each row execute function world_v2.advance_postwar_revocation_fence()',n);
+ end loop;end$$;
+ do $$begin if to_regprocedure('world_v2.read_continuous_industry_due_source(text,text,bigint,text)') is null then
+ execute $stub$create function world_v2.read_continuous_industry_due_source(text,text,bigint,text) returns jsonb language sql as $body$select null::jsonb$body$$stub$;end if;end$$;`);
+  await admin.query('set role world_v2_industry_source_owner');
+  await admin.query(await readFile(new URL('../../database/proposals/continuous-owner/industry-source-digest-bridge.sql',import.meta.url),'utf8'));
+  await admin.query('reset role; set role world_v2_revocation_fence_owner');
+  await admin.query(await readFile(new URL('../../database/proposals/continuous-owner/additional-fence-owner-splice.sql',import.meta.url),'utf8'));
+  await admin.query('reset role; revoke create on schema world_v2 from world_v2_industry_source_owner,world_v2_revocation_fence_owner; revoke world_v2_industry_source_owner,world_v2_revocation_fence_owner from postgres');
+  industryPublisher = c('continuous_due_industry_publisher');
   await industryPublisher.connect();
   const pi = await ident(industryPublisher);
   const ph = (
