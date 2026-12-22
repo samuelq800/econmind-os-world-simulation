@@ -97,7 +97,9 @@ revoke all on function world_v2.assert_continuous_social_match_registration(text
 -- separately attested exact existing wage publisher and source/link functions.
 create function world_v2.assert_continuous_industry_wage_registration(p_world text,p_registration text,p_adapter text,p_lock boolean)
 returns boolean language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $fn$
+declare owner_proc regprocedure;
 begin
+ owner_proc:=to_regprocedure('world_v2.inspect_continuous_industry_wage_original(text,text,text,text,text,text,text,text,text)');
  if not private.assert_continuous_additional_publisher(p_world,p_registration,p_adapter,'INDUSTRY_WAGE','world_v2_industry_source_publisher','world_v2_industry_source_owner','world_v2_industry_source_reader',
   to_regprocedure('world_v2.publish_postwar_industry_wage_due(text,text,text,text,text,text,timestamptz,text,text)'),p_lock)
   or world_v2.assert_continuous_industry_work_registration(p_world,p_registration,p_adapter,p_lock) is not true
@@ -105,6 +107,12 @@ begin
   or to_regprocedure('private.continuous_industry_wage_publication_link(text,jsonb,text)') is null
   or to_regprocedure('world_v2.read_continuous_additional_due_source(text,text,bigint,text)') is null
   or to_regprocedure('world_v2.read_postwar_industry_wage_publication(text,text,text,text)') is null
+  or owner_proc is null
+  or not exists(select 1 from pg_proc p where p.oid=owner_proc::oid and p.prosecdef and p.proowner='world_v2_industry_source_owner'::regrole)
+  or not has_function_privilege('postgres',owner_proc::oid,'EXECUTE')
+  or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x where p.oid=owner_proc::oid and x.grantee=0)
+  or not exists(select 1 from pg_trigger g where g.tgrelid=to_regclass('world_v2.command_receipt') and g.tgname='capture_continuous_immediate_schedule'
+   and g.tgenabled in ('O','A') and g.tgfoid=to_regprocedure('private.capture_continuous_immediate_schedule()'))
   then return false;end if;
  return true;
 exception when undefined_table or undefined_function or insufficient_privilege then return false;
