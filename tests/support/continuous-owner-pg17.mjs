@@ -1,5 +1,6 @@
 // Disposable PostgreSQL 17 TCP/SCRAM fixture, never production.
-// Actual bridge + owner + #261 start, synthetic opening/capacity/host proof.
+// Actual bridge + owner + #261 start + dynamic host attestation;
+// synthetic opening/capacity and separately controlled due-ownership oracle.
 import pg from 'pg';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -52,6 +53,7 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
  await admin.query(d);
  await admin.query(await readFile(new URL('../../database/proposals/season1-runtime-clock-continuous.sql',import.meta.url),'utf8'));
  await admin.query(await readFile(new URL('../../database/proposals/continuous-owner/registered-continuous-owner.sql',import.meta.url),'utf8'));
+ await admin.query(await readFile(new URL('../../database/proposals/continuous-owner/registered-host-attestation.sql',import.meta.url),'utf8'));
  w=c('world_v2_preopen_writer');k=c('business_worker');reader=c('world_v2_preopen_fact');await Promise.all([w.connect(),k.connect(),reader.connect()]);
  const ident=async conn=>(await conn.query("select pg_backend_pid() pid,(select usesysid::text from pg_stat_activity where pid=pg_backend_pid()) oid, (select backend_start::text from pg_stat_activity where pid=pg_backend_pid()) backend,pg_postmaster_start_time()::text server")).rows[0];
  const wi=await ident(w),ki=await ident(k);
@@ -76,7 +78,27 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
  const status=async()=> (await admin.query('select public.get_world_season1_runtime_status() s')).rows[0].s;
  await claim();assert.equal((await status()).status,'hold');await admin.query('reset role');
  await assert.rejects(k.query("select world_v2.inspect_continuous_preopen_predecessor($1,'PREOPEN_REF',false)",[world]),{code:'42501'});
- await admin.query("create function world_v2.assert_continuous_registered_host(text,text,text,text,boolean) returns boolean language sql as $$select true$$");
+ // Only this disposable fixture substitutes real future due-owner proof.
+ await admin.query("create table private.fixture_due_owner(ok boolean);insert into private.fixture_due_owner values(true);create function world_v2.assert_continuous_due_consumer_ownership(text,text,text,boolean) returns boolean language sql as $$select ok from private.fixture_due_owner$$");
+ await admin.query("grant execute on function world_v2.observe_continuous_host_pulse(text,text,bigint) to business_worker");
+ await assert.rejects(k.query("select world_v2.observe_continuous_host_pulse($1,'CONTINUOUS_REF',0)",[world]),{code:'42501'});
+ // Test-only protected release metadata; no production evidence is represented.
+ await admin.query("insert into private.season1_continuous_host_release values($1,'CONTINUOUS_REF',$2,$3,$4,$5,$6,$6,$6,'SOLE','FIXTURE_RUN',$7,$8,now()-interval '1 minute',now()+interval '20 minutes')",[world,th,candidate,'sha256:'+'1'.repeat(64),'2'.repeat(40),'e'.repeat(64),'3'.repeat(64),'4'.repeat(64)]);
+ await claim();assert.equal((await status()).status,'hold');await admin.query('reset role');
+ let rogue=c('business_worker');await rogue.connect();
+ try {await assert.rejects(rogue.query("select world_v2.observe_continuous_host_pulse($1,'CONTINUOUS_REF',0)",[world]),{code:'42501'});}finally{await rogue.end();}
+ await assert.rejects(w.query("select world_v2.observe_continuous_host_pulse($1,'CONTINUOUS_REF',0)",[world]),{code:'42501'});
+ const pulse=async prior=>(await k.query("select world_v2.observe_continuous_host_pulse($1,'CONTINUOUS_REF',$2) p",[world,prior])).rows[0].p;
+ assert.equal((await pulse(0)).sequence,'1');
+ await assert.rejects(pulse(0),{code:'40001'});
+ await admin.query("update private.season1_continuous_host_pulse set observed_at=now()-interval '16 seconds'");
+ await claim();assert.equal((await status()).status,'hold');await admin.query('reset role');
+ assert.equal((await pulse(1)).sequence,'2');
+ await admin.query('update private.fixture_due_owner set ok=false');
+ await claim();assert.equal((await status()).status,'hold');await admin.query('reset role');
+ await assert.rejects(pulse(2),{code:'42501'});
+ await admin.query('update private.fixture_due_owner set ok=true');
+ assert.equal((await pulse(2)).sequence,'3');
  // Force exact bridge consumption failure; whole start/control must roll back.
  await admin.query("create function world_v2.fixture_block_transfer() returns trigger language plpgsql as $$begin raise exception 'fixture transfer blocked';end$$;create trigger fixture_block_transfer before update on world_v2.preopen_registration for each row execute function world_v2.fixture_block_transfer()");
  await claim();const first=await status();assert.equal(first.status,'ready');
@@ -93,8 +115,14 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
  await reader.query('begin read only');const fact=(await reader.query('select world_v2.read_continuous_lease_fact($1) s',[world])).rows[0].s;assert.equal(Number(fact.ordinal),2);await reader.query('commit');
  await admin.query("grant execute on function world_v2.lock_continuous_world_command_execution(text,text,text) to business_worker");
  const cutoff=(await k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world])).rows[0];assert.equal(JSON.parse(cutoff.registration_text).controlMode,'CONTINUOUS');
+ await admin.query("update private.season1_continuous_host_pulse set observed_at=now()-interval '16 seconds'");
+ await assert.rejects(pulse(3),{code:'55000'});
+ await assert.rejects(k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world]),{code:'42501'});
+ await admin.query("insert into private.season1_continuous_host_revoke values($1,now(),'FIXTURE_REVOKE')",[world]);
+ await assert.rejects(pulse(3),{code:'42501'});
+ await assert.rejects(k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world]),{code:'42501'});
  await admin.query("select world_v2.revoke_continuous_execution($1,'CONTINUOUS_REF','fixture')",[world]);
  await assert.rejects(k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world]),{code:'42501'});
  await assert.rejects(w.query("select world_v2.extend_continuous_held($1,'CONTINUOUS_REF',3,$2)",[world,expiry]),{code:'42501'});
- console.log('PASS: PG17 SCRAM exact roles, missing host HOLD, bridge direct deny, atomic rollback, one start+handoff, live renewal/fact read, cutoff, revocation.');
+ console.log('PASS: PG17 SCRAM exact roles, missing release/pulse/due owner HOLD, exact PID and CAS, stale pulse HOLD, bridge direct deny, atomic rollback, one start+handoff, live renewal/fact read, cutoff, revocation.');
 }finally{await Promise.allSettled([admin.end(),w?.end(),k?.end(),reader?.end()]);}

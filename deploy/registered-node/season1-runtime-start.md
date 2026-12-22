@@ -89,9 +89,9 @@ readback and deterministic Core state, and invokes only a separately bound
 stable-key due-work adapter. Pending work stays pending on clock advancement.
 One port invocation cannot retry an ambiguous write.
 
-The actual CONTINUOUS owner/lease handoff, stable-key due-stage adapter,
-post-settlement scheduler completion and real production business consumer
-remain unbound. Do not activate or grant either clock writer/read port until
+The review CONTINUOUS owner/lease handoff is now supplied below; the stable-key
+due-stage adapter, post-settlement scheduler completion and real production
+business consumer remain unbound. Do not activate or grant either clock writer/read port until
 those are reviewed. PREOPEN cannot inherit that authorization. This is a
 restart-safe mechanics candidate, not a runnable live continuous season.
 
@@ -137,7 +137,54 @@ restart-safe mechanics candidate, not a runnable live continuous season.
    with new current cutoff digest separately. Intake stays CLOSED until
    separately authorized release.
 
-The owner SQL and true host-bound economic producer/consumer remain outstanding.
+The owner SQL review artifact is now present; true host-bound economic
+producer/consumer and durable live successor remain outstanding.
 The existing PREOPEN owner cannot satisfy this by relaxing zero-head/PID
 checks. The worker adapter is a safe SQL seam; missing routine fails closed,
 no grant, no automatic callsite switch or production operation.
+
+## Owner and attestation release order
+
+1. Splice `database/proposals/continuous-owner/preopen-bridge.sql` into the
+   initial protected #262 installer under the temporary PREOPEN owner, **before**
+   resetting that role and withdrawing temporary CREATE/membership grants.
+   Do not try to reconstruct those grants after installation.
+2. Install the two #261 clock proposals, then
+   `continuous-owner/registered-continuous-owner.sql`, then
+   `continuous-owner/registered-host-attestation.sql`. These create no ticket,
+   live host, lease, opening data, player authorization or season start.
+3. A protected release must bind the reviewed exact image/source and actual
+   qualification + restart receipt digests, ticket SHA, clock/control/sole-
+   consumer and due adapter. The immutable host release row is **not** populated
+   by this proposal. Digests are not a substitute for independently validating
+   the actual approved build/run artifacts; no synthetic receipt belongs here.
+4. The real due adapter's owner validates its current exact scope via
+   `world_v2.assert_continuous_due_consumer_ownership(world, registration,
+   due_adapter_sha256, lock)`. The function must actually verify the registered
+   stable-key producer/sole business consumer and durable receipt/recovery state.
+   **That economic owner verifier has not been implemented; absent it, HOLD.**
+5. The release explicitly grants only the exact non-elevated continuous worker
+   the `observe_continuous_host_pulse` RPC. The trusted composed host, after
+   validating its bound due adapter/consumer, publishes its pulse on the same
+   registered direct SCRAM DB session at bounded intervals below 15 seconds.
+   No caller timestamps, ready Boolean or token can substitute for that session.
+   Its pulse sequence CAS rejects duplicate writes. Owner assertion is dynamic:
+   actual worker+writer PID, source/ticket/release hashes, expiry, current due
+   ownership, pulse age, and explicit revocation. Once RUNNING, an interrupted
+   pulse cannot rearm after a gap. An actual replacement PID requires an
+   explicit new successor/continuity contract, not implemented here.
+6. Disposable native PG17 tests exercise exact role/PID, missing proof/pulse,
+   stale pulse, CAS, revoked due owner, atomic START rollback, one durable
+   transfer, lease renewal, business cutoff and invalidation. The due-ownership
+   oracle is explicitly synthetic; these tests do not qualify a deployed
+   image or open a real Season. No production grant or ticket in this package.
+
+The very first missing implementation is the due owner mapping: Core scheduled
+records have event ID/type/time/priority/idempotency only, while economic source
+publishers require real domain originals (rent lease+period, industry
+schedule command + source grants, social plan + source grant). There is no
+generic privilege to create those Commands from scheduler strings. The
+existing sole consumer handles durable canonical commands, not arbitrary
+scheduled records. Do not map by string similarity or manufacture a
+COMMITTED receipt. Use exact domain publisher after linked original and actual
+queue-head validation; durable receipt completion is a separate clock CAS.
