@@ -1,23 +1,55 @@
 // Native isolated owner/digest/coverage oracle. Synthetic originals and
 // synthetic ticket/publisher: never use this fixture as production evidence.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {createHash} from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import pg from 'pg';
-const port=Number(process.env.FIXTURE_PORT);
-assert(Number.isSafeInteger(port)&&port>0&&port<=65535);
-const conn=(user,database='postgres')=>new pg.Client({host:'127.0.0.1',port,user,database,password:'fixture-only-password',statement_timeout:15000});
-const root=conn('postgres');await root.connect();let admin,worker;
-const world='WORLD_FIXTURE',seed='SEED_FIXTURE',fp='sha256:'+'a'.repeat(64),admission='ADMISSION_'+'B'.repeat(64),canonical='fda043f64940ef8429ac98cc04c5f803fa5e93b84475509e43e8311cf06493f4',adapter='c'.repeat(64);
-const sha=x=>createHash('sha256').update(x).digest('hex');
-const norm=x=>Array.isArray(x)?x.map(norm):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,norm(x[k])])):x;
-const canon=x=>JSON.stringify(norm(x));
-try{
- const c=(await root.query("select current_setting('cluster_name') n,host(inet_server_addr()) host,version() v")).rows[0];
- assert.equal(c.n,'econmind_continuous_disposable');assert.equal(c.host,'127.0.0.1');assert.match(c.v,/PostgreSQL 17\./);
- await root.query("create database rent_coverage_fixture");
- admin=conn('postgres','rent_coverage_fixture');await admin.connect();
- await admin.query(`
+const port = Number(process.env.FIXTURE_PORT);
+assert(Number.isSafeInteger(port) && port > 0 && port <= 65535);
+const conn = (user, database = 'postgres') =>
+  new pg.Client({
+    host: '127.0.0.1',
+    port,
+    user,
+    database,
+    password: 'fixture-only-password',
+    statement_timeout: 15000,
+  });
+const root = conn('postgres');
+await root.connect();
+let admin, worker;
+const world = 'WORLD_FIXTURE',
+  seed = 'SEED_FIXTURE',
+  fp = 'sha256:' + 'a'.repeat(64),
+  admission = 'ADMISSION_' + 'B'.repeat(64),
+  canonical =
+    'fda043f64940ef8429ac98cc04c5f803fa5e93b84475509e43e8311cf06493f4',
+  adapter = 'c'.repeat(64);
+const sha = (x) => createHash('sha256').update(x).digest('hex');
+const norm = (x) =>
+  Array.isArray(x)
+    ? x.map(norm)
+    : x && typeof x === 'object'
+      ? Object.fromEntries(
+          Object.keys(x)
+            .sort()
+            .map((k) => [k, norm(x[k])]),
+        )
+      : x;
+const canon = (x) => JSON.stringify(norm(x));
+try {
+  const c = (
+    await root.query(
+      "select current_setting('cluster_name') n,host(inet_server_addr()) host,version() v",
+    )
+  ).rows[0];
+  assert.equal(c.n, 'econmind_continuous_disposable');
+  assert.equal(c.host, '127.0.0.1');
+  assert.match(c.v, /PostgreSQL 17\./);
+  await root.query('create database rent_coverage_fixture');
+  admin = conn('postgres', 'rent_coverage_fixture');
+  await admin.connect();
+  await admin.query(`
  create schema world_v2;create schema private;
  do $$begin
  if not exists(select from pg_roles where rolname='anon') then create role anon nologin;end if;
@@ -61,30 +93,130 @@ try{
  create table world_v2.world_actor_binding_revocation(world_id text);
  do $$declare n text;begin foreach n in array array['runtime_admission_publication_revocation','postwar_beneficial_rent_revocation','postwar_beneficial_rent_publication_revocation','world_actor_binding_revocation'] loop execute format('create trigger a00_postwar_revocation_fence before insert on world_v2.%I for each row execute function world_v2.advance_postwar_revocation_fence()',n);end loop;end$$;
  `);
- const canonicalMigration=readFileSync(new URL('../../database/migrations/artifacts/0009_world_v2_posting_payload_integrity.sql',import.meta.url),'utf8');
- await admin.query(canonicalMigration.slice(0,canonicalMigration.indexOf('create or replace function world_v2.authoritative_sha256')));
- await admin.query(readFileSync(new URL('../../database/proposals/continuous-owner/beneficial-rent-source-digest-bridge.sql',import.meta.url),'utf8'));
- await admin.query('revoke create on schema world_v2 from world_v2_beneficial_rent_source_owner');
- await admin.query(readFileSync(new URL('../../database/proposals/continuous-owner/beneficial-rent-domain-coverage.sql',import.meta.url),'utf8'));
- await admin.query("insert into private.season1_continuous_ticket values($1,'REG_FIXTURE',$2,'rent_coverage_worker'::regrole,$3,$4,$5,$2)",[world,adapter,seed,fp,admission]);
- await admin.query('insert into world_v2.opening_beneficial_rent_manifest values($1,$2,$3,$4,70,244)',[world,seed,canonical,adapter]);
- await admin.query("insert into world_v2.opening_beneficial_rent_lease_index select $1,'LEASE_'||i from generate_series(1,244)i",[world]);
- const verify=async lock=>(await admin.query("select world_v2.assert_continuous_beneficial_rent_registration($1,'REG_FIXTURE',$2,$3) ok",[world,adapter,lock])).rows[0].ok;
- const add=async i=>{
-  const country='COUNTRY_'+String(i).padStart(2,'0'),r={worldId:world,seedId:seed,countryId:country,rentPaidAtOpening:'0',rentAccruedAtOpening:'0',newLegalClaims:false,leases:[]};
-  const receipt={...r,fingerprint:'sha256:'+sha('SHA-256\n'+canon(r))},text=canon(receipt),source='SOURCE_'+i,sfp='sha256:'+'d'.repeat(64);
-  await admin.query('insert into world_v2.opening_beneficial_rent_country_index values($1,$2,$3,$4,$5,$6)',[world,country,source,sfp,receipt.fingerprint,sha(text)]);
-  await admin.query('insert into world_v2.postwar_beneficial_rent_source values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',[world,country,'REG_'+i,seed,fp,admission,canonical,adapter,receipt.fingerprint,text,source,sfp]);
- };
- for(let i=1;i<=69;i++)await add(i);
- assert.equal(await verify(true),false);
- await add(70);assert.equal(await verify(false),true);assert.equal(await verify(true),true);
- worker=conn('rent_coverage_worker','rent_coverage_fixture');await worker.connect();
- await assert.rejects(worker.query('select * from world_v2.postwar_beneficial_rent_source'),{code:'42501'});
- await assert.rejects(worker.query('select world_v2.read_continuous_beneficial_rent_source_digest($1,$2,$3,$4,$5)',[world,seed,fp,admission,canonical]),{code:'42501'});
- await admin.query('update private.fixture_publisher set ok=false');assert.equal(await verify(true),false);
- await admin.query('update private.fixture_publisher set ok=true');
- await admin.query("insert into world_v2.postwar_beneficial_rent_revocation values($1,'REG_1')",[world]);
- assert.equal(await verify(true),false);
- console.log('TEST_ONLY_PG17_RENT_FULL_ROSTER_OWNER_DIGEST_AND_REVOKE_PASS');
-}finally{await worker?.end();await admin?.end();await root.end();}
+  const canonicalMigration = readFileSync(
+    new URL(
+      '../../database/migrations/artifacts/0009_world_v2_posting_payload_integrity.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  await admin.query(
+    canonicalMigration.slice(
+      0,
+      canonicalMigration.indexOf(
+        'create or replace function world_v2.authoritative_sha256',
+      ),
+    ),
+  );
+  await admin.query(
+    readFileSync(
+      new URL(
+        '../../database/proposals/continuous-owner/beneficial-rent-source-digest-bridge.sql',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+  await admin.query(
+    'revoke create on schema world_v2 from world_v2_beneficial_rent_source_owner',
+  );
+  await admin.query(
+    readFileSync(
+      new URL(
+        '../../database/proposals/continuous-owner/beneficial-rent-domain-coverage.sql',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+  await admin.query(
+    "insert into private.season1_continuous_ticket values($1,'REG_FIXTURE',$2,'rent_coverage_worker'::regrole,$3,$4,$5,$2)",
+    [world, adapter, seed, fp, admission],
+  );
+  await admin.query(
+    'insert into world_v2.opening_beneficial_rent_manifest values($1,$2,$3,$4,70,244)',
+    [world, seed, canonical, adapter],
+  );
+  await admin.query(
+    "insert into world_v2.opening_beneficial_rent_lease_index select $1,'LEASE_'||i from generate_series(1,244)i",
+    [world],
+  );
+  const verify = async (lock) =>
+    (
+      await admin.query(
+        "select world_v2.assert_continuous_beneficial_rent_registration($1,'REG_FIXTURE',$2,$3) ok",
+        [world, adapter, lock],
+      )
+    ).rows[0].ok;
+  const add = async (i) => {
+    const country = 'COUNTRY_' + String(i).padStart(2, '0'),
+      r = {
+        worldId: world,
+        seedId: seed,
+        countryId: country,
+        rentPaidAtOpening: '0',
+        rentAccruedAtOpening: '0',
+        newLegalClaims: false,
+        leases: [],
+      };
+    const receipt = {
+        ...r,
+        fingerprint: 'sha256:' + sha('SHA-256\n' + canon(r)),
+      },
+      text = canon(receipt),
+      source = 'SOURCE_' + i,
+      sfp = 'sha256:' + 'd'.repeat(64);
+    await admin.query(
+      'insert into world_v2.opening_beneficial_rent_country_index values($1,$2,$3,$4,$5,$6)',
+      [world, country, source, sfp, receipt.fingerprint, sha(text)],
+    );
+    await admin.query(
+      'insert into world_v2.postwar_beneficial_rent_source values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
+      [
+        world,
+        country,
+        'REG_' + i,
+        seed,
+        fp,
+        admission,
+        canonical,
+        adapter,
+        receipt.fingerprint,
+        text,
+        source,
+        sfp,
+      ],
+    );
+  };
+  for (let i = 1; i <= 69; i++) await add(i);
+  assert.equal(await verify(true), false);
+  await add(70);
+  assert.equal(await verify(false), true);
+  assert.equal(await verify(true), true);
+  worker = conn('rent_coverage_worker', 'rent_coverage_fixture');
+  await worker.connect();
+  await assert.rejects(
+    worker.query('select * from world_v2.postwar_beneficial_rent_source'),
+    { code: '42501' },
+  );
+  await assert.rejects(
+    worker.query(
+      'select world_v2.read_continuous_beneficial_rent_source_digest($1,$2,$3,$4,$5)',
+      [world, seed, fp, admission, canonical],
+    ),
+    { code: '42501' },
+  );
+  await admin.query('update private.fixture_publisher set ok=false');
+  assert.equal(await verify(true), false);
+  await admin.query('update private.fixture_publisher set ok=true');
+  await admin.query(
+    "insert into world_v2.postwar_beneficial_rent_revocation values($1,'REG_1')",
+    [world],
+  );
+  assert.equal(await verify(true), false);
+  console.log('TEST_ONLY_PG17_RENT_FULL_ROSTER_OWNER_DIGEST_AND_REVOKE_PASS');
+} finally {
+  await worker?.end();
+  await admin?.end();
+  await root.end();
+}
