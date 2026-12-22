@@ -58,8 +58,8 @@ export async function bindContinuousRunningLease(input:{
  async function readPair():Promise<Fact>{
   const [f,s]=await Promise.all([fact.query('select world_v2.read_continuous_lease_fact($1) s',[worldId]),state.query('select world_v2.read_continuous_lease_state($1) s',[worldId])]);
   if(f.rows.length!==1||s.rows.length!==1)throw Error('CONTINUOUS_LEASE_DUAL_READBACK_REQUIRED');
-  const a=object(f.rows[0].s),b=object(s.rows[0].s),l=leaseFrom(a),m=leaseFrom(object(b.lease));
-  if(a.world_id!==worldId||a.registration_ref!==registrationRef||b.registrationRef!==registrationRef||
+  const a=object(f.rows[0].s),b=object(s.rows[0].s),stateLease=object(b.lease),l=leaseFrom(a),m=leaseFrom(stateLease);
+  if(stateLease.world_id!==worldId||a.world_id!==worldId||a.registration_ref!==registrationRef||b.registrationRef!==registrationRef||
      typeof a.start_receipt_id!=='string'||!/^START_[A-F0-9]{64}$/u.test(a.start_receipt_id)||b.startReceiptId!==a.start_receipt_id||b.revoked!==false||
      l.holderId!==workerId||l.fencingToken!=='1'||!same(l,m))throw Error('CONTINUOUS_LEASE_DUAL_READBACK_MISMATCH');
   const observed=instant(b.observedAt,false),ordinal=integer(a.ordinal);
