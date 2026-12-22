@@ -9,6 +9,7 @@ do $check$begin
  or not exists(select 1 from pg_roles where rolname=session_user and rolbypassrls)
  or not exists(select 1 from pg_roles where rolname='world_v2_finance_budget_source_owner'
    and not rolcanlogin and not rolsuper and not rolbypassrls and not rolcreaterole and not rolcreatedb and not rolreplication)
+ or not exists(select 1 from pg_roles where rolname='world_v2_social_source_owner' and not rolcanlogin and not rolsuper and not rolbypassrls and not rolcreaterole and not rolcreatedb and not rolreplication)
  or to_regclass('world_v2.opening_seed_payload_manifest') is null
  then raise exception 'FINANCE_SOCIAL_CHUNKED_HEADER_PROTECTED_INSTALL_REQUIRED' using errcode='42501';end if;
 end $check$;
@@ -17,9 +18,11 @@ returns text language plpgsql stable security definer set search_path=pg_catalog
 declare m record; s record; a record; effective name;
 begin
  effective:=case when current_setting('role')='none' then session_user else current_setting('role')::name end;
- if not ((session_user='postgres' and effective='world_v2_finance_budget_source_owner') or (
-  (pg_has_role(effective,'world_v2_finance_budget_source_publisher','MEMBER') <> pg_has_role(effective,'world_v2_social_source_publisher','MEMBER'))
-  and not exists(select from pg_roles r where r.rolname in ('world_v2_finance_budget_source_owner','world_v2_social_source_owner','world_v2_finance_budget_source_reader','world_v2_social_source_reader') and pg_has_role(effective,r.oid,'MEMBER'))
+ if not ((session_user='postgres' and effective in ('world_v2_finance_budget_source_owner','world_v2_social_source_owner')) or (
+  ((pg_has_role(effective,'world_v2_finance_budget_source_publisher','MEMBER') <> pg_has_role(effective,'world_v2_social_source_publisher','MEMBER'))
+   and not exists(select from pg_roles r where r.rolname in ('world_v2_finance_budget_source_reader','world_v2_social_source_reader') and pg_has_role(effective,r.oid,'MEMBER'))
+   or (effective='world_v2_social_source_reader' and not exists(select from pg_roles r where r.rolname in ('world_v2_finance_budget_source_publisher','world_v2_social_source_publisher','world_v2_finance_budget_source_reader') and pg_has_role(effective,r.oid,'MEMBER'))))
+  and not exists(select from pg_roles r where r.rolname in ('world_v2_finance_budget_source_owner','world_v2_social_source_owner') and pg_has_role(effective,r.oid,'MEMBER'))
   and not exists(select from pg_roles where rolname=effective and(rolsuper or rolbypassrls or rolcreaterole or rolcreatedb or rolreplication))))
  then raise exception 'FINANCE_SOCIAL_CHUNKED_FIXED_OWNER_CALL_REQUIRED' using errcode='42501';end if;
  if p_world is distinct from 'WORLD_POSTWAR_GCU_OPENING_20261029_V1'
@@ -63,5 +66,5 @@ begin
  return m.canonical_sha256;
 end $header$;
 revoke all on function world_v2.finance_social_exact_chunked_opening_sha(text,text) from public,anon,authenticated,service_role;
-grant execute on function world_v2.finance_social_exact_chunked_opening_sha(text,text) to world_v2_finance_budget_source_owner;
+grant execute on function world_v2.finance_social_exact_chunked_opening_sha(text,text) to world_v2_finance_budget_source_owner,world_v2_social_source_owner;
 commit;

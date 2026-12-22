@@ -7,6 +7,9 @@ on:
       - 'database/proposals/postwar-finance-social-source-publication.sql'
       - 'database/proposals/postwar-finance-social-chunked-opening-header.sql'
       - 'database/proposals/helpers/render-postwar-finance-social-chunked.mjs'
+      - 'database/proposals/postwar-social-startup-seed-header.sql'
+      - 'database/proposals/social-operating-custody.sql'
+      - 'database/proposals/helpers/render-postwar-social-startup-chunked.mjs'
       - 'tests/support/derive-finance-social-chunked-publications.mjs'
       - 'tests/support/finance-social-chunked-header-pg17.mjs'
 permissions:

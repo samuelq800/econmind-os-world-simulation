@@ -16,9 +16,13 @@ it only when the old inline field is NULL, and changes the original raw SHA
 comparison to NULL-safe `IS DISTINCT FROM`. The existing INLINE expression,
 country pins, original publisher roles, admission/permit locks, all source
 and capacity output bytes, idempotence/revocation and original ACL remain
-intact. The helper returns a single already-authorized digest and has EXECUTE
-only for the existing NOLOGIN Finance source owner (which already owns the
-verifier). No raw manifest/chunk SELECT, new principal, broad grant, account,
+intact. A second independently pinned renderer also corrects the original
+Social cold-start header's NULL raw SHA while retaining its existing
+reader role, source/admission locks and output schema. The protected Finance/
+Social header helper must be installed before that existing Social renderer.
+The helper returns a single already-authorized digest and has EXECUTE
+only for the two existing NOLOGIN Finance/Social source owners (which already
+have the original custody read scopes). No raw manifest/chunk SELECT, new principal, broad grant, account,
 production seed, registration, seat, command, lease or start is created.
 
 Use this renderer only in the existing protected fresh source installation
@@ -37,7 +41,9 @@ manifest pins are the final byte comparison.
 
 Disposable PG17 regression tests actual original NULL SHA bypass, restored
 manifest rejection, both original bounded publishers for 70 countries,
-exact capacity and mixed scope readback, 70 Social registrations, idempotence,
-wrong role and tampered manifest/source rejection. All admission and role
+exact capacity and mixed scope readback, 70 Social registrations and all 70
+actual Social cold startup headers, idempotence,
+wrong role and tampered manifest/source rejection. The unmodified Social
+startup function first reproduced a NULL header under CHUNKED storage. All admission and role
 records are TEST_ONLY, not production authority. This does not implement
 unapproved daily-settlement mappings or trade delivery windows.

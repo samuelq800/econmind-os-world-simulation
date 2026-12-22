@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
 import { renderPostwarFinanceSocialChunked } from '../../database/proposals/helpers/render-postwar-finance-social-chunked.mjs';
+import { renderPostwarSocialStartupChunked } from '../../database/proposals/helpers/render-postwar-social-startup-chunked.mjs';
 const host = '127.0.0.1',
   port = Number(process.env.FIXTURE_PORT),
   password = 'disposable-finance-social-fixture';
@@ -68,8 +69,8 @@ try {
  create role world_v2_social_source_owner nologin;create role world_v2_social_source_publisher nologin;create role world_v2_social_source_reader nologin;
  grant world_v2_finance_budget_source_owner,world_v2_social_source_owner to postgres with admin option;
  grant world_v2_finance_budget_source_owner,world_v2_social_source_owner to postgres with inherit true;
- create role fixture_finance_publisher login password 'disposable-finance-social-fixture';create role fixture_social_publisher login password 'disposable-finance-social-fixture';create role fixture_finance_reader login password 'disposable-finance-social-fixture';create role fixture_rogue login password 'disposable-finance-social-fixture';
- grant world_v2_finance_budget_source_publisher to fixture_finance_publisher;grant world_v2_social_source_publisher to fixture_social_publisher;grant world_v2_finance_budget_source_reader to fixture_finance_reader;`);
+ create role fixture_finance_publisher login password 'disposable-finance-social-fixture';create role fixture_social_publisher login password 'disposable-finance-social-fixture';create role fixture_finance_reader login password 'disposable-finance-social-fixture';create role fixture_social_reader login password 'disposable-finance-social-fixture';create role fixture_rogue login password 'disposable-finance-social-fixture';
+ grant world_v2_finance_budget_source_publisher to fixture_finance_publisher;grant world_v2_social_source_publisher to fixture_social_publisher;grant world_v2_finance_budget_source_reader to fixture_finance_reader;grant world_v2_social_source_reader to fixture_social_reader;`);
   const admin = await open('postgres');
   await admin.query(`create schema world_v2;
  grant usage,create on schema world_v2 to world_v2_finance_budget_source_owner,world_v2_social_source_owner;
@@ -92,7 +93,11 @@ try {
  revoke all on world_v2.opening_seed_payload_manifest from public,anon,authenticated,service_role;
  grant select on world_v2.world_head,world_v2.opening_seed,world_v2.runtime_opening_admission,world_v2.runtime_admission_publication_permit,world_v2.runtime_admission_publication_revocation to world_v2_finance_budget_source_owner;
  grant update(world_version) on world_v2.world_head to world_v2_finance_budget_source_owner;
- grant update(authorization_id) on world_v2.runtime_admission_publication_permit to world_v2_finance_budget_source_owner;`);
+ grant update(authorization_id) on world_v2.runtime_admission_publication_permit to world_v2_finance_budget_source_owner;
+ grant select on world_v2.world_head,world_v2.opening_seed,world_v2.runtime_opening_admission,world_v2.runtime_admission_publication_permit,world_v2.runtime_admission_publication_revocation to world_v2_social_source_owner;
+ grant update(world_version) on world_v2.world_head to world_v2_social_source_owner;
+ grant update(seed_id) on world_v2.runtime_opening_admission to world_v2_social_source_owner;
+ grant update(authorization_id) on world_v2.runtime_admission_publication_permit to world_v2_social_source_owner;`);
   // Exact table definitions from the existing source proposals, isolated owner.
   const capacitySql = fs.readFileSync(
     new URL(
@@ -162,6 +167,35 @@ try {
       `alter table world_v2.${table} owner to ${owner};revoke all on world_v2.${table} from public;`,
     );
   }
+  await admin.query(
+    definitions(
+      socialSql,
+      'create function world_v2.social_source_admission(',
+      'create function world_v2.register_social_operating_source(',
+    ),
+  );
+  await admin.query(
+    definitions(
+      socialSql,
+      'create function world_v2.lock_social_operating_source(',
+      '-- Fixed lock-read only.',
+    ),
+  );
+  await admin.query(
+    'revoke all on function world_v2.social_source_admission(text),world_v2.lock_social_operating_source(text,text) from public;grant execute on function world_v2.lock_social_operating_source(text,text) to world_v2_social_source_reader',
+  );
+  const originalStartup = fs.readFileSync(
+    new URL(
+      '../../database/proposals/postwar-social-startup-seed-header.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  await admin.query(originalStartup);
+  // Temporary fixture install scope for the following original Finance/Social DDL.
+  await admin.query(
+    'grant create on schema world_v2 to world_v2_social_source_owner',
+  );
   const canonicalSql = fs
     .readFileSync(
       new URL(
@@ -211,7 +245,9 @@ try {
   const finance = await open('fixture_finance_publisher'),
     social = await open('fixture_social_publisher'),
     reader = await open('fixture_finance_reader'),
+    socialReader = await open('fixture_social_reader'),
     rogue = await open('fixture_rogue');
+  await socialReader.query('set role world_v2_social_source_reader');
   const pFinance =
       'select * from world_v2.publish_postwar_finance_source_bounded($1)',
     pSocial =
@@ -318,6 +354,47 @@ try {
     { code: '42501' },
   );
   await admin.query('reset role');
+  const startup =
+    'select * from world_v2.lock_social_startup_seed_header($1,$2)';
+  // Prove the original header returns NULL despite a genuine bounded source
+  // registration in this disposable fixture, then install original-owner splice.
+  assert.equal(
+    (await socialReader.query(startup, [world, docs[0].countryId])).rows[0]
+      .canonical_seed_sha256,
+    null,
+  );
+  await root.query(
+    'grant world_v2_social_source_owner to postgres with inherit true',
+  );
+  await admin.query(
+    'drop function world_v2.lock_social_startup_seed_header(text,text)',
+  );
+  await admin.query(renderPostwarSocialStartupChunked(originalStartup));
+  await root.query(
+    'grant world_v2_social_source_owner to postgres with inherit false',
+  );
+  for (const doc of docs) {
+    const startupRows = (
+      await socialReader.query(startup, [world, doc.countryId])
+    ).rows;
+    assert.equal(startupRows.length, 1);
+    assert.equal(startupRows[0].canonical_seed_sha256, digest);
+    assert.equal(startupRows[0].seed_fingerprint, fp);
+    assert.equal(startupRows[0].admission_ref, permit);
+  }
+  await assert.rejects(social.query(startup, [world, docs[0].countryId]), {
+    code: '42501',
+  });
+  await assert.rejects(
+    socialReader.query(
+      'select world_v2.finance_social_exact_chunked_opening_sha($1,$2)',
+      [world, fp],
+    ),
+    { code: '42501' },
+  );
+  console.log(
+    'TEST_ONLY_PG17_SOCIAL_COLD_STARTUP_ALL_70_EXACT_CHUNKED_HEADER_PASS',
+  );
   await assert.rejects(finance.query(pSocial, [docs[0].derivedText]), {
     code: '42501',
   });
@@ -359,6 +436,10 @@ try {
   await assert.rejects(social.query(pSocial, [docs[0].derivedText]), {
     code: '23514',
   });
+  await assert.rejects(
+    socialReader.query(startup, [world, docs[0].countryId]),
+    { code: '23514' },
+  );
   console.log(
     'TEST_ONLY_PG17_REAL_FINANCE_SOCIAL_70_CAPACITY_MIXED_REGISTRATION_EXACT_ACL_NULL_BYPASS_REPAIR_PASS',
   );
