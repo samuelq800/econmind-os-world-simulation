@@ -188,3 +188,33 @@ existing sole consumer handles durable canonical commands, not arbitrary
 scheduled records. Do not map by string similarity or manufacture a
 COMMITTED receipt. Use exact domain publisher after linked original and actual
 queue-head validation; durable receipt completion is a separate clock CAS.
+
+## Durable due-command/receipt bridge
+
+Install `continuous-owner/registered-due-receipt.sql` after the persistent
+clock/owner/attestation artifacts. It uses the existing immutable canonical
+`command_submission`, `command_queue`, `command_receipt`, and
+`authoritative_event` tables. Stable due key hashes the world + immutable
+start receipt + exact scheduler event original, never transient clock revision.
+The exact V2 scheduler ordering is time, 000/100/200 priority, then event ID.
+The protected domain owner `stage_continuous_due_intent` must resolve/stage
+one actual original in the same transaction and return its pinned command ID,
+fingerprint and due key. **No generic publisher exists or is installed here.**
+Once a mapping is durably linked it is reused, never reissued. BACKLOG only
+when the mapped pending automatic Command is the exact due FIFO head.
+COMMITTED plus FINALIZED and actual causation events are required before a
+separate immutable completion fact and scheduler head CAS. Rejected, claimed,
+unknown, non-FIFO or unavailable mappings remain HOLD. Completion is not
+inferred from enqueue, and one completion per fresh turn protects the order.
+The Core runtime adapter revalidates actual completion against
+`completeDueSimulationEvent` and rereads persisted head. A separate bounded
+pulse port enforces exact release SHA and returns only DB-observed sequence/time;
+unknown outcome halts rather than retry. Neither port binds itself to a host.
+
+Native PG17 disposable fixture tests include missing publisher HOLD, stable
+same mapping on repeated stage, no completion before receipt, reject receipt
+without actual matching event, atomic completion and stale CAS refusal. This
+uses minimal fixture schema and explicitly synthetic domain publisher/owner;
+real family-specific source enrollment and actual worker integration remain
+missing. No production deployment, ticket, release record, scoped grant,
+activation or start is implied.

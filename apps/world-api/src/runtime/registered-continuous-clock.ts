@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import {
   advanceClockInput,
   advanceRunningSimulationScheduler,
+  completeDueSimulationEvent,
   pendingDueSimulationEventsInOrder,
   restoreSimulationSchedulerState,
   serializeSimulationSchedulerState,
@@ -129,4 +130,80 @@ export function createRegisteredContinuousClockPort(input: {
     } catch(e){halted=true;throw e;} finally {inFlight=false;}
   };
   return Object.freeze({advanceAndStage});
+}
+
+/** Bind only in the trusted continuous host. The DB owner locates the exact
+ * scheduler head and its registered domain publisher; this adapter cannot
+ * enqueue arbitrary command JSON or assert a receipt. */
+export function createRegisteredContinuousDueStage(input: {
+  readonly worldId: string;
+  readonly registrationRef: string;
+  readonly database: Database;
+  readonly checkInMs: number;
+}) {
+  if (![input.worldId,input.registrationRef].every(x=>ref.test(x)) ||
+      !Number.isSafeInteger(input.checkInMs)||input.checkInMs<1||input.checkInMs>5000)
+    throw Error('CONTINUOUS_DUE_SCOPE_REQUIRED');
+  return async ({head,due}: {head:Head;due:ReturnType<typeof pendingDueSimulationEventsInOrder>}):Promise<StageResult>=>{
+    const r=await input.database.query<{d:unknown}>(
+      'select world_v2.process_continuous_due_head($1,$2,$3,$4) d',
+      [input.worldId,input.registrationRef,head.revision,head.factSha256],
+    );
+    if(r.rows.length!==1)throw Error('CONTINUOUS_DUE_CARDINALITY');
+    const d=r.rows[0]!.d as Record<string,unknown>|null;
+    if(!d||!['HOLD','BACKLOG','CURRENT'].includes(String(d.state)))
+      throw Error('CONTINUOUS_DUE_UNKNOWN_OUTCOME');
+    if(d.completedDueKey!==undefined){
+      const event=due[0];
+      if(!event||typeof d.completedDueKey!=='string'||!hash.test(d.completedDueKey)||d.state!=='HOLD')
+        throw Error('CONTINUOUS_DUE_COMPLETION_UNBOUND');
+      const completed=parseHead(d.checkpoint);
+      const old=parseHead(head);
+      const expected=completeDueSimulationEvent(old.state,event.scheduledEventId);
+      if(!expected.applied||serializeSimulationSchedulerState(expected.state)!==completed.head.schedulerBytes||
+         completed.head.startReceiptId!==head.startReceiptId||completed.head.observedAt!==head.observedAt||
+         completed.head.simTime!==head.simTime||BigInt(completed.head.revision)!==BigInt(head.revision)+1n)
+        throw Error('CONTINUOUS_DUE_CORE_COMPLETION_MISMATCH');
+      const verify=await input.database.query<{s:unknown}>(
+        'select world_v2.read_season1_runtime_clock_checkpoint($1,$2) s',[input.worldId,input.registrationRef]);
+      if(verify.rows.length!==1||JSON.stringify(parseHead(verify.rows[0]!.s).head)!==JSON.stringify(completed.head))
+        throw Error('CONTINUOUS_DUE_COMPLETION_READBACK_MISMATCH');
+    }else if(d.state==='BACKLOG'){
+      if(!due.length||typeof d.dueKey!=='string'||!hash.test(d.dueKey)||typeof d.commandId!=='string'||!ref.test(d.commandId))
+        throw Error('CONTINUOUS_DUE_BACKLOG_UNBOUND');
+    }else if(d.state==='CURRENT'&&due.length)
+      throw Error('CONTINUOUS_DUE_PENDING_NOT_CURRENT');
+    return {state:d.state as StageResult['state'],checkInMs:input.checkInMs};
+  };
+}
+
+/** Explicit trusted host pulse, not a timer or self-enrollment. Caller must
+ * first bind its actual consumer and domain due adapter on this same scoped
+ * worker session. A failure or uncertain CAS permanently stops this port.
+ */
+export function createRegisteredContinuousHostPulse(input:{
+  readonly worldId:string;
+  readonly registrationRef:string;
+  readonly expectedReleaseSha256:string;
+  readonly database:Database;
+}){
+  if(![input.worldId,input.registrationRef].every(x=>ref.test(x))||!hash.test(input.expectedReleaseSha256))
+    throw Error('CONTINUOUS_HOST_PULSE_SCOPE_REQUIRED');
+  let sequence=0n,halted=false,inFlight=false,last=-Infinity;
+  return async()=>{
+    if(halted||inFlight)throw Error('CONTINUOUS_HOST_PULSE_RECOVERY_REQUIRED');
+    inFlight=true;
+    try{
+      const result=await input.database.query<{p:unknown}>(
+        'select world_v2.observe_continuous_host_pulse($1,$2,$3) p',
+        [input.worldId,input.registrationRef,sequence.toString()]);
+      if(result.rows.length!==1)throw Error('CONTINUOUS_HOST_PULSE_CARDINALITY');
+      const p=result.rows[0]!.p as {sequence:string;observedAt:string;releaseSha256:string}|null;
+      if(!p||!integer.test(p.sequence)||BigInt(p.sequence)!==sequence+1n||
+         p.releaseSha256!==input.expectedReleaseSha256||timestamp(p.observedAt)<last)
+        throw Error('CONTINUOUS_HOST_PULSE_READBACK_MISMATCH');
+      sequence=BigInt(p.sequence);last=timestamp(p.observedAt);
+      return Object.freeze({...p});
+    }catch(e){halted=true;throw e;}finally{inFlight=false;}
+  };
 }
