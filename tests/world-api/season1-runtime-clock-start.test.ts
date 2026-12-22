@@ -127,7 +127,10 @@ create table public.season1_world_launch_check(season_code text,world_id text,ca
       await db.exec(
         "set role authenticated;select set_config('fixture.uid','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',false)",
       );
-      expect(await status()).toEqual({ status: 'hold', readinessVersion: null });
+      expect(await status()).toEqual({
+        status: 'hold',
+        readinessVersion: null,
+      });
       await db.exec('reset role');
       await db.exec(`
 create function world_v2.commit_continuous_season1_start(text,text,text) returns void language plpgsql as $$begin if not exists(select 1 from private.season1_runtime_clock_start where world_id=$1 and receipt_id=$3) then raise exception 'fixture start absent';end if;end$$;
@@ -140,7 +143,9 @@ returns jsonb language sql as $$
     'restartSafe',true,'mode','PREOPEN','intake','CLOSED','startReceiptId',null)
 $$;
 `);
-      await db.exec("set role authenticated;select set_config('fixture.uid','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',false)");
+      await db.exec(
+        "set role authenticated;select set_config('fixture.uid','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',false)",
+      );
       const current = await status();
       expect(current.status).toBe('ready');
       const version = current.readinessVersion;
