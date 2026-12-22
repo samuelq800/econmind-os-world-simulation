@@ -12,6 +12,19 @@ const h0EnrollmentTemplatePath =
   'database/proposals/season1-fixed-h0-enrollment-companion.sql';
 const h0EnrollmentTemplateSha256 =
   '111e68b61e1f9a9caf43b28f9f14523f632bed0c43f1174d6ec4bb7afb8e29a9';
+// CHUNKED representation, derivatives and preactivation guards belong to
+// one separately protected source-import transaction. Even an additive
+// fragment cannot be emitted by the ordinary standalone schema packager.
+const chunkedProtectedPath =
+  /^database\/proposals\/chunked-opening-[a-z0-9-]+\.sql$/u;
+const chunkedProtectedSourceSha256 = new Set([
+  '35eee018869b85bd9308c6df84956578521c5ef637074562f162653928d7d3e0',
+  'daf9ff3f6edb973e056dd54d9878c570e18b9564269cb750f23be4f47a729f2b',
+  '672a083b3ecdfdf513bf98ea38e645304c0dbb578b59859bd111884c371a9f66',
+  'c9978e97dff24cf3fd18fd6a2b35cdb43db66a8759138b967684341c59c71fc2',
+  'b9732b1db0afb5436752deaf6db26e518384bc7f986bc4e8802e548107691c3c',
+]);
+
 const forbidden =
   /\bdrop\b|\bdisable\s+(?:row\s+level\s+security|trigger)\b|\brow_security\s*(?:=|to)\s*off\b|\b(?:vacuum|reindex|alter\s+system|create\s+(?:database|tablespace)|prepare\s+transaction)\b|\bcreate\s+(?:unique\s+)?index\s+concurrently\b|\bcreate\s+(?:user|role)[^;\n]*\blogin\b|\bpassword\b|\\!/iu;
 // One fixed, non-destructive CHECK extension for the existing shared
@@ -35,6 +48,8 @@ export function classifyDeltaTransaction(bytes) {
     throw Error('VALID_UTF8_SQL_REQUIRED');
   if (sha(bytes) === h0EnrollmentTemplateSha256)
     throw Error('H0_ENROLLMENT_COMPANION_REQUIRES_PROTECTED_INSTALLER');
+  if (chunkedProtectedSourceSha256.has(sha(bytes)))
+    throw Error('CHUNKED_OPENING_REQUIRES_PROTECTED_SOURCE_INSTALLER');
   const classified =
     sha(bytes) === waterGrantScopeUpgradeSha256
       ? sql.replace(waterGrantScopeKeyReplacement, '')
@@ -90,6 +105,8 @@ export function createUnapprovedSchemaDeltaPlan(candidate, sources) {
   for (const p of selected) {
     if (p.path === h0EnrollmentTemplatePath)
       throw Error('H0_ENROLLMENT_COMPANION_REQUIRES_PROTECTED_INSTALLER');
+    if (chunkedProtectedPath.test(p.path))
+      throw Error('CHUNKED_OPENING_REQUIRES_PROTECTED_SOURCE_INSTALLER');
     if (
       !id.test(p.id.replaceAll('-', '_')) ||
       p.path !== `database/proposals/${p.id}.sql` ||

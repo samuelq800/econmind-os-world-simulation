@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./chunked-opening-seed-reader": {
+      "types": "./dist/persistence/read-chunked-opening-seed.d.ts",
+      "default": "./dist/persistence/read-chunked-opening-seed.js"
+    },
     "./isolated-rent-recovery": {
       "types": "./dist/preparation/isolated-rent-recovery-main.d.ts",
       "default": "./dist/preparation/isolated-rent-recovery-main.js"
