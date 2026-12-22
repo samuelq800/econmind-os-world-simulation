@@ -1,0 +1,43 @@
+name: Continuous additional domain review (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/continuous-additional-domain-review.yml'
+      - 'database/proposals/continuous-owner/additional-*.sql'
+      - 'database/proposals/continuous-owner/*-due-publication-link.sql'
+      - 'apps/world-api/src/runtime/registered-continuous-*.ts'
+      - 'tests/support/continuous-*-pglite.mjs'
+      - 'tests/support/continuous-additional-due-publisher.mjs'
+permissions:
+  contents: read
+jobs:
+  isolated-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile
+      - name: Compile actual Core, Worker and API
+        run: |
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api typecheck
+      - name: Isolated source links and shared schedule regression (no credentials)
+        run: |
+          node tests/support/continuous-social-match-due-pglite.mjs
+          node tests/support/continuous-industry-wage-due-pglite.mjs
+          node tests/support/continuous-additional-due-reader-pglite.mjs
+          node tests/support/continuous-additional-domain-coverage-pglite.mjs
+          node tests/support/continuous-additional-schedule-pglite.mjs
+          node tests/support/continuous-additional-due-publisher.mjs
