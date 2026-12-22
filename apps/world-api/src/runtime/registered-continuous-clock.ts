@@ -154,15 +154,29 @@ export function createRegisteredContinuousDueStage(input: {
       !Number.isSafeInteger(input.checkInMs)||input.checkInMs<1||input.checkInMs>5000)
     throw Error('CONTINUOUS_DUE_SCOPE_REQUIRED');
   return async ({head,due}: {head:Head;due:ReturnType<typeof pendingDueSimulationEventsInOrder>}):Promise<StageResult>=>{
-    if(due.length&&input.publishDomainDue)await input.publishDomainDue(head);
-    const r=await input.database.query<{d:unknown}>(
-      'select world_v2.process_continuous_due_head($1,$2,$3,$4) d',
-      [input.worldId,input.registrationRef,head.revision,head.factSha256],
-    );
-    if(r.rows.length!==1)throw Error('CONTINUOUS_DUE_CARDINALITY');
-    const d=r.rows[0]!.d as Record<string,unknown>|null;
-    if(!d||!['HOLD','BACKLOG','CURRENT'].includes(String(d.state)))
-      throw Error('CONTINUOUS_DUE_UNKNOWN_OUTCOME');
+    const process=async()=>{
+      const r=await input.database.query<{d:unknown}>(
+        'select world_v2.process_continuous_due_head($1,$2,$3,$4) d',
+        [input.worldId,input.registrationRef,head.revision,head.factSha256],
+      );
+      if(r.rows.length!==1)throw Error('CONTINUOUS_DUE_CARDINALITY');
+      const d=r.rows[0]!.d as Record<string,unknown>|null;
+      if(!d||!['HOLD','BACKLOG','CURRENT'].includes(String(d.state)))
+        throw Error('CONTINUOUS_DUE_UNKNOWN_OUTCOME');
+      if(d.needsPublication!==undefined&&
+         (d.needsPublication!==true||d.state!=='HOLD'||d.completedDueKey!==undefined||!due.length))
+        throw Error('CONTINUOUS_DUE_PUBLICATION_REQUEST_INVALID');
+      return d;
+    };
+    // Read the durable link/receipt first. A committed rent increments its paid
+    // frontier, so reading a *new* rent candidate before acknowledging the old
+    // FINAL would falsely fail. Only an explicit absent-publication result may
+    // invoke the actual source; never retry a publisher on an existing link.
+    let d=await process();
+    if(d.needsPublication===true&&input.publishDomainDue){
+      await input.publishDomainDue(head);
+      d=await process();
+    }
     if(d.completedDueKey!==undefined){
       const event=due[0];
       if(!event||typeof d.completedDueKey!=='string'||!hash.test(d.completedDueKey)||d.state!=='HOLD')
