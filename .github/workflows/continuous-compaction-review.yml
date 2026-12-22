@@ -10,7 +10,7 @@ on:
       - 'tests/support/continuous-schedule-compaction-pglite.mjs'
       - 'tests/support/continuous-direct-worker-role-pg17.mjs'
       - 'tests/support/continuous-pinned-worker-pg17.mjs'
-      - 'tests/support/registered-preopen-pg17.cjs'
+      - 'tests/support/continuous-preopen-bridge-pg17.mjs'
       - 'tests/support/continuous-consumer-recovery-pg17.mjs'
       - 'tests/support/continuous-due-publication-order.mjs'
       - 'apps/world-api/src/runtime/registered-continuous-clock.ts'
@@ -92,4 +92,4 @@ jobs:
             if docker exec "$container" pg_isready -h 127.0.0.1 -p 55484 -U supabase_admin; then break; fi
             sleep 1
           done
-          CONTINUOUS_PREOPEN_BRIDGE_TEST=1 PREOPEN_FIXTURE_JSONL="$RUNNER_TEMP/preopen-fixture.jsonl" FIXTURE_PORT=55484 node tests/support/registered-preopen-pg17.cjs
+          CONTINUOUS_PREOPEN_BRIDGE_TEST=1 PREOPEN_FIXTURE_JSONL="$RUNNER_TEMP/preopen-fixture.jsonl" FIXTURE_PORT=55484 node tests/support/continuous-preopen-bridge-pg17.mjs
