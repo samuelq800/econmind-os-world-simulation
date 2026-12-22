@@ -54,3 +54,43 @@ not the continuous simulated-time advancement/automatic due-event scheduler.
 The previous MANUAL_FINITE worker still has a fixed cutoff; ongoing advancing
 clock integration must be reviewed and attached before adopting the binding.
 No binding, SQL, clock start, or production operation is performed by this PR.
+
+## CONTINUOUS handoff (required; not installed)
+
+Main #255 provides a resident loop, and #262 provides a separate PREOPEN owner
+that refuses any MANUAL_FINITE registration, nonzero head, business commands,
+seats, and any replacement PID. Those are intentional safety constraints;
+neither permits a RUNNING consumer. This version removes the MANUAL_FINITE
+readiness dependency. The production start stays HOLD until a separately
+reviewed actual CONTINUOUS executor installs the private owner contract:
+
+`world_v2.season1_continuous_execution_authority(world, registration, operation, lock) -> jsonb`
+
+The owner must verify real live role/PID, source binding, opening proof, actual
+registration/lease/fence and revision, and the bound Core clock and sole due
+consumer, retaining their locks when `lock=true`. Return exact worldId,
+registrationRef, registrationSha256, holderId, fencingToken (text), controlRevision
+(text), validFrom, validUntil, mode, intake, startReceiptId, activeFrom and
+consumerBound/clockWriterBound/restartSafe booleans based only on **real owner
+observations**, never HTTP inputs or a manually asserted ready value. Operations:
+PRESTART and START while closed/prestart, READ_CLOCK and ADVANCE_CLOCK on the
+actual registered role. An authorized successor must preserve the immutable
+startReceiptId; activeFrom must prove uninterrupted active coverage of the
+prior checkpoint, otherwise advancement rejects rather than silently counting a
+gap. Existing owner release must bind a genuinely authorized successor, not
+reuse #262's live-session ticket. Do not grant this function to browser roles.
+
+The review SQL `season1-runtime-clock-continuous.sql` adds bounded persistent
+checkpoint bytes and compact, immutable advance facts. Clock time comes only
+from database time at 10 ticks/ms (Core v1), with predecessor revision/hash CAS,
+exact start lineage and active fence. A restart cannot create a new start
+receipt. The actual Core resident clock port validates its independent persisted
+readback and deterministic Core state, and invokes only a separately bound
+stable-key due-work adapter. Pending work stays pending on clock advancement.
+One port invocation cannot retry an ambiguous write.
+
+The actual CONTINUOUS owner/lease handoff, stable-key due-stage adapter,
+post-settlement scheduler completion and real production business consumer
+remain unbound. Do not activate or grant either clock writer/read port until
+those are reviewed. PREOPEN cannot inherit that authorization. This is a
+restart-safe mechanics candidate, not a runnable live continuous season.

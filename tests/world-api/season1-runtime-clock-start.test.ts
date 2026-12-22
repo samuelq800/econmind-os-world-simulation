@@ -98,11 +98,7 @@ create table public.season1_world_launch_check(season_code text,world_id text,ca
         [permit, world, fp],
       );
       await db.query(
-        "insert into world_v2.world_command_execution_registration values($1,'registration',$2,'worker',$3,$4,$5,'consumer',now()-interval '1 hour',now()+interval '1 hour')",
-        [world, sha(reg), admission, fp, reg],
-      );
-      await db.query(
-        "insert into world_v2.world_writer_lease values($1,'worker',1,now()-interval '1 hour',now()-interval '1 minute',now()+interval '1 hour')",
+        "insert into world_v2.world_writer_lease values($1,'WORKER',1,now()-interval '1 hour',now()-interval '1 minute',now()+interval '1 hour')",
         [world],
       );
       for (const [c, s] of cap)
@@ -115,7 +111,7 @@ create table public.season1_world_launch_check(season_code text,world_id text,ca
         [world, candidate, 'd'.repeat(64)],
       );
       await db.query(
-        "insert into private.season1_runtime_clock_binding values($1,$2,'registration',$3,$4,'worker',1,$5,'DUAL_BATCH',$6,$7,$8,$9)",
+        "insert into private.season1_runtime_clock_binding values($1,$2,'registration',$3,$4,'WORKER',1,$5,'DUAL_BATCH',$6,$7,$8,$9)",
         [
           world,
           fp,
@@ -131,6 +127,19 @@ create table public.season1_world_launch_check(season_code text,world_id text,ca
       await db.exec(
         "set role authenticated;select set_config('fixture.uid','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',false)",
       );
+      expect(await status()).toEqual({ status: 'hold', readinessVersion: null });
+      await db.exec('reset role');
+      await db.exec(`
+create function world_v2.season1_continuous_execution_authority(text,text,text,boolean)
+returns jsonb language sql as $$
+  select jsonb_build_object('worldId',$1,'registrationRef',$2,'registrationSha256',
+    encode(sha256(convert_to('{"simTime":"0"}','UTF8')),'hex'),'holderId','WORKER',
+    'fencingToken','1','controlRevision','1','validFrom',now()-interval '1 hour',
+    'validUntil',now()+interval '1 hour','consumerBound',true,'clockWriterBound',true,
+    'restartSafe',true,'mode','PREOPEN','intake','CLOSED','startReceiptId',null)
+$$;
+`);
+      await db.exec("set role authenticated;select set_config('fixture.uid','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',false)");
       const current = await status();
       expect(current.status).toBe('ready');
       const version = current.readinessVersion;

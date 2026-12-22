@@ -4,6 +4,10 @@ import { describe, it, expect } from 'vitest';
 import { CAPTAIN_POLITICAL_CAPITAL_COMMAND } from '@econmind/core';
 import { createPostwarCaptainConnection } from '../../apps/world-api/src/runtime/postwar-captain-connection.js';
 import { runRegisteredConsumer } from '../../apps/world-api/src/runtime/registered-consumer-runner.js';
+import {
+  parseRegisteredNodeArguments,
+  registeredPreopenHttpGate,
+} from '../../apps/world-api/src/runtime/registered-node-arguments.js';
 import { createOfficeCommandClient } from '../../apps/world-web/src/office-command/client.js';
 import { officeCommandFixture } from '../world-web/office-command-fixture.js';
 import { startApiRuntime } from '../../apps/world-api/src/runtime.js';
@@ -113,6 +117,103 @@ function ports() {
   return { finance, social, calls, stops };
 }
 describe('fixed dual-office standard Node entry', () => {
+  it('requires an exclusive explicit PREOPEN HTTP action and closed lobby flags', () => {
+    const path = '/run/econmind/node.json';
+    const action = parseRegisteredNodeArguments([
+      path,
+      '--preopen-http',
+    ]).action;
+    expect(action).toEqual({ kind: 'PREOPEN_HTTP' });
+    expect(registeredPreopenHttpGate(action, {})?.()).toBe(true);
+    expect(
+      registeredPreopenHttpGate(action, {
+        WORLD_LOBBY_API_ENABLED: 'false',
+        WORLD_LOBBY_COUNTRY_NAVIGATION_ENABLED: 'false',
+      })?.(),
+    ).toBe(true);
+    expect(
+      registeredPreopenHttpGate(
+        parseRegisteredNodeArguments([path]).action,
+        {},
+      ),
+    ).toBeUndefined();
+    for (const key of [
+      'WORLD_LOBBY_API_ENABLED',
+      'WORLD_LOBBY_COUNTRY_NAVIGATION_ENABLED',
+    ]) {
+      for (const value of ['true', 'unexpected'])
+        expect(() =>
+          registeredPreopenHttpGate(action, { [key]: value }),
+        ).toThrow('REGISTERED_PREOPEN_LOBBY_MUST_BE_CLOSED');
+    }
+    for (const extra of [
+      '--consume',
+      '--consume-resident',
+      '--publish-launch-check',
+    ])
+      expect(() =>
+        parseRegisteredNodeArguments([path, '--preopen-http', extra]),
+      ).toThrow();
+  });
+
+  it.each([true, false])(
+    'keeps PREOPEN health and original recovery while refusing every new command before dispatch (Social installed: %s)',
+    async (socialInstalled) => {
+      const p = ports();
+      const action = parseRegisteredNodeArguments([
+        '/run/econmind/node.json',
+        '--preopen-http',
+      ]).action;
+      const api = await startApiRuntime(
+        { environment: 'ci', host: '127.0.0.1', port: 0, shutdownGraceMs: 50 },
+        {
+          postwarFinanceConnection: p.finance,
+          ...(socialInstalled ? { postwarSocialConnection: p.social } : {}),
+          commandRecoveryRequired: registeredPreopenHttpGate(action, {})!,
+        },
+      );
+      try {
+        expect((await fetch(api.origin + '/healthz')).status).toBe(200);
+        const post = (path: string, value: unknown) =>
+          fetch(api.origin + path, {
+            method: 'POST',
+            headers: {
+              origin,
+              'content-type': 'application/json',
+              authorization: 'Bearer TEST_ONLY_OPAQUE',
+            },
+            body: JSON.stringify(value),
+          });
+        const offices = [
+          ['FINANCE', financeType],
+          ...(socialInstalled ? [['SOCIAL', socialType]] : []),
+        ];
+        for (const [office, type] of offices) {
+          const dto = envelope(office, type);
+          const refused = await post('/v1/office-command', dto);
+          expect(refused.status).toBe(503);
+          expect(await refused.json()).toMatchObject({
+            error: { code: 'SOURCE_RUNTIME_UNAVAILABLE', retryable: false },
+            state: { status: 'REJECTED', submitted: false, queued: false },
+          });
+          const original = await post('/v1/command-recovery', recovery(dto));
+          expect(original.status).toBe(503);
+          expect(await original.json()).toMatchObject({
+            error: { code: 'FIXTURE_' + office },
+          });
+        }
+        expect(p.calls.map((c) => [c.office, c.operation])).toEqual(
+          offices.map(([office]) => [office, 'recovery']),
+        );
+        expect((await post('/v1/preopen-write-not-installed', {})).status).toBe(
+          405,
+        );
+      } finally {
+        await api.shutdown();
+      }
+    },
+  );
+
   it('dispatches Captain commands and recovery exactly once, rejects cross-family selectors, and drains its borrower before pool owners', async () => {
     const p = ports();
     const captain = {

@@ -50,13 +50,50 @@ for each row execute function world_v2.reject_authoritative_history_mutation();
 create trigger season1_start_no_truncate before truncate on private.season1_runtime_clock_start
 for each statement execute function world_v2.reject_authoritative_history_mutation();
 
-create function private.season1_runtime_ready_version()
+-- Exact contract owned by the future CONTINUOUS host. No implementation is
+-- supplied by PREOPEN, MANUAL_FINITE, an OS decision or an authenticated user.
+-- The provider must verify its live dedicated writer, immutable registration,
+-- B handoff, fencing, current authority, independent originals, and retain
+-- its locks for START/ADVANCE. No grant to the browser.
+create function private.season1_continuous_owner(p_world text,p_registration text,p_operation text,p_lock boolean)
+returns jsonb language plpgsql volatile security definer set search_path='' as $fn$
+declare a jsonb;
+begin
+  if to_regprocedure('world_v2.season1_continuous_execution_authority(text,text,text,boolean)') is null
+    then return null; end if;
+  execute 'select world_v2.season1_continuous_execution_authority($1,$2,$3,$4)'
+    into a using p_world,p_registration,p_operation,p_lock;
+  if jsonb_typeof(a) is distinct from 'object'
+    or a->>'worldId' is distinct from p_world
+    or a->>'registrationRef' is distinct from p_registration
+    or coalesce(a->>'registrationSha256','') !~ '^[a-f0-9]{64}$'
+    or coalesce(a->>'holderId','') !~ '^[A-Z][A-Z0-9_-]{0,255}$'
+    or coalesce(a->>'fencingToken','') !~ '^[1-9][0-9]{0,18}$'
+    or coalesce(a->>'controlRevision','') !~ '^(0|[1-9][0-9]{0,18})$'
+    or (a->>'validFrom')::timestamptz > clock_timestamp()
+    or (a->>'validUntil')::timestamptz <= clock_timestamp()
+    or a->>'validFrom' is null or a->>'validUntil' is null
+    or a->'consumerBound' is distinct from 'true'::jsonb
+    or a->'clockWriterBound' is distinct from 'true'::jsonb
+    or a->'restartSafe' is distinct from 'true'::jsonb
+    or coalesce(a->>'mode','') not in ('PREOPEN','RUNNING')
+    then return null; end if;
+  return a;
+exception when undefined_function or undefined_table or invalid_text_representation or datetime_field_overflow then return null;
+end $fn$;
+revoke all on function private.season1_continuous_owner(text,text,text,boolean) from public,anon,authenticated,service_role;
+
+create function private.season1_runtime_ready_version(p_lock boolean default false)
 returns text language plpgsql volatile security definer set search_path='' as $fn$
-declare b private.season1_runtime_clock_binding%rowtype; h record; a record; r record; l record; c public.season1_world_launch_check%rowtype;
+declare b private.season1_runtime_clock_binding%rowtype; h record; a record; r jsonb; l record; c public.season1_world_launch_check%rowtype;
         cap_count bigint; cap_digest text; import_batch text;
 begin
   select * into b from private.season1_runtime_clock_binding;
   if not found then return null; end if;
+  r:=private.season1_continuous_owner(b.world_id,b.registration_ref,case when p_lock then 'START' else 'PRESTART' end,p_lock);
+  if r is null or r->>'mode' is distinct from 'PREOPEN' or r->>'intake' is distinct from 'CLOSED'
+    or r->>'registrationSha256' is distinct from b.registration_sha256 or r->>'holderId' is distinct from b.worker_id
+    or r->>'fencingToken' is distinct from b.fence::text or r->>'startReceiptId' is not null then return null; end if;
   select * into h from world_v2.world_head where world_id=b.world_id;
   if not found or h.world_version<>0 or h.event_sequence<>0 then return null; end if;
   if exists(select 1 from world_v2.command_submission where world_id=b.world_id)
@@ -77,14 +114,9 @@ begin
       and a.admitted_at_real>=p.valid_from and a.admitted_at_real<p.valid_until
       and not exists(select 1 from world_v2.runtime_admission_publication_revocation x where x.authorization_id=p.authorization_id)
   ) then return null; end if;
-  select * into r from world_v2.world_command_execution_registration where world_id=b.world_id
-    and registration_ref=b.registration_ref and registration_sha256=b.registration_sha256
-    and worker_id=b.worker_id and admission_ref=b.admission_ref and seed_fingerprint=b.seed_fingerprint;
-  if not found or r.valid_from>clock_timestamp() or r.valid_until<=clock_timestamp()
-    or r.registration_sha256<>encode(sha256(convert_to(r.registration_text,'UTF8')),'hex')
-    or r.registration_text::jsonb->>'simTime' is distinct from '0'
-    or exists(select 1 from world_v2.world_command_execution_revocation where registration_ref=b.registration_ref)
-    then return null; end if;
+  -- PREOPEN #262 and MANUAL_FINITE are mutually exclusive; reject the
+  -- old path outright. The real CONTINUOUS owner is bound above.
+  if exists(select 1 from world_v2.world_command_execution_registration where world_id=b.world_id) then return null; end if;
   select * into l from world_v2.world_writer_lease where world_id=b.world_id
     and holder_id=b.worker_id and fencing_token=b.fence;
   if not found or l.lease_expires_at_real<=clock_timestamp() or l.renewed_at_real<=l.acquired_at_real then return null; end if;
@@ -97,12 +129,12 @@ begin
   select * into c from public.season1_world_launch_check where season_code='season-1' and world_id=b.world_id and candidate_sha256=b.candidate_sha256;
   if not found or not (c.database_connected and c.opening_verified and c.runtime_authorized)
       or c.checked_at<=clock_timestamp()-interval '10 minutes' then return null; end if;
-  return encode(sha256(convert_to(jsonb_build_array(b.world_id,b.seed_fingerprint,b.admission_ref,b.registration_ref,b.registration_sha256,b.worker_id,b.fence,b.candidate_sha256,c.evidence_sha256,c.checked_at,b.opening_batch_id,b.independent_readback_sha256,b.capacity_sha256,encode(sha256(convert_to(b.preopen_scheduler,'UTF8')),'hex'),encode(sha256(convert_to(b.running_scheduler,'UTF8')),'hex'))::text,'UTF8')),'hex');
+  return encode(sha256(convert_to(jsonb_build_array(b.world_id,b.seed_fingerprint,b.admission_ref,b.registration_ref,b.registration_sha256,b.worker_id,b.fence,r->>'controlRevision',b.candidate_sha256,c.evidence_sha256,c.checked_at,b.opening_batch_id,b.independent_readback_sha256,b.capacity_sha256,encode(sha256(convert_to(b.preopen_scheduler,'UTF8')),'hex'),encode(sha256(convert_to(b.running_scheduler,'UTF8')),'hex'))::text,'UTF8')),'hex');
 exception when undefined_table or undefined_column then
   -- An incomplete deployment is HOLD, not a synthetic ready response.
   return null;
 end $fn$;
-revoke all on function private.season1_runtime_ready_version() from public,anon,authenticated,service_role;
+revoke all on function private.season1_runtime_ready_version(boolean) from public,anon,authenticated,service_role;
 
 create function private.season1_runtime_started_status()
 returns jsonb language sql stable security definer set search_path='' as $fn$
@@ -145,20 +177,11 @@ begin
       then raise exception 'Season already started with another request' using errcode='23505'; end if;
     return private.season1_runtime_started_status();
   end if;
-  -- Match the existing host lock order (world head before registration).
-  -- Row locks cover current identities/fence; SHARE on append-only revocation
-  -- tables prevents a concurrent revoke from passing between check/commit.
-  perform 1 from world_v2.world_head where world_id=b.world_id for update;
-  perform 1 from world_v2.world_command_execution_registration where registration_ref=b.registration_ref for share;
-  perform 1 from world_v2.world_writer_lease where world_id=b.world_id for share;
-  perform 1 from world_v2.runtime_admission_publication_permit where 'ADMISSION_'||upper(authorization_sha256)=b.admission_ref for share;
-  perform 1 from public.season1_world_launch_check where season_code='season-1' for share;
-  lock table world_v2.world_command_execution_revocation,world_v2.runtime_admission_publication_revocation,
-    world_v2.finance_budget_capacity_revocation,world_v2.runtime_read_seat in share mode;
+  -- The dedicated owner owns registration/lease/admission lock ordering;
+  -- do not acquire MANUAL_FINITE registration locks or reuse a PREOPEN port.
   lock table public.profiles,private.superme_platform_admins in share mode;
-  -- Authorization and the readiness CAS are rechecked inside the same tx.
   perform public.require_season1_world_launch_admin();
-  authoritative_version:=private.season1_runtime_ready_version();
+  authoritative_version:=private.season1_runtime_ready_version(true);
   if authoritative_version is null or authoritative_version<>p_readiness_version then
     raise exception 'Current readiness changed' using errcode='23505';
   end if;
@@ -181,17 +204,15 @@ grant execute on function public.start_world_season1_runtime(text,text) to authe
 -- until the exact registered-host deployment attaches it.
 create function world_v2.read_season1_runtime_clock(p_world text,p_registration_ref text)
 returns table(scheduler_bytes text,scheduler_sha256 text,anchor_real text,receipt_id text,receipt_sha256 text)
-language plpgsql stable security definer set search_path='' as $fn$
+language plpgsql volatile security definer set search_path='' as $fn$
+declare a jsonb;
 begin
-  if not exists(select 1 from world_v2.world_command_execution_registration r join world_v2.world_writer_lease l using(world_id)
-    where r.world_id=p_world and r.registration_ref=p_registration_ref and r.consumer_role=session_user
-      and l.holder_id=r.worker_id and l.lease_expires_at_real>clock_timestamp()
-      and r.valid_from<=clock_timestamp() and r.valid_until>clock_timestamp()
-      and not exists(select 1 from world_v2.world_command_execution_revocation x where x.registration_ref=r.registration_ref))
-    then raise exception 'Registered consumer required' using errcode='42501'; end if;
+  a:=private.season1_continuous_owner(p_world,p_registration_ref,'READ_CLOCK',false);
+  if a is null
+    then raise exception 'Registered continuous consumer required' using errcode='42501'; end if;
   return query select s.scheduler_bytes,s.scheduler_sha256,to_char(s.anchor_real at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),s.receipt_id,s.receipt_sha256
     from private.season1_runtime_clock_start s join private.season1_runtime_clock_binding b using(world_id)
-    where s.world_id=p_world and b.registration_ref=p_registration_ref;
+    where s.world_id=p_world and a->>'mode'='RUNNING' and s.receipt_id=a->>'startReceiptId';
 end $fn$;
 revoke all on function world_v2.read_season1_runtime_clock(text,text) from public,anon,authenticated,service_role;
 commit;

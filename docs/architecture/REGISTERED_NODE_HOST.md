@@ -55,6 +55,18 @@ matching World/seed/admission/worker, bounded validity and revocation checks.
 Its current simulation time comes from that registration, not wall time or an
 operator-provided callback. Transactions hold and recheck the control record.
 
+For a PREOPEN HTTP host, explicitly append `--preopen-http` after the
+absolute configuration path. This mutually exclusive action never invokes the
+consumer, publication, renewal, or clock paths. It continuously closes new
+Office command intake using the existing definitive source-unavailable
+rejection; original receipt recovery and the ordinary read/health paths retain
+their existing authorization. It rejects enabled lobby or country-navigation
+configuration. This action does **not** create an execution registration,
+first lease, continuous host binding, or start permission. All actual startup
+admission and service prerequisites still apply. The existing health recovery
+label reflects a closed intake, not a successful launch. Never enable it with
+an example configuration or use its health response as admission evidence.
+
 Default process startup leaves the consumer unstarted. A separately controlled
 server integration may call the returned service's `consumer.consumeOnce()` for
 one finite step. Formal consumers remain `PREPARED` between such steps and
