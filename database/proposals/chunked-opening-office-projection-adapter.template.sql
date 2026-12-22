@@ -188,6 +188,22 @@ END $guard$;
 -- Materialize only the bounded extension of the independently reviewed
 -- existing publisher. Keep its exact INLINE body and final native JSONB
 -- hashing/pagination in place; the original body is not stored in this proposal.
+-- The actual protected postgres installer is BYPASSRLS/CREATEROLE, not
+-- superuser. Its sole original owner edge is ADMIN only. Install with one
+-- exact separate temporary SET edge; do not change the original grant.
+DO $projection_owner_baseline$ DECLARE owner_oid oid:='world_v2_postwar_projection_owner'::regrole; BEGIN
+ IF session_user<>'postgres' OR current_user<>session_user OR current_setting('role')<>'none'
+ OR NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='postgres' AND rolcreaterole AND rolbypassrls AND NOT rolsuper)
+ OR (SELECT count(*) FROM pg_auth_members WHERE roleid=owner_oid AND member='postgres'::regrole)<>1
+ OR NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE roleid=owner_oid AND member='postgres'::regrole AND grantor='supabase_admin'::regrole AND admin_option AND NOT inherit_option AND NOT set_option)
+ OR pg_has_role('postgres',owner_oid,'SET') OR pg_has_role('postgres',owner_oid,'USAGE')
+ OR has_schema_privilege(owner_oid,'world_v2','CREATE')
+ OR (SELECT relowner FROM pg_class WHERE oid=to_regclass('world_v2.postwar_office_projection_document')) IS DISTINCT FROM owner_oid
+ THEN RAISE EXCEPTION 'POSTWAR_CAPSULE_OWNER_BASELINE_REQUIRED';END IF;
+END $projection_owner_baseline$;
+GRANT world_v2_postwar_projection_owner TO postgres WITH ADMIN FALSE,INHERIT FALSE,SET TRUE GRANTED BY postgres;
+GRANT CREATE ON SCHEMA world_v2 TO world_v2_postwar_projection_owner;
+SET LOCAL ROLE world_v2_postwar_projection_owner;
 DO $adapt$ DECLARE p record; definition text; replacement text; old_body text;
  decl text:='existing world_v2.postwar_office_projection_document%rowtype;';
  opening text:=' root:=s.canonical_payload::jsonb;seed_sha:=';
@@ -244,6 +260,7 @@ $bounded$||opening);
 $bounded$||ending);
  EXECUTE replace(definition,old_body,replacement);
 END $adapt$;
+RESET ROLE;
 
 -- Replace only the reviewed projection preactivation trigger, after the
 -- bounded publisher and schema above are present. Finance/Social remain shut.
@@ -312,7 +329,19 @@ REVOKE ALL ON FUNCTION world_v2.guard_verified_chunked_projection_document() FRO
 GRANT EXECUTE ON FUNCTION world_v2.guard_verified_chunked_projection_document() TO world_v2_postwar_projection_owner;
 -- Only this exact projection trigger is replaced. Other legacy publication
 -- guards (Finance/Social) remain active and fail closed.
+SET LOCAL ROLE world_v2_postwar_projection_owner;
 DROP TRIGGER aa_chunked_projection_preactivation_guard ON world_v2.postwar_office_projection_document;
 CREATE TRIGGER aa_chunked_projection_preactivation_guard
  BEFORE INSERT ON world_v2.postwar_office_projection_document FOR EACH ROW
  EXECUTE FUNCTION world_v2.guard_verified_chunked_projection_document();
+
+RESET ROLE;
+REVOKE CREATE ON SCHEMA world_v2 FROM world_v2_postwar_projection_owner;
+REVOKE world_v2_postwar_projection_owner FROM postgres GRANTED BY postgres;
+DO $projection_owner_restored$ DECLARE owner_oid oid:='world_v2_postwar_projection_owner'::regrole; BEGIN
+ IF (SELECT count(*) FROM pg_auth_members WHERE roleid=owner_oid AND member='postgres'::regrole)<>1
+ OR NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE roleid=owner_oid AND member='postgres'::regrole AND grantor='supabase_admin'::regrole AND admin_option AND NOT inherit_option AND NOT set_option)
+ OR pg_has_role('postgres',owner_oid,'SET') OR pg_has_role('postgres',owner_oid,'USAGE')
+ OR has_schema_privilege(owner_oid,'world_v2','CREATE')
+ THEN RAISE EXCEPTION 'POSTWAR_CAPSULE_OWNER_ACL_NOT_RESTORED';END IF;
+END $projection_owner_restored$;
