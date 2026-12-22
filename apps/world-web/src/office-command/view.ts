@@ -1259,14 +1259,50 @@ export function installOfficeCommand(
       notify();
       return controller.getState().status;
     },
-    async openCurrentPage(): Promise<boolean> {
+    async openCurrentPage(
+      offerFxReceipt?: (
+        read: () => Promise<'COMMITTED' | 'REJECTED' | null>,
+      ) => void,
+    ): Promise<boolean> {
       sync();
-      const owner = controller;
-      if (!dialog || !playerBinding || !owner.getState().canRead) return false;
+      const owner = controller,
+        lifetime = generation,
+        surface = dialog;
+      if (!surface || !playerBinding || !owner.getState().canRead) return false;
       tabRecovery = createFxTabRecovery(host, playerBinding.read);
-      if (!dialog.open) dialog.showModal();
+      if (!surface.open) surface.showModal();
       await owner.refresh();
       const state = owner.getState();
+      const earlier = tabRecovery?.original();
+      // No current balances means no workspace. A live seat may separately query
+      // its saved original through the existing authenticated, read-only path.
+      if (
+        offerFxReceipt &&
+        earlier &&
+        active(owner, lifetime, surface) &&
+        state.status === 'UNAVAILABLE' &&
+        state.code === 'CURRENT_FINANCIAL_UNAVAILABLE' &&
+        !state.currentHead &&
+        state.canRestoreOriginal &&
+        !state.intent
+      ) {
+        offerFxReceipt(async () => {
+          if (
+            !active(owner, lifetime, surface) ||
+            tabRecovery?.original() !== earlier ||
+            !owner.restoreOriginalForRecovery(earlier)
+          )
+            return null;
+          await owner.recoverOriginal();
+          if (!active(owner, lifetime, surface)) return null;
+          const receipt = owner.getState().receipt;
+          return receipt?.commandId === earlier.request.commandId &&
+            receipt.idempotencyKey === earlier.request.idempotencyKey &&
+            receipt.outcome !== 'AUTHORIZATION_REVOKED'
+            ? receipt.outcome
+            : null;
+        });
+      }
       return (
         owner === controller &&
         dialog?.open === true &&

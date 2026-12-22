@@ -1,6 +1,7 @@
 /** Actual shipped client/controller/form with TEST_ONLY wire and DOM. No
  * quote publication, monetary execution, DB or browser acceptance is claimed. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { installOfficeCommand } from '../../apps/world-web/src/office-command/view.js';
 import { createFxTabRecovery } from '../../apps/world-web/src/finance-fx/tab-recovery.js';
 import {
   buildTreasuryFxRequest,
@@ -39,6 +40,7 @@ function fixture() {
     },
   };
   let head = '7',
+    ledgerUnavailable = false,
     missing = false,
     foreign = false,
     unknown = true;
@@ -66,6 +68,16 @@ function fixture() {
     calls.push({ path, body });
     if (path === '/v1/postwar-office-runtime') {
       const isQuote = body.dataset === 'day-one-fx-quotes';
+      if (body.dataset === 'ledger-balances' && ledgerUnavailable)
+        return Response.json(
+          {
+            schemaVersion: POSTWAR_RUNTIME_SCHEMA,
+            requestId: body.requestId,
+            ok: false,
+            error: { code: 'CURRENT_FINANCIAL_UNAVAILABLE', retryable: true },
+          },
+          { status: 503 },
+        );
       if (isQuote && missing)
         return Response.json(
           {
@@ -224,6 +236,10 @@ function fixture() {
     });
   return {
     create,
+    fetcher,
+    setLedgerUnavailable() {
+      ledgerUnavailable = true;
+    },
     binding,
     calls,
     quote,
@@ -464,5 +480,78 @@ it('keeps one scoped tab recovery reference for a confirmed FX with a lost intak
   } finally {
     c.disconnect();
     fresh.disconnect();
+  }
+});
+
+// TEST_ONLY transport and DOM. No server or money movement.
+it('recovers the same tab FX FINAL while the current ledger is unavailable, without opening or submitting', async () => {
+  vi.stubGlobal(
+    'MutationObserver',
+    class {
+      observe() {}
+    },
+  );
+  const f = fixture(),
+    prior = f.create();
+  const doc = new HostDocument('finance'),
+    cache = new Map<string, string>();
+  doc.root.dataset.country = '02';
+  const host = {
+    addEventListener() {},
+    sessionStorage: {
+      setItem(k: string, v: string) {
+        cache.set(k, v);
+      },
+      getItem: (k: string) => cache.get(k) ?? null,
+      removeItem(k: string) {
+        cache.delete(k);
+      },
+    },
+  } as unknown as Window;
+  const ui = installOfficeCommand(doc as unknown as Document, host, (b, view) =>
+    createOfficeCommandController(b, view, {
+      fetcher: f.fetcher,
+      requestId: () => requestId,
+    }),
+  );
+  try {
+    await prior.refresh();
+    expect(prior.stageTreasuryFx(draft)).toBe(true);
+    const original = prior.getState().intent!;
+    createFxTabRecovery(host, f.binding.read)!.remember(original);
+    f.setLedgerUnavailable();
+    ui.connect(f.binding);
+    const offer = vi.fn<(read: () => Promise<string | null>) => void>();
+    expect(await ui.openCurrentPage(offer)).toBe(false);
+    expect(
+      f.calls.filter((x) => x.path === '/v1/command-recovery'),
+    ).toHaveLength(0);
+    expect(offer).toHaveBeenCalledTimes(1);
+    const [read] = offer.mock.calls[0]!;
+    expect(await read()).toBe('COMMITTED');
+    expect(ui.getState()).toMatchObject({
+      status: 'UNAVAILABLE',
+      code: 'CURRENT_FINANCIAL_UNAVAILABLE',
+      runtimePage: null,
+      canStage: false,
+      canConfirm: false,
+      receipt: {
+        commandId: original.request.commandId,
+        idempotencyKey: original.request.idempotencyKey,
+        outcome: 'COMMITTED',
+      },
+    });
+    const recovered = f.calls.filter((x) => x.path === '/v1/command-recovery');
+    expect(recovered).toHaveLength(1);
+    expect(recovered[0]!.body.request).toMatchObject({
+      originalRequest: original,
+    });
+    expect(f.calls.filter((x) => x.path === '/v1/office-command')).toHaveLength(
+      0,
+    );
+  } finally {
+    ui.disconnect();
+    prior.disconnect();
+    vi.unstubAllGlobals();
   }
 });
