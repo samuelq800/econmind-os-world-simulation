@@ -1,7 +1,7 @@
 // Isolated contract test: when an actual durable link or receipt already
 // exists the resident does not reread the now advanced paid frontier.
 import assert from 'node:assert/strict';
-import { createRegisteredContinuousDueStage } from '../../apps/world-api/src/runtime/registered-continuous-clock.ts';
+import { createRegisteredContinuousDueStage } from '../../apps/world-api/dist/runtime/registered-continuous-clock.js';
 const h = { revision: '1', factSha256: 'a'.repeat(64) };
 const due = [{ scheduledEventId: 'BENEFICIAL_RENT_TEST' }];
 const backlog = {
