@@ -48,12 +48,14 @@ async function main() {
     return;
   }
   if (action.kind === 'CONSUME_RESIDENT') {
-    const { runConfiguredRegisteredResident } =
-      await import('./runtime/registered-resident-entry.js');
-    await runConfiguredRegisteredResident(
+    const { runConfiguredContinuousHost } =
+      await import('./runtime/registered-continuous-host-entry.js');
+    await runConfiguredContinuousHost({
+      repositoryRoot: fileURLToPath(new URL('../../../', import.meta.url)),
       configurationPath,
-      consumerStop.signal,
-    );
+      environment: process.env,
+      signal: consumerStop.signal,
+    });
     return;
   }
   if (action.kind === 'ISOLATED_RENT_RECOVERY') {

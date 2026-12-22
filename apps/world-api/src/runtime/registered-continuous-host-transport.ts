@@ -12,6 +12,7 @@ import { connectPreopenPostgres } from './registered-preopen-postgres.js';
 import { createPinnedRegisteredWorker } from './registered-pinned-worker.js';
 import { bindRegisteredContinuousCustodyControl } from './registered-continuous-custody-control.js';
 
+import { holdPreopenDuringPreparation } from './registered-continuous-preopen-keeper.js';
 import { continuousWorkerDirectConfig } from './registered-continuous-host-config.js';
 
 const issuedContinuousHostTransports = new WeakSet<object>();
@@ -133,6 +134,19 @@ export async function openConfiguredContinuousHostTransport(input: {
         throw Error('CONTINUOUS_HOST_CONFIG_CHANGED');
     };
     await verifyConfiguration();
+    const original = preopen;
+    let preparationUsed = false;
+    const prepareWhileHeld = <T>(action: (signal: AbortSignal) => Promise<T>) => {
+      if (preparationUsed || closing)
+        throw Error('CONTINUOUS_HOST_PREPARATION_ALREADY_BOUND');
+      preparationUsed = true;
+      return holdPreopenDuringPreparation({
+        control: original.control,
+        port: original.preopenLease,
+        signal: input.signal,
+        prepare: action,
+      });
+    };
     const transport = Object.freeze({
       projectRef: config.read.auth.projectRef,
       configurationSha256,
@@ -147,6 +161,7 @@ export async function openConfiguredContinuousHostTransport(input: {
       control: custody.control,
       preopenLease: custody.preopenLease,
       verifyConfiguration,
+      prepareWhileHeld,
       isReady: () => !closing && custody!.isReady(),
       close,
     });
