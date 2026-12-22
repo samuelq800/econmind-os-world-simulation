@@ -1,0 +1,62 @@
+name: Native dual admission review (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/native-dual-admission-review.yml'
+      - 'database/proposals/season1-native-dual-admission/**'
+permissions:
+  contents: read
+jobs:
+  isolated-admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile
+      - name: Derive fixture capsules from verified public archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          release=https://github.com/samuelq800/econmind-os-world-simulation/releases/download/archive-season1-opening-20261204
+          curl --fail --silent --show-error --location "$release/EconMind-World-Season1-Opening-20261204.zip" -o "$RUNNER_TEMP/opening.zip"
+          curl --fail --silent --show-error --location "$release/EconMind-World-Season1-490-Production-Import.zip" -o "$RUNNER_TEMP/source.zip"
+          printf '%s  %s\n' 2101f72431484957742d087070dd434b8c78c09ff994e723ca7e61e6ec52ad72 "$RUNNER_TEMP/opening.zip" 8487d82da2ac02099e6e4c7d639bb9bce2d8e1d42b61a96afdd1dd3764aaefed "$RUNNER_TEMP/source.zip" | sha256sum --check --status
+          unzip -p "$RUNNER_TEMP/source.zip" season1-production-simulation.jsonl > "$RUNNER_TEMP/source.jsonl"
+          python3 database/proposals/season1-native-dual-admission/build-capacity-capsules.py "$RUNNER_TEMP/opening.zip" "$RUNNER_TEMP/capsules.json"
+          # Review harness only: the exact candidate CHUNKED schema before #263
+          # merges. No runtime credentials or database target are selected.
+          curl --fail --silent --show-error --location https://raw.githubusercontent.com/samuelq800/econmind-os-world-simulation/2282c38d18cc6276c7fcf429baa721044e23a3d4/database/proposals/chunked-opening-payload-representation.sql -o "$RUNNER_TEMP/chunk-schema.sql"
+      - name: Real PG17 isolated INLINE and CHUNKED admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          for fixture in test test-chunked; do
+            container="admission-fixture-${fixture}"
+            # Synthetic role graph harness only. Bind trust auth to loopback
+            # for fixture roles; production roles/auth are never touched.
+            docker run --rm -d --name "$container" --network host \
+              -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres \
+              -e POSTGRES_PASSWORD=fixture-only-password -e POSTGRES_HOST_AUTH_METHOD=trust \
+              -e 'POSTGRES_INITDB_ARGS=--auth-host=trust --auth-local=trust' postgres:17 \
+              -c cluster_name=econmind_admission_disposable_fixture \
+              -c listen_addresses=127.0.0.1 -p 55483
+            trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+            for i in $(seq 1 60); do
+              if docker exec "$container" pg_isready -h 127.0.0.1 -p 55483 -U supabase_admin >/dev/null; then break; fi
+              sleep 1
+            done
+            FIXTURE_PORT=55483 FIXTURE_JSONL="$RUNNER_TEMP/source.jsonl" FIXTURE_CAPSULES="$RUNNER_TEMP/capsules.json" FIXTURE_CHUNK_SCHEMA="$RUNNER_TEMP/chunk-schema.sql" node "database/proposals/season1-native-dual-admission/${fixture}.mjs"
+            docker stop "$container" >/dev/null
+            trap - EXIT
+          done
