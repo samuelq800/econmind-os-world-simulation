@@ -1,8 +1,11 @@
 // Isolated source/link contract test; no live account or authority.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { PGlite } from '@electric-sql/pglite';
-const db = new PGlite();
+import {
+  installAdditionalOwnerSplices,
+  additionalOwnerFixture,
+} from './continuous-additional-owner-splices-fixture.mjs';
+const db = await additionalOwnerFixture('econmind_social_owner_disposable');
 const world = 'WORLD_FIXTURE',
   fp = 'sha256:' + 'a'.repeat(64),
   finalFp = 'sha256:' + 'b'.repeat(64);
@@ -18,6 +21,7 @@ create table world_v2.social_operating_match_publisher_revocation(grant_ref text
 create table world_v2.social_operating_source_revocation(registration_ref text);
 create table world_v2.social_operating_match_publication(world_id text,plan_command_id text,rule_version text,grant_ref text,command_id text,command_fingerprint text);
 `);
+  await installAdditionalOwnerSplices(db, 'SOCIAL');
   await db.exec(
     await readFile(
       new URL(
@@ -118,7 +122,9 @@ create table world_v2.social_operating_match_publication(world_id text,plan_comm
   assert.equal(await source(event), null);
   assert.equal(await link(event), null);
   console.log(
-    'TEST_ONLY_PGLITE_SOCIAL_COMMITTED_PLAN_EXACT_PUBLICATION_LINK_AND_REVOKE_PASS',
+    'TEST_ONLY_' +
+      (process.env.FIXTURE_PORT ? 'PG17' : 'PGLITE') +
+      '_SOCIAL_COMMITTED_PLAN_EXACT_PUBLICATION_LINK_AND_REVOKE_PASS',
   );
 } finally {
   await db.close();

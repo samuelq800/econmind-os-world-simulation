@@ -53,7 +53,12 @@ export interface RegisteredPreopenLease {
   ): Promise<'COMMITTED' | 'REJECTED' | 'UNKNOWN'>;
   /** Same writer's independently verified atomic START handoff; never called
    * for UNKNOWN. Must bind the exact prior/successor lease and native fact. */
-  confirmHandoff?(prior:PreopenFact,nextOrdinal:string,outcome:'COMMITTED'|'REJECTED',signal:AbortSignal):Promise<boolean>;
+  confirmHandoff?(
+    prior: PreopenFact,
+    nextOrdinal: string,
+    outcome: 'COMMITTED' | 'REJECTED',
+    signal: AbortSignal,
+  ): Promise<boolean>;
 }
 
 function sameAcquisitionState(a: Lease, b: Lease) {
@@ -287,20 +292,28 @@ export function createRegisteredResident(
       if (io.aborted) throw Error('REGISTERED_PREOPEN_IO_INTERRUPTED');
       outcome = 'UNKNOWN';
     }
-    const knownHandoff=async(known:'COMMITTED'|'REJECTED')=>{
-      if(!port.confirmHandoff||io.aborted)return false;
-      const accepted=await bounded(port.confirmHandoff(before.fact,ordinal.toString(),known,io));
-      ensureLive();return accepted===true;
+    const knownHandoff = async (known: 'COMMITTED' | 'REJECTED') => {
+      if (!port.confirmHandoff || io.aborted) return false;
+      const accepted = await bounded(
+        port.confirmHandoff(before.fact, ordinal.toString(), known, io),
+      );
+      ensureLive();
+      return accepted === true;
     };
-    if(outcome==='REJECTED'){
-      if(await knownHandoff('REJECTED'))return 'HANDOFF' as const;
+    if (outcome === 'REJECTED') {
+      if (await knownHandoff('REJECTED')) return 'HANDOFF' as const;
       throw Error('REGISTERED_PREOPEN_RENEWAL_REJECTED');
     }
     // Only the readers can reconcile a lost acknowledgement. Even a matching
     // readback cannot restart the loop after an uncertain write.
-    let after:Awaited<ReturnType<typeof readPair>>;
-    try{after=await readPair();}
-    catch(e){if(outcome==='COMMITTED'&&await knownHandoff('COMMITTED'))return 'HANDOFF' as const;throw e;}
+    let after: Awaited<ReturnType<typeof readPair>>;
+    try {
+      after = await readPair();
+    } catch (e) {
+      if (outcome === 'COMMITTED' && (await knownHandoff('COMMITTED')))
+        return 'HANDOFF' as const;
+      throw e;
+    }
     ensureLive();
     const next = after.fact.lease;
     const remaining = instant(next.expiresAtReal) - after.at - margin;
@@ -409,8 +422,11 @@ export function createRegisteredResident(
                 signal,
                 () => generation === epoch && host.ready() === true,
               );
-              if(renewal==='HANDOFF'){preopenHeld=undefined;continue;}
-              deadline=renewal;
+              if (renewal === 'HANDOFF') {
+                preopenHeld = undefined;
+                continue;
+              }
+              deadline = renewal;
             } catch (error) {
               if (signal.aborted) return;
               throw error;

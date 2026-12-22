@@ -4,7 +4,8 @@ import type { RegisteredResidentInput } from './registered-resident-consumer.js'
 import type { createRegisteredContinuousClockPort } from './registered-continuous-clock.js';
 type DB = Parameters<typeof createRegisteredContinuousClockPort>[0]['database'];
 type Observation = Awaited<ReturnType<RegisteredResidentInput['observe']>>;
-export type NativeControlObservation=Observation&Readonly<{preopenRef:string;startReceiptId:string|null}>;
+export type NativeControlObservation = Observation &
+  Readonly<{ preopenRef: string; startReceiptId: string | null }>;
 export function createRegisteredContinuousControlRead(input: {
   readonly database: DB;
   readonly worldId: string;
@@ -84,8 +85,8 @@ export function createRegisteredContinuousControlRead(input: {
         recovery: v.recovery,
         observedAtReal: v.observedAtReal,
         checkInMs: v.checkInMs,
-        preopenRef:v.preopenRef,
-        startReceiptId:v.startReceiptId,
+        preopenRef: v.preopenRef,
+        startReceiptId: v.startReceiptId,
       });
     } catch (e) {
       halted = true;

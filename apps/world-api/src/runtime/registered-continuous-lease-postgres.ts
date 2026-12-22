@@ -126,7 +126,7 @@ export async function bindContinuousRunningLease(input: {
     });
   }
   async function readPair(): Promise<Fact> {
-    const started=performance.now();
+    const started = performance.now();
     const [f, s] = await Promise.all([
       fact.query('select world_v2.read_continuous_lease_fact($1) s', [worldId]),
       state.query('select world_v2.read_continuous_lease_state($1) s', [
@@ -162,8 +162,11 @@ export async function bindContinuousRunningLease(input: {
       l.expiresAtReal <= observed
     )
       throw Error('CONTINUOUS_LEASE_STALE_READBACK');
-    const confirmedUntil=started+Math.min(5000,Date.parse(l.expiresAtReal)-Date.parse(observed)-1);
-    if(performance.now()>=confirmedUntil)throw Error('CONTINUOUS_LEASE_READBACK_DEADLINE');
+    const confirmedUntil =
+      started +
+      Math.min(5000, Date.parse(l.expiresAtReal) - Date.parse(observed) - 1);
+    if (performance.now() >= confirmedUntil)
+      throw Error('CONTINUOUS_LEASE_READBACK_DEADLINE');
     return Object.freeze({
       ordinal,
       confirmedUntil,
@@ -195,14 +198,21 @@ export async function bindContinuousRunningLease(input: {
   }
   const lease: Lease = {
     status: () => ({
-      ready: !halted && held !== null && performance.now()<held.confirmedUntil,
+      ready:
+        !halted && held !== null && performance.now() < held.confirmedUntil,
       lastConfirmedLease: held?.lease ?? null,
     }),
     async renew() {
       throw Error('CONTINUOUS_LEASE_NATIVE_COMMITTED_RENEW_REQUIRED');
     },
     async renewCommitted(at, predecessor) {
-      if (halted || busy || !held || performance.now()>=held.confirmedUntil || !same(held.lease, predecessor))
+      if (
+        halted ||
+        busy ||
+        !held ||
+        performance.now() >= held.confirmedUntil ||
+        !same(held.lease, predecessor)
+      )
         throw Error('CONTINUOUS_LEASE_RECOVERY_REQUIRED');
       busy = true;
       try {

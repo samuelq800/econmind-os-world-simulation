@@ -5,7 +5,7 @@
 begin;
 create function private.continuous_social_match_due_source(p_world text,p_event jsonb)
 returns jsonb language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $fn$
-declare c world_v2.command_submission;r world_v2.command_receipt;g world_v2.social_operating_match_publisher;expected text;
+declare c world_v2.command_submission;r world_v2.command_receipt;g jsonb;expected text;
 begin
  if p_event->>'eventType' is distinct from 'SOCIAL_JOB_MATCH_DUE_V1' or p_event->>'priorityId' is distinct from 'ORDER_PRIORITY_000'
   or p_event->>'status' is distinct from 'PENDING' then return null;end if;
@@ -17,28 +17,27 @@ begin
  if not found or not exists(select 1 from world_v2.authoritative_event x where x.world_id=p_world and x.causation_command_id=c.command_id
   and x.world_version=r.world_version_after and x.event_type='SOCIAL_EMPLOYMENT_SERVICE_PLANNED_V1' and x.sim_time=c.sim_time
   and x.event_id in(select jsonb_array_elements_text(r.event_ids))) then return null;end if;
- select * into g from world_v2.social_operating_match_publisher x where x.world_id=p_world and x.country_id=c.country_id;
- if not found or g.rule_version<>'SOCIAL_JOB_MATCH_RULE_V1'
-  or exists(select 1 from world_v2.social_operating_match_publisher_revocation x where x.grant_ref=g.grant_ref)
-  or exists(select 1 from world_v2.social_operating_source_revocation x where x.registration_ref=g.registration_ref)
-  then return null;end if;
+ g:=world_v2.inspect_continuous_social_match_original(p_world,c.country_id,c.command_id);
+ if g is null then return null;end if;
  -- Match the existing SQL publisher byte-for-byte: PG jsonb array text (not
  -- canonical_json) is deliberately its established idempotency contract.
- expected:='COMMAND_SOCIAL_MATCH_'||upper(encode(sha256(convert_to(jsonb_build_array(g.grant_ref,c.command_fingerprint,g.rule_version)::text,'UTF8')),'hex'));
+ expected:='COMMAND_SOCIAL_MATCH_'||upper(encode(sha256(convert_to(jsonb_build_array(g->>'grantRef',c.command_fingerprint,g->>'ruleVersion')::text,'UTF8')),'hex'));
  if p_event->>'idempotencyKey' is distinct from expected then return null;end if;
  return jsonb_build_object('countryId',c.country_id,'planCommandId',c.command_id,'planFingerprint',c.command_fingerprint,
-  'grantRef',g.grant_ref,'expectedCommandId',expected);
+  'grantRef',g->>'grantRef','expectedCommandId',expected);
 end $fn$;
 revoke all on function private.continuous_social_match_due_source(text,jsonb) from public,anon,authenticated,service_role;
 
 create function private.continuous_social_match_publication_link(p_world text,p_event jsonb,p_due_key text)
 returns jsonb language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $fn$
-declare src jsonb;c world_v2.command_submission;pub world_v2.social_operating_match_publication;
+declare src jsonb;custody jsonb;c world_v2.command_submission;pub world_v2.social_operating_match_publication;
 begin
+ perform world_v2.lock_continuous_additional_publication_fence(p_world);
  src:=private.continuous_social_match_due_source(p_world,p_event);
  if src is null then return null;end if;
- select * into pub from world_v2.social_operating_match_publication x where x.world_id=p_world and x.plan_command_id=src->>'planCommandId' and x.rule_version='SOCIAL_JOB_MATCH_RULE_V1';
- if not found then return null;end if;
+ custody:=world_v2.inspect_continuous_social_match_original(p_world,src->>'countryId',src->>'planCommandId');
+ if custody is null or custody->'publication' is null or custody->'publication'='null'::jsonb then return null;end if;
+ pub:=jsonb_populate_record(null::world_v2.social_operating_match_publication,custody->'publication');
  if pub.grant_ref is distinct from src->>'grantRef' or pub.command_id is distinct from src->>'expectedCommandId'
   then raise exception 'SOCIAL_DUE_PUBLICATION_SCOPE_INVALID';end if;
  select * into strict c from world_v2.command_submission x where x.world_id=p_world and x.command_id=pub.command_id and x.command_fingerprint=pub.command_fingerprint;
