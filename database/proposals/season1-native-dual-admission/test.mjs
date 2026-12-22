@@ -87,11 +87,27 @@ try {
  await superuser.query("begin;set local lock_timeout='150ms'");
  await assert.rejects(superuser.query('select 1 from world_v2.runtime_admission_publication_permit for update'),{code:'55P03'});
  await superuser.query('rollback');await admin.query('commit');
+ // A transaction with a read before revocation must still reject publication.
+ // Real append-only revoke leaves permit tuple unchanged, so RR can retain
+ // stale visibility. Capture that stale snapshot explicitly on a separate login.
+ const stale=await open('postgres'),fresh=await open('postgres');cons.push(stale,fresh);
+ await stale.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+ await fresh.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+ const visible=async c=>(await c.query('select count(*)::int n from world_v2.runtime_admission_publication_revocation')).rows[0].n;
+ assert.equal(await visible(stale),0);assert.equal(await visible(fresh),0);
  await superuser.query('begin;select 1 from world_v2.runtime_admission_publication_permit for update;insert into world_v2.runtime_admission_publication_revocation select authorization_id from world_v2.runtime_admission_publication_permit;commit');
- await assert.rejects(admin.query(financeCountry('COUNTRY_02',ref,capsule.COUNTRY_02)),/REAL_ADMISSION_REVOKED/);await admin.query('rollback');
+ assert.equal(await visible(stale),0);assert.equal(await visible(fresh),1);
+ const rendered=financeCountry('COUNTRY_02',ref,capsule.COUNTRY_02);
+ assert.match(rendered,/^BEGIN ISOLATION LEVEL READ COMMITTED;/i);
+ const body=rendered.replace(/^BEGIN ISOLATION LEVEL READ COMMITTED;\s*/i,'').replace(/COMMIT;\s*$/i,'');
+ await assert.rejects(stale.query(body),/FRESH_SNAPSHOT_REQUIRED/);await stale.query('rollback');
+ await assert.rejects(fresh.query(body),/REAL_ADMISSION_REVOKED/);await fresh.query('rollback');
+ await assert.rejects(admin.query(rendered),/REAL_ADMISSION_REVOKED/);await admin.query('rollback');
+ console.log('PG17_RR_STALE_REVOCATION_VISIBLE_OLD_SNAPSHOT_RC_FRESH_PUBLICATION_DENIED');
  assert.equal((await ops[1].query('select public.get_season1_finance_capacity_review($1) e',[ref])).rows[0].e.admissionActive,false);
  assert.deepEqual(await edges(),baseline);
  assert.equal((await admin.query('select count(*)::int n from world_v2.world_writer_lease')).rows[0].n,0);
  assert.equal((await admin.query('select count(*)::int n from world_v2.command_submission')).rows[0].n,0);
  console.log('PG17 fixture PASS: exact production-shaped role edges restored, genuine HOLD check+two fixture authenticated operators, real 490 bytes, all 70 actual capsule-derived SQL outputs read by second fixture operator, tamper/owner lock revocation denied, no lease/commands');
 } finally {await Promise.allSettled(cons.map(c=>c.end()))}
+

@@ -12,7 +12,7 @@ export function capacityTransaction(country,ref,capsule){
  if(!countries.includes(country))throw Error('COUNTRY_OUTSIDE_EXACT_70');checkRef(ref);
  if(typeof capsule!=='string'||Buffer.byteLength(capsule)>2097152)throw Error('EXACT_OFFICIAL_CAPSULE_REQUIRED');
  const quoted=capsule.replaceAll("'","''");
- return `begin isolation level repeatable read;
+ return `begin isolation level read committed;
  set local search_path=pg_catalog,pg_temp;
  do $guard$ begin
  if session_user<>'postgres' or current_user<>'postgres' or current_setting('role')<>'none'
@@ -59,3 +59,4 @@ if(import.meta.url===new URL('file://'+process.argv[1]).href){
  else if(kind==='readback')console.log(capacityReadback(ref));
  else throw Error('REQUIRES_EXACT_ADMISSION_AND_EXPLICIT_MODE');
 }
+

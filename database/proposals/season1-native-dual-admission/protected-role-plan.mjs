@@ -26,7 +26,7 @@ function edges(spec){
  then raise exception 'SEASON1_PROTECTED_ROLE_EDGE_DRIFT';end if;end $edges$;`;
 }
 function strip(sql){
- const m=sql.match(/^(?:\s*--[^\n]*\n)*\s*begin(?: isolation level repeatable read)?\s*;([\s\S]*)\bcommit\s*;\s*$/i);
+ const m=sql.match(/^(?:\s*--[^\n]*\n)*\s*begin(?: isolation level (?:repeatable read|read committed))?\s*;([\s\S]*)\bcommit\s*;\s*$/i);
  if(!m)throw Error('EXACT_SINGLE_REVIEWED_TRANSACTION_REQUIRED');
  return m[1];
 }
@@ -38,7 +38,7 @@ function wrap(body,spec,isolation=''){
 export function admissionInstall(sql){return wrap(strip(sql),[roles.admission]);}
 export function admissionPublish(){return wrap('SELECT world_v2.publish_season1_native_dual_admission();',[roles.admission]);}
 export function financeInstall(sql,reviewSql,capsuleSql){return wrap(strip(sql)+'\n'+strip(reviewSql)+'\n'+strip(capsuleSql),[roles.financeOwner]);}
-export function financeCountry(country,ref,capsule){return wrap(strip(capacityTransaction(country,ref,capsule)),[roles.financeOwner,roles.financePublisher],' ISOLATION LEVEL REPEATABLE READ');}
+export function financeCountry(country,ref,capsule){return wrap(strip(capacityTransaction(country,ref,capsule)),[roles.financeOwner,roles.financePublisher],' ISOLATION LEVEL READ COMMITTED');}
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  const [mode,ref,country,capsuleFile]=process.argv.slice(2);
  const here=new URL('.',import.meta.url);
@@ -48,3 +48,4 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
  else if(mode==='finance-country')console.log(financeCountry(country,ref,JSON.parse(readFileSync(capsuleFile,'utf8'))[country]));
  else throw Error('EXPLICIT_PROTECTED_RELEASE_MODE_REQUIRED');
 }
+

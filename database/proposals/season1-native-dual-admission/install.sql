@@ -317,6 +317,11 @@ CREATE FUNCTION world_v2.season1_lock_native_capacity_admission(p_ref text)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE p world_v2.runtime_admission_publication_permit%ROWTYPE; a world_v2.runtime_opening_admission%ROWTYPE; j jsonb;
 BEGIN
+ -- An append-only revocation locks the permit row but does not replace it.
+ -- An older repeatable-read snapshot can miss a committed revoke even after
+ -- the row lock is acquired. Require fresh command snapshots for publication.
+ IF current_setting('transaction_isolation') IS DISTINCT FROM 'read committed' THEN
+   RAISE EXCEPTION 'SEASON1_NATIVE_CAPACITY_FRESH_SNAPSHOT_REQUIRED' USING ERRCODE='25001'; END IF;
  IF p_ref !~ '^ADMISSION_[A-F0-9]{64}$' THEN RAISE EXCEPTION 'SEASON1_REAL_ADMISSION_REQUIRED'; END IF;
  SELECT * INTO STRICT a FROM world_v2.runtime_opening_admission WHERE world_id='WORLD_POSTWAR_GCU_OPENING_20261029_V1'
   AND admission_ref=p_ref AND authorization_kind='DUAL_ADMIN_NATIVE';
@@ -341,3 +346,4 @@ REVOKE CREATE ON SCHEMA world_v2 FROM world_v2_admission_owner;
 REVOKE ALL ON FUNCTION world_v2.season1_lock_native_capacity_admission(text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION world_v2.season1_lock_native_capacity_admission(text) TO world_v2_finance_budget_source_owner;
 COMMIT;
+
