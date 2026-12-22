@@ -16,14 +16,16 @@ import {
   createRegisteredContinuousIndustryDuePublisher,
   createRegisteredContinuousScheduleDrain,
 } from './registered-continuous-clock.js';
+import { createRegisteredAdditionalDuePublisher } from './registered-continuous-additional-due-publisher.js';
 
 type Database=Parameters<typeof createRegisteredContinuousClockPort>[0]['database'];
 type Industry=Parameters<typeof createRegisteredContinuousIndustryDuePublisher>[0]['publisher'];
+type Additional = Pick<Parameters<typeof createRegisteredAdditionalDuePublisher>[0], 'publishSocialMatch' | 'publishIndustryWage'>;
 
 /** Binding only: no listener, pulse, lease mutation or start here.
  * Actual pulse comes from the already opened resident lifecycle before each
  * committed control read. Losing a pulse or uncertain DB result halts; a new
- * process cannot self-enroll. This first-family bridge remains HOLD until
+ * process cannot self-enroll. This partial-domain bridge remains HOLD until
  * the separately installed owner verifies complete real due coverage. */
 export async function bindContinuousResidentWithIndustry(input:{
   readonly configurationPath:string;
@@ -33,6 +35,7 @@ export async function bindContinuousResidentWithIndustry(input:{
   readonly expectedReleaseSha256:string;
   readonly checkInMs:number;
   readonly industry:Industry;
+  readonly additional:Additional;
 }){
   const c=input.control;
   if(!Number.isSafeInteger(c.idleMaxMs)||c.idleMaxMs<1||c.idleMaxMs>5000||
@@ -44,7 +47,15 @@ export async function bindContinuousResidentWithIndustry(input:{
   const pulse=createRegisteredContinuousHostPulse({...scope,expectedReleaseSha256:input.expectedReleaseSha256});
   const industry=await createRegisteredContinuousIndustryDuePublisher({...scope,publisher:input.industry});
   try{
-    const stageDue=createRegisteredContinuousDueStage({...scope,checkInMs:input.checkInMs,publishDomainDue:industry.publish});
+    const additional = createRegisteredAdditionalDuePublisher({...scope,...input.additional});
+    const stageDue=createRegisteredContinuousDueStage({...scope,checkInMs:input.checkInMs,
+      async publishDomainDue(head){
+        // Both registered readers inspect the same earliest immutable event.
+        // Never parallelize authoritative publication or create a second consumer.
+        await industry.publish(head);
+        await additional(head);
+      },
+    });
     const registerSchedule=createRegisteredContinuousScheduleDrain(scope);
     const clock=createRegisteredContinuousClockPort({...scope,workerId:c.workerId,fencingToken:c.fencingToken,checkInMs:input.checkInMs,stageDue,registerSchedule});
     bindRegisteredResidentHost({
