@@ -48,6 +48,8 @@ export async function runConfiguredContinuousHost(input: {
     | Awaited<ReturnType<typeof openConfiguredContinuousRentHostPorts>>
     | undefined;
   let service: ConfiguredRegisteredNodeService | undefined;
+  let failed = false;
+  let failure: unknown;
   try {
     domain = await openConfiguredContinuousDomainPublishers({
       transport: t,
@@ -178,20 +180,29 @@ export async function runConfiguredContinuousHost(input: {
       input.configurationPath,
       input.signal,
     );
-  } finally {
-    const results = await Promise.allSettled([
-      service?.shutdown(),
-      rent?.close(),
-      domain?.close(),
-      t.close(),
-    ]);
-    const rejected = results.filter(
-      (x): x is PromiseRejectedResult => x.status === 'rejected',
-    );
-    if (rejected.length)
-      throw new AggregateError(
-        rejected.map((x) => x.reason),
-        'CONTINUOUS_HOST_DRAIN_FAILED',
-      );
+  } catch (error) {
+    failed = true;
+    failure = error;
   }
+  const cleanup: unknown[] = [];
+  // Drain the actual service before retiring its publisher/worker ports.
+  try {
+    await service?.shutdown();
+  } catch (error) {
+    cleanup.push(error);
+  }
+  const results = await Promise.allSettled([
+    rent?.close(),
+    domain?.close(),
+    t.close(),
+  ]);
+  for (const result of results)
+    if (result.status === 'rejected') cleanup.push(result.reason);
+  if (cleanup.length)
+    throw new AggregateError(
+      failed ? [failure, ...cleanup] : cleanup,
+      'CONTINUOUS_HOST_DRAIN_FAILED',
+      { cause: failure },
+    );
+  if (failed) throw failure;
 }

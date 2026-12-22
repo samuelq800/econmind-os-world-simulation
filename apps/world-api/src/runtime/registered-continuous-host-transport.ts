@@ -136,7 +136,9 @@ export async function openConfiguredContinuousHostTransport(input: {
     await verifyConfiguration();
     const original = preopen;
     let preparationUsed = false;
-    const prepareWhileHeld = <T>(action: (signal: AbortSignal) => Promise<T>) => {
+    const prepareWhileHeld = <T>(
+      action: (signal: AbortSignal) => Promise<T>,
+    ) => {
       if (preparationUsed || closing)
         throw Error('CONTINUOUS_HOST_PREPARATION_ALREADY_BOUND');
       preparationUsed = true;
@@ -174,7 +176,7 @@ export async function openConfiguredContinuousHostTransport(input: {
       throw new AggregateError(
         [error, cleanup],
         'CONTINUOUS_HOST_TRANSPORT_CLEANUP_FAILED',
-        { cause: error },
+        { cause: cleanup },
       );
     }
     throw error;

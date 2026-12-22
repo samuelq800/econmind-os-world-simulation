@@ -97,7 +97,7 @@ export async function openConfiguredContinuousDomainPublishers(input: {
       throw new AggregateError(
         [e, cleanup],
         'CONTINUOUS_DOMAIN_PUBLISHER_CLEANUP_FAILED',
-        { cause: e },
+        { cause: cleanup },
       );
     }
     throw e;
