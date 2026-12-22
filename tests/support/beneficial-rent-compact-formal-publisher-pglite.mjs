@@ -29,6 +29,11 @@ const fixture = async (user) => {
   assert.match(v.v, /PostgreSQL 17\./);
   return d;
 };
+const bootstrap = port ? await fixture('rent_fixture_bootstrap') : null;
+if (bootstrap)
+  await bootstrap.query(
+    "create role postgres login superuser password 'fixture-only-password'",
+  );
 const admin = port ? await fixture('postgres') : new PGlite();
 const db = {
   query: (s, a) => admin.query(s, a),
@@ -278,10 +283,8 @@ revoke all on function private.continuous_live_sessions(private.season1_continuo
     // non-superuser postgres BYPASSRLS, without cross-owner table privileges.
     // The separate fixture bootstrap may inspect actual persisted rows only;
     // the issuer and all formal wrappers execute as their original principals.
-    await db.exec(
-      "create role rent_fixture_bootstrap login superuser password 'fixture-only-password'",
-    );
-    const observer = await fixture('rent_fixture_bootstrap');
+    const observer = bootstrap;
+    assert.ok(observer);
     await observer.query('grant pg_read_all_stats to postgres');
     await observer.query(
       'alter role postgres nosuperuser createrole bypassrls',

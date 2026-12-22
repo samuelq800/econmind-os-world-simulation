@@ -175,12 +175,13 @@ jobs:
           container=rent-publisher-fixture
           docker run --rm -d --name "$container" --network host \
             -e POSTGRES_PASSWORD=fixture-only-password \
+            -e POSTGRES_USER=rent_fixture_bootstrap -e POSTGRES_DB=postgres \
             -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
             -c cluster_name=econmind_rent_publisher_disposable \
             -c listen_addresses=127.0.0.1 -p 55490
           trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 60); do
-            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55490 -U postgres >/dev/null; then break; fi
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55490 -U rent_fixture_bootstrap -d postgres >/dev/null; then break; fi
             sleep 1
           done
           FIXTURE_PORT=55490 node tests/support/beneficial-rent-compact-formal-publisher-pglite.mjs
