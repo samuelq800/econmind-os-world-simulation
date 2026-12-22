@@ -123,6 +123,11 @@ begin
  if to_regclass('private.season1_consumer_turn_begin') is null or to_regclass('private.season1_consumer_turn_end') is null
   or has_table_privilege(t.worker_oid,'private.season1_consumer_turn_begin','INSERT,UPDATE,DELETE,TRUNCATE')
   or has_table_privilege(t.worker_oid,'private.season1_consumer_turn_end','INSERT,UPDATE,DELETE,TRUNCATE') then return false;end if;
+ recovery_proc:=to_regprocedure('world_v2.confirm_continuous_derived_document(text,text,bigint,bigint)');
+ if recovery_proc is null or to_regrole('world_v2_postwar_projection_owner') is null or not exists(select 1 from pg_proc p where p.oid=recovery_proc::oid and p.prosecdef and p.proowner='world_v2_postwar_projection_owner'::regrole)
+  or not has_function_privilege('postgres',recovery_proc::oid,'EXECUTE') or has_function_privilege(t.worker_oid,recovery_proc::oid,'EXECUTE')
+  or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a where p.oid=recovery_proc::oid and a.grantee=0)
+  then return false;end if;
  foreach recovery_sig in array array['world_v2.read_continuous_consumer_recovery(text,text)','world_v2.begin_continuous_consumer_turn(text,text)','world_v2.finish_continuous_consumer_turn(text,text,bigint,text,jsonb)'] loop
   recovery_proc:=to_regprocedure(recovery_sig);
   if recovery_proc is null or not exists(select 1 from pg_proc p where p.oid=recovery_proc::oid and p.prosecdef and p.proowner='postgres'::regrole)
