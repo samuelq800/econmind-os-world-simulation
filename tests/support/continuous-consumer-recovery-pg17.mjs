@@ -36,10 +36,24 @@ try{
  await admin.query(`
  insert into world_v2.world_head values('WORLD_TEST',0,0);
  create table world_v2.postwar_paged_current_document(document_ref text primary key,world_id text,country_id text,world_version bigint,event_sequence bigint);
- create table world_v2.postwar_paged_current_revocation(document_ref text primary key);
+ create table world_v2.postwar_paged_current_revocation(document_ref text primary key,world_id text not null);
+ create role world_v2_postwar_projection_owner nologin;
+ grant usage,create on schema world_v2 to world_v2_postwar_projection_owner;
+ alter table world_v2.postwar_paged_current_document owner to world_v2_postwar_projection_owner;
+ alter table world_v2.postwar_paged_current_revocation owner to world_v2_postwar_projection_owner;
+ alter table world_v2.postwar_paged_current_document enable row level security;
+ alter table world_v2.postwar_paged_current_document force row level security;
+ alter table world_v2.postwar_paged_current_revocation enable row level security;
+ alter table world_v2.postwar_paged_current_revocation force row level security;
+ create policy fixture_doc_scope on world_v2.postwar_paged_current_document to world_v2_postwar_projection_owner using(world_id=current_setting('econmind.postwar_projection_world',true));
+ create policy fixture_revocation_scope on world_v2.postwar_paged_current_revocation to world_v2_postwar_projection_owner using(world_id=current_setting('econmind.postwar_projection_world',true));
  `);
+ await admin.query(readFileSync(new URL('../../database/proposals/continuous-owner/derived-persistence-bridge.sql',import.meta.url),'utf8'));
+ await admin.query('revoke create on schema world_v2 from world_v2_postwar_projection_owner');
  await admin.query(readFileSync(new URL('../../database/proposals/continuous-owner/registered-consumer-recovery.sql',import.meta.url),'utf8'));
  worker=connect('consumer_fixture','consumer_recovery_fixture');await worker.connect();
+ await assert.rejects(worker.query('select world_v2.confirm_continuous_derived_document($1,$2,$3,$4)',[world,'COUNTRY_01',1,1]),{code:'42501'});
+ await assert.rejects(worker.query('select * from world_v2.postwar_paged_current_document'),{code:'42501'});
  await assert.rejects(worker.query('select world_v2.read_continuous_consumer_recovery($1,$2)',[world,reg]),{code:'42501'});
  await admin.query("grant execute on function world_v2.read_continuous_consumer_recovery(text,text),world_v2.begin_continuous_consumer_turn(text,text),world_v2.finish_continuous_consumer_turn(text,text,bigint,text,jsonb) to consumer_fixture");
  const db={query:(q,v)=>worker.query(q,v)};
