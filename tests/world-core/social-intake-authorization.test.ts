@@ -148,6 +148,21 @@ describe('fixed Social intake/claim metadata lock delegation', () => {
         args: readonly unknown[] = [],
       ) {
         statements.push({ sql, args });
+        if (
+          sql ===
+          "select session_user as session_name,current_setting('role') as role_setting"
+        )
+          return {
+            rowCount: 1,
+            rows: [
+              { session_name: 'fixture_social_writer', role_setting: role },
+            ] as unknown as Row[],
+          };
+        if (sql === "select current_setting('role') as role_setting")
+          return {
+            rowCount: 1,
+            rows: [{ role_setting: role }] as unknown as Row[],
+          };
         if (sql.startsWith('set local role ')) {
           role = sql.slice('set local role '.length);
           return { rowCount: 0, rows: [] };
@@ -212,6 +227,21 @@ describe('fixed Social intake/claim metadata lock delegation', () => {
     const tx: SqlExecutor = {
       async query<Row extends object>(sql: string) {
         seen.push(sql);
+        if (
+          sql ===
+          "select session_user as session_name,current_setting('role') as role_setting"
+        )
+          return {
+            rowCount: 1,
+            rows: [
+              { session_name: 'fixture_social_writer', role_setting: role },
+            ] as unknown as Row[],
+          };
+        if (sql === "select current_setting('role') as role_setting")
+          return {
+            rowCount: 1,
+            rows: [{ role_setting: role }] as unknown as Row[],
+          };
         if (sql.startsWith('set local role ')) {
           role = sql.slice(15);
           return { rows: [], rowCount: 0 };

@@ -102,7 +102,6 @@ export * from './serialization/canonical.js';
 export * from './time/simulation-clock.js';
 export * from './time/deterministic-order.js';
 export * from './time/simulation-scheduler.js';
-export * from './time/daily-settlement-boundary.js';
 export * from './transfers/narrow-treasury-gcu-delivery.js';
 export * from './transfers/narrow-treasury-gcu-transfer.js';
 export * from './versions.js';
@@ -218,3 +217,9 @@ export {
   type SocialPositionOfferReadFacts,
   type SocialPositionOfferPreparedOperation,
 } from './commands/social-employment-position-lifecycle.js';
+export {
+  DAILY_SETTLEMENT_BOUNDARY_VERSION,
+  planEarliestDailySettlementBoundary,
+  type DailySettlementStagePlan,
+  type DailySettlementBoundaryPlan,
+} from './time/daily-settlement-boundary.js';

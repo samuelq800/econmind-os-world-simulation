@@ -28,6 +28,8 @@ const PROTECTED_RENT_SOURCE_PROPOSALS = Object.freeze([
 const EXCLUDED_CLOCK_PROPOSALS = Object.freeze([
   'isolated-world-clock.sql',
   'postwar-test-only-finite-clock-observation.sql',
+  'season1-runtime-clock-continuous.sql',
+  'season1-runtime-clock-start.sql',
 ]);
 const COMPANION_SEASON_PROPOSALS = Object.freeze([
   'season1-country-navigation-registration.sql',
