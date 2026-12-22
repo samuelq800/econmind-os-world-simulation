@@ -244,3 +244,43 @@ session, real control/lease supervisor plus recovery barrier, actual
 registered Node composition, reviewed restart successor and owner attestation
 remain mandatory. Do not set `assert_continuous_due_consumer_ownership` true
 or issue a host release merely because this one mapping passes a fixture.
+
+### Atomic registration from new committed Industry runs
+
+After the actual Industry linking proposal, install
+`continuous-owner/industry-schedule-registration.sql` before an actual
+continuous START. A COMMITTED Industry RUN receipt under the exact continuous
+worker captures one immutable schedule intent in the same business
+transaction. The trigger does not affect finite or pre-START execution; if a
+RUNNING binding is revoked or scope/causation/deadline mismatches, the
+economic commit itself rolls back. It does not modify the locked business
+clock cutoff. The next resident turn drains the actual pending intent before
+advancing, with one schedule-entry CAS/fact, deterministic Core
+`scheduleSimulationEvent` recheck and independent checkpoint readback.
+Clock advancement itself denies any undrained intent. There is no retrospective
+opening schedule from supplied JSON, arbitrary event time or dummy receipt.
+Completed-fact lineage and registration facts coexist under one monotonic
+checkpoint revision, bounded by the existing serialized Core size limit.
+
+`registered-domain-coverage.sql` supplies the full-season dynamic owner gate.
+The protected release must bind exact actual publisher/source roles, live
+distinct PID custody, source originals and SQL definition hashes. The
+Industry verifier checks the actual source and receipt-capture trigger and
+its immutable source list, current revocations and registered source/publisher
+role permissions. Missing registration, missing scope, elevated/aliased
+principal, revoked source or absent function denies. Full-season readiness
+requires at least the daily settlement operation, Industry work/wage,
+Social match, beneficial rent, and Trade delivery families; one family cannot
+certify the full product. No row or role is provisioned here. Additional
+families need reviewed actual owner implementations. The repo ADR-01
+explicitly leaves E02–E18 operation logic outside V06; the existing rent due
+publisher is isolated CI/local only. Those gaps remain real production
+blockers, even if the Industry fixture passes. Initial scheduler content
+must be derived from actual approved source, not an empty-array readiness
+claim. The registered Node caller must still be wired to actual scoped
+session, source, sole consumer, recovery and restart custody.
+
+Disposable PG17 test evidence verifies the receipt/intent and checkpoint
+atomicity, actual SQL source binding and missing coverage/role checks using
+isolated fixture records; this neither qualifies a production publisher nor
+opens the season.

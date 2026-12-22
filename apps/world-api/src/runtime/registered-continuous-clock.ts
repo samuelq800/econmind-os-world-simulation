@@ -6,6 +6,11 @@ import {
   advanceClockInput,
   advanceRunningSimulationScheduler,
   completeDueSimulationEvent,
+  scheduleEventInput,
+  scheduleSimulationEvent,
+  scheduledEventId,
+  schedulerPriorityId,
+  SimTime,
   pendingDueSimulationEventsInOrder,
   restoreSimulationSchedulerState,
   serializeSimulationSchedulerState,
@@ -70,6 +75,7 @@ export function createRegisteredContinuousClockPort(input: {
   readonly fencingToken: string;
   readonly database: Database;
   readonly checkInMs: number;
+  readonly registerSchedule?: (head:Head)=>Promise<'CURRENT'|'REGISTERED'>;
   readonly stageDue?: (args: Readonly<{
     head: Head;
     due: ReturnType<typeof pendingDueSimulationEventsInOrder>;
@@ -103,6 +109,8 @@ export function createRegisteredContinuousClockPort(input: {
     inFlight=true;
     try {
       const before=await head();
+      if(input.registerSchedule&&await input.registerSchedule(before.head)==='REGISTERED')
+        return {state:'HOLD',checkInMs:input.checkInMs};
       const r=await input.database.query<{s:unknown}>(
         'select world_v2.advance_season1_runtime_clock($1,$2,$3,$4) s',
         [input.worldId,input.registrationRef,before.head.revision,before.head.factSha256],
@@ -241,4 +249,39 @@ export async function createRegisteredContinuousIndustryDuePublisher(input:{
     },
     close:()=>publisher.close(),
   });
+}
+
+/** Persist only the exact authoritative schedule intent captured with its
+ * economic receipt, before advancing clock. The Core verifies deterministic
+ * registration and independent readback; no caller-supplied event passed SQL. */
+export function createRegisteredContinuousScheduleDrain(input:{
+  readonly worldId:string;
+  readonly registrationRef:string;
+  readonly database:Database;
+}){
+  if(![input.worldId,input.registrationRef].every(x=>ref.test(x)))throw Error('CONTINUOUS_SCHEDULE_SCOPE_REQUIRED');
+  return async(head:Head):Promise<'CURRENT'|'REGISTERED'>=>{
+    const rows=await input.database.query<{r:unknown}>(
+      'select world_v2.register_next_continuous_industry_schedule($1,$2,$3,$4) r',
+      [input.worldId,input.registrationRef,head.revision,head.factSha256]);
+    if(rows.rows.length!==1)throw Error('CONTINUOUS_SCHEDULE_CARDINALITY');
+    const r=rows.rows[0]!.r as {state:unknown;event?:unknown;checkpoint?:unknown}|null;
+    if(!r)throw Error('CONTINUOUS_SCHEDULE_UNKNOWN_OUTCOME');
+    if(r.state==='CURRENT')return 'CURRENT';
+    if(r.state!=='REGISTERED'||!r.event||typeof r.event!=='object')throw Error('CONTINUOUS_SCHEDULE_UNKNOWN_OUTCOME');
+    const e=r.event as {scheduledEventId:string;eventType:string;dueSimTime:string;idempotencyKey:string;priorityId:string;status:string};
+    if(e.status!=='PENDING'||e.eventType!=='INDUSTRY_FIRST_DAY_WORK_DUE_V1'||e.priorityId!=='ORDER_PRIORITY_000')
+      throw Error('CONTINUOUS_SCHEDULE_SOURCE_INVALID');
+    const old=parseHead(head),next=parseHead(r.checkpoint);
+    const canonical=scheduleEventInput(scheduledEventId(e.scheduledEventId),e.eventType,SimTime.fromTicks(e.dueSimTime),e.idempotencyKey,schedulerPriorityId(e.priorityId));
+    const expected=scheduleSimulationEvent(old.state,canonical);
+    if(expected===old.state||serializeSimulationSchedulerState(expected)!==next.head.schedulerBytes||
+      next.head.startReceiptId!==head.startReceiptId||next.head.observedAt!==head.observedAt||
+      next.head.simTime!==head.simTime||BigInt(next.head.revision)!==BigInt(head.revision)+1n)
+      throw Error('CONTINUOUS_SCHEDULE_CORE_DIFF');
+    const verified=await input.database.query<{s:unknown}>('select world_v2.read_season1_runtime_clock_checkpoint($1,$2) s',[input.worldId,input.registrationRef]);
+    if(verified.rows.length!==1||JSON.stringify(parseHead(verified.rows[0]!.s).head)!==JSON.stringify(next.head))
+      throw Error('CONTINUOUS_SCHEDULE_READBACK_MISMATCH');
+    return 'REGISTERED';
+  };
 }

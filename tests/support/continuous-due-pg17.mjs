@@ -13,7 +13,7 @@ const ck=(await admin.query("select current_setting('cluster_name') n,host(inet_
 assert.equal(ck.n,'econmind_continuous_disposable');assert.equal(ck.host,'127.0.0.1');assert.match(ck.v,/PostgreSQL 17\./);
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const world='WORLD_POSTWAR_GCU_OPENING_20261029_V1',fp='sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a',admission='ADMISSION_'+'A'.repeat(64),batch='DUALADMIN_'+ 'B'.repeat(64),candidate='c'.repeat(64);
-let w,k,reader;
+let w,k,reader,industryPublisher;
 try{
  await admin.query(`
 create schema world_v2;create schema private;create schema auth;
@@ -120,6 +120,8 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
  await reader.query('begin read only');const fact=(await reader.query('select world_v2.read_continuous_lease_fact($1) s',[world])).rows[0].s;assert.equal(Number(fact.ordinal),2);await reader.query('commit');
  await admin.query("grant execute on function world_v2.lock_continuous_world_command_execution(text,text,text) to business_worker");
  const cutoff=(await k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world])).rows[0];assert.equal(JSON.parse(cutoff.registration_text).controlMode,'CONTINUOUS');
+ await k.query('begin;set local role business_worker');
+ const sameRole=await k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world]);assert.equal(sameRole.rows.length,1);await k.query('commit');
  await admin.query("grant execute on function world_v2.process_continuous_due_head(text,text,bigint,text),world_v2.read_season1_runtime_clock_checkpoint(text,text),world_v2.advance_season1_runtime_clock(text,text,bigint,text) to business_worker");
  const head=async()=> (await k.query("select world_v2.read_season1_runtime_clock_checkpoint($1,'CONTINUOUS_REF') h",[world])).rows[0].h;
  assert.equal((await pulse(3)).sequence,'4');
@@ -166,14 +168,69 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
  assert.equal((await pulse(6)).sequence,'7');
  const linked=(await k.query("select world_v2.stage_continuous_due_intent($1,'CONTINUOUS_REF',$2,$3,$4) s",[world,stable,event,start])).rows[0].s;
  assert.equal(linked.commandId,resolved.expectedCommandId);assert.equal(linked.commandFingerprint,workFp);
+ // Real receipt trigger and atomic schedule-intent registration; test schema
+ // only, scoped worker direct TCP SCRAM. No production trigger/grant installed.
+ await admin.query(await readFile(new URL('../../database/proposals/continuous-owner/industry-schedule-registration.sql',import.meta.url),'utf8'));
+ const current=await head(),fp2='sha256:'+'d'.repeat(64),terms2={...terms,runId:'RUN_2',endsAtSimTime:(BigInt(current.simTime)+1000000000n).toString()};
+ await admin.query("insert into world_v2.command_submission values($1,'SCHEDULE_2',$2,$3,'CORE_INDUSTRY_RUN_SCHEDULE_V1','INDUSTRY','COUNTRY_00',$4,'SCHEDULE_2')",[world,fp2,current.simTime,JSON.stringify(terms2)]);
+ await admin.query("insert into world_v2.authoritative_event values($1,'SCHEDULE_EFFECT_2',3,'SCHEDULE_2','INDUSTRY_FIRST_DAY_RUN_SCHEDULED_V1')",[world]);
+ const receiptSql="insert into world_v2.command_receipt values($1,'SCHEDULE_2',$2,'COMMITTED',3,$3,'[\"SCHEDULE_EFFECT_2\"]')";
+ await assert.rejects(admin.query(receiptSql,[world,fp2,current.simTime]),{code:'42501'});
+ await admin.query('grant insert on world_v2.command_receipt to business_worker;grant execute on function world_v2.register_next_continuous_industry_schedule(text,text,bigint,text) to business_worker');
+ assert.equal((await pulse(7)).sequence,'8');
+ // Receipt and scheduler intent commit together on scoped worker.
+ await k.query(receiptSql,[world,fp2,current.simTime]);
+ assert.equal((await admin.query('select count(*)::int n from private.season1_runtime_schedule_intent')).rows[0].n,1);
+ assert.deepEqual(await head(),current);
+ await assert.rejects(k.query("select world_v2.advance_season1_runtime_clock($1,'CONTINUOUS_REF',$2,$3)",[world,current.revision,current.factSha256]),/CONTINUOUS_SCHEDULE_REGISTRATION_PENDING/);
+ const register=async h=>(await k.query("select world_v2.register_next_continuous_industry_schedule($1,'CONTINUOUS_REF',$2,$3) s",[world,h.revision,h.factSha256])).rows[0].s;
+ const registered=await register(current);assert.equal(registered.state,'REGISTERED');assert.equal(registered.event.scheduledEventId,'SCHEDULE_2');
+ assert.equal(registered.event.dueSimTime,terms2.endsAtSimTime);assert.deepEqual(await head(),registered.checkpoint);
+ await assert.rejects(register(current),{code:'40001'});
+ assert.equal((await register(await head())).state,'CURRENT');
+ assert.equal((await admin.query('select count(*)::int n from private.season1_runtime_schedule_fact')).rows[0].n,1);
+ const after=await k.query("select world_v2.advance_season1_runtime_clock($1,'CONTINUOUS_REF',$2,$3) h",[world,registered.checkpoint.revision,registered.checkpoint.factSha256]);
+ assert.equal(JSON.parse(after.rows[0].h.schedulerBytes).scheduledEvents.some(x=>x.scheduledEventId==='SCHEDULE_2'&&x.status==='PENDING'),true);
  await admin.query("update private.season1_continuous_host_pulse set observed_at=now()-interval '16 seconds'");
- await assert.rejects(pulse(7),{code:'55000'});
+ await assert.rejects(pulse(8),{code:'55000'});
  await assert.rejects(k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world]),{code:'42501'});
  await admin.query("insert into private.season1_continuous_host_revoke values($1,now(),'FIXTURE_REVOKE')",[world]);
- await assert.rejects(pulse(7),{code:'42501'});
+ await assert.rejects(pulse(8),{code:'42501'});
  await assert.rejects(k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world]),{code:'42501'});
  await admin.query("select world_v2.revoke_continuous_execution($1,'CONTINUOUS_REF','fixture')",[world]);
  await assert.rejects(k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world]),{code:'42501'});
  await assert.rejects(w.query("select world_v2.extend_continuous_held($1,'CONTINUOUS_REF',3,$2)",[world,expiry]),{code:'42501'});
- console.log('PASS: PG17 real Industry original/publication link; due staging/actual receipt completion exact once; SCRAM exact roles, missing release/pulse/due owner HOLD, exact PID and CAS, stale pulse HOLD, bridge direct deny, atomic rollback, one start+handoff, live renewal/fact read, cutoff, revocation.');
-}finally{await Promise.allSettled([admin.end(),w?.end(),k?.end(),reader?.end()]);}
+ // Fixture-only exercise of the real dynamic family verifier, after all
+ // earlier owner tests. Its SQL publisher is explicitly synthetic, so the
+ // full gate remains HOLD with no other operational family coverage.
+ await admin.query("drop function world_v2.assert_continuous_due_consumer_ownership(text,text,text,boolean)");
+ await admin.query(await readFile(new URL('../../database/proposals/continuous-owner/registered-domain-coverage.sql',import.meta.url),'utf8'));
+ assert.equal((await admin.query("select world_v2.assert_continuous_due_consumer_ownership($1,'CONTINUOUS_REF',$2,false) ok",[world,'e'.repeat(64)])).rows[0].ok,false);
+ await admin.query(`create role world_v2_industry_source_owner nologin;
+ create role world_v2_industry_source_reader nologin;
+ create role world_v2_industry_source_publisher login noinherit password '${password}';
+ grant world_v2_industry_source_reader to business_worker;
+ create function world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text)
+ returns text language sql security definer as $$select 'FIXTURE_ONLY_NOT_QUALIFICATION'::text$$;
+ alter function world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text) owner to world_v2_industry_source_owner;
+ revoke all on function world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text) from public;
+ grant execute on function world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text) to world_v2_industry_source_publisher;
+ create function world_v2.read_postwar_industry_work_publication_for_run(text,text,text,text) returns text language sql as $$select 'FIXTURE_ONLY'::text$$;
+ create table world_v2.postwar_industry_first_day_source(world_id text,country_id text,facility_id text,source_ref text,source_sha256 text,source_text text,registration_ref text,seed_id text,seed_fingerprint text,admission_ref text);
+ create table world_v2.postwar_industry_first_day_source_revocation(world_id text,source_ref text);
+ create table world_v2.postwar_industry_original_revocation(world_id text,registration_ref text);`);
+ industryPublisher=c('world_v2_industry_source_publisher');await industryPublisher.connect();const pi=await ident(industryPublisher);
+ const ph=(await admin.query("select encode(sha256(convert_to(pg_get_functiondef('world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text)'::regprocedure::oid),'UTF8')),'hex') h")).rows[0].h;
+ const sh=sha('fixture-original');
+ await admin.query("insert into private.season1_continuous_industry_work_custody values($1,'CONTINUOUS_REF',$2,$3,$4,$5,$6,1,$7)",[world,pi.oid,pi.pid,pi.backend,pi.server,sha('COUNTRY_00:FACILITY_1:SOURCE_1:'+sh),ph]);
+ await admin.query("insert into private.season1_continuous_industry_work_scope values($1,'COUNTRY_00','FACILITY_1','SOURCE_1',$2)",[world,sh]);
+ await admin.query("insert into world_v2.postwar_industry_first_day_source values($1,'COUNTRY_00','FACILITY_1','SOURCE_1',$2,'fixture-original','SOURCE_REG','SEED',$3,$4)",[world,sh,fp,admission]);
+ const family=async()=>(await admin.query("select world_v2.assert_continuous_industry_work_registration($1,'CONTINUOUS_REF',$2,true) ok",[world,'e'.repeat(64)])).rows[0].ok;
+ assert.equal(await family(),true);
+ const vh=(await admin.query("select encode(sha256(convert_to(pg_get_functiondef('world_v2.assert_continuous_industry_work_registration(text,text,text,boolean)'::regprocedure::oid),'UTF8')),'hex') h")).rows[0].h;
+ await admin.query("insert into private.season1_continuous_domain_family values($1,'CONTINUOUS_REF','INDUSTRY_WORK',$2,$3)",[world,'e'.repeat(64),vh]);
+ assert.equal((await admin.query("select world_v2.assert_continuous_due_consumer_ownership($1,'CONTINUOUS_REF',$2,true) ok",[world,'e'.repeat(64)])).rows[0].ok,false);
+ await admin.query("insert into world_v2.postwar_industry_first_day_source_revocation values($1,'SOURCE_1')",[world]);
+ assert.equal(await family(),false);
+ console.log('PASS: PG17 exact source role/PID/checksum and per-family revocation, missing full domain HOLD; Industry committed receipt atomic scheduler intent + drain CAS; real original/publication link; due staging/actual receipt completion exact once; SCRAM exact roles, missing release/pulse/due owner HOLD, exact PID and CAS, stale pulse HOLD, bridge direct deny, atomic rollback, one start+handoff, live renewal/fact read, cutoff, revocation.');
+}finally{await Promise.allSettled([admin.end(),w?.end(),k?.end(),reader?.end(),industryPublisher?.end()]);}

@@ -101,7 +101,7 @@ begin
     or pg_backend_pid()<>t.writer_pid or current_setting('role')<>'none' then return null; end if;
  else
   if session_user<>t.worker_role or system_user is distinct from 'scram-sha-256:'||session_user
-    or pg_backend_pid()<>t.worker_pid or current_setting('role')<>'none' then return null; end if;
+    or pg_backend_pid()<>t.worker_pid or current_setting('role') not in ('none',session_user::text) then return null; end if;
  end if;
  if p_lock then select * into c from private.season1_continuous_control where world_id=p_world for update;
  else select * into c from private.season1_continuous_control where world_id=p_world; end if;

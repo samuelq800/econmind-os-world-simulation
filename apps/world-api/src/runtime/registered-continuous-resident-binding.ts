@@ -14,6 +14,7 @@ import {
   createRegisteredContinuousDueStage,
   createRegisteredContinuousHostPulse,
   createRegisteredContinuousIndustryDuePublisher,
+  createRegisteredContinuousScheduleDrain,
 } from './registered-continuous-clock.js';
 
 type Database=Parameters<typeof createRegisteredContinuousClockPort>[0]['database'];
@@ -44,7 +45,8 @@ export async function bindContinuousResidentWithIndustry(input:{
   const industry=await createRegisteredContinuousIndustryDuePublisher({...scope,publisher:input.industry});
   try{
     const stageDue=createRegisteredContinuousDueStage({...scope,checkInMs:input.checkInMs,publishDomainDue:industry.publish});
-    const clock=createRegisteredContinuousClockPort({...scope,workerId:c.workerId,fencingToken:c.fencingToken,checkInMs:input.checkInMs,stageDue});
+    const registerSchedule=createRegisteredContinuousScheduleDrain(scope);
+    const clock=createRegisteredContinuousClockPort({...scope,workerId:c.workerId,fencingToken:c.fencingToken,checkInMs:input.checkInMs,stageDue,registerSchedule});
     bindRegisteredResidentHost({
       configurationPath:input.configurationPath,
       control:Object.freeze({...c,

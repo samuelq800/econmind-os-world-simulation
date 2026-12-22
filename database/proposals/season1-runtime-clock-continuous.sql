@@ -81,7 +81,7 @@ create function world_v2.advance_season1_runtime_clock(
 returns jsonb language plpgsql volatile security definer set search_path='' as $fn$
 declare a jsonb; h jsonb; s private.season1_runtime_clock_start%rowtype; observed timestamptz;
  previous timestamptz; elapsed bigint; next_time numeric; next_rev bigint; next_state text; state_hash text;
- fact_text text; fact_hash text; held record;
+ fact_text text; fact_hash text; held record; schedule_clear boolean;
 begin
   if p_expected_revision<0 or coalesce(p_expected_fact_sha256,'') !~ '^[a-f0-9]{64}$'
     then raise exception 'CLOCK_BAD_PREDECESSOR' using errcode='22023'; end if;
@@ -96,6 +96,12 @@ begin
   h:=private.season1_runtime_clock_current(p_world);
   if (h->>'revision')::bigint is distinct from p_expected_revision or h->>'factSha256' is distinct from p_expected_fact_sha256
     then raise exception 'CLOCK_PREDECESSOR_CHANGED' using errcode='23505'; end if;
+  -- A committed economic schedule intent must be registered before advancing.
+  -- The actual host release must install the schedule owner artifact.
+  if to_regprocedure('private.assert_continuous_schedule_registration_clear(text)') is not null then
+    execute 'select private.assert_continuous_schedule_registration_clear($1)' into schedule_clear using p_world;
+    if schedule_clear is not true then raise exception 'CONTINUOUS_SCHEDULE_REGISTRATION_PENDING' using errcode='55000';end if;
+  end if;
   previous:=(h->>'observedAt')::timestamptz;
   observed:=date_trunc('milliseconds',clock_timestamp());
   -- activeFrom is OWNER evidence for uninterrupted active coverage of the
