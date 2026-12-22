@@ -6,6 +6,7 @@ on:
       - '.github/workflows/beneficial-rent-compact-review.yml'
       - 'database/proposals/beneficial-rent-compact-source.sql'
       - 'database/proposals/helpers/derive-beneficial-rent-compact-index.mjs'
+      - 'database/proposals/helpers/select-beneficial-rent-due-frontier.mjs'
       - 'tests/support/beneficial-rent-compact-*.mjs'
 permissions:
   contents: read
@@ -28,7 +29,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Synthetic derivation and isolated database checks
         run: |
-          node --test tests/support/beneficial-rent-compact-index.mjs
+          node --test tests/support/beneficial-rent-compact-index.mjs tests/support/beneficial-rent-compact-due-frontier.mjs
           node tests/support/beneficial-rent-compact-source-pglite.mjs
       - name: Native PostgreSQL 17 exact same compact fixture
         shell: bash
