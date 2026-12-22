@@ -28,7 +28,7 @@ try{
  create table world_v2.world_head(world_id text primary key,world_version bigint,event_sequence bigint);
  create table world_v2.world_writer_lease(world_id text primary key,holder_id text,fencing_token bigint,acquired_at_real timestamptz,renewed_at_real timestamptz,lease_expires_at_real timestamptz);
  create function world_v2.inspect_continuous_preopen_predecessor(text,text,bool)returns jsonb language sql as $$select null::jsonb$$;
- create function world_v2.consume_continuous_preopen_predecessor(text,text,text,text)returns void language plpgsql as $begin return;end$;
+ create function world_v2.consume_continuous_preopen_predecessor(text,text,text,text)returns void language plpgsql as $$begin return;end$$;
  create function world_v2.continuous_opening_authority(text,text,text,bool)returns bool language sql as $$select true$$;
  create function world_v2.reject_authoritative_history_mutation()returns trigger language plpgsql as $$begin raise exception 'immutable';end$$;
  create function private.continuous_consumer_clear(text)returns bool language sql as $$select true$$;
