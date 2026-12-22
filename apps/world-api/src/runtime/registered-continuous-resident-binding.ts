@@ -16,6 +16,8 @@ import {
   createRegisteredContinuousIndustryDuePublisher,
   createRegisteredContinuousScheduleDrain,
 } from './registered-continuous-clock.js';
+import { restoreSimulationSchedulerState } from '@econmind/core';
+import { createRegisteredContinuousScheduleCompaction } from './registered-continuous-schedule-compaction.js';
 import { createRegisteredAdditionalDuePublisher } from './registered-continuous-additional-due-publisher.js';
 
 type Database=Parameters<typeof createRegisteredContinuousClockPort>[0]['database'];
@@ -56,7 +58,18 @@ export async function bindContinuousResidentWithIndustry(input:{
         await additional(head);
       },
     });
-    const registerSchedule=createRegisteredContinuousScheduleDrain(scope);
+    const drainSchedule=createRegisteredContinuousScheduleDrain(scope);
+    const compactSchedule=createRegisteredContinuousScheduleCompaction(scope);
+    // Only a full batch of verified completed work needs an extra protected
+    // archive turn. A revision change returns HOLD before any clock advance.
+    const registerSchedule=async(head:Parameters<typeof drainSchedule>[0]):Promise<'CURRENT'|'REGISTERED'>=>{
+      const completed=restoreSimulationSchedulerState(head.schedulerBytes).scheduledEvents.filter(x=>x.status==='COMPLETED').length;
+      if(completed>=64){
+        if(await compactSchedule()!=='COMPACTED')throw Error('CONTINUOUS_COMPACTION_HEAD_CHANGED');
+        return 'REGISTERED';
+      }
+      return drainSchedule(head);
+    };
     const clock=createRegisteredContinuousClockPort({...scope,workerId:c.workerId,fencingToken:c.fencingToken,checkInMs:input.checkInMs,stageDue,registerSchedule});
     bindRegisteredResidentHost({
       configurationPath:input.configurationPath,
