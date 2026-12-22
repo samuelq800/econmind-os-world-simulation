@@ -10,6 +10,8 @@ on:
       - 'database/proposals/beneficial-rent-paid-frontier-verification.sql'
       - 'database/proposals/helpers/derive-beneficial-rent-compact-index.mjs'
       - 'database/proposals/helpers/select-beneficial-rent-due-frontier.mjs'
+      - 'packages/core/src/finance/beneficial-housing-rent.ts'
+      - 'packages/core/src/index.ts'
       - 'tests/support/beneficial-rent-compact-*.mjs'
 permissions:
   contents: read
@@ -30,6 +32,10 @@ jobs:
         with:
           node-version: 24.20.0
       - run: pnpm install --frozen-lockfile
+      - name: Genuine Core rent paid counts with actual financial movement
+        run: |
+          pnpm --filter @econmind/core build
+          node --test tests/support/beneficial-rent-compact-core-counts.mjs
       - name: Synthetic derivation and isolated database checks
         run: |
           node --test tests/support/beneficial-rent-compact-index.mjs tests/support/beneficial-rent-compact-due-frontier.mjs

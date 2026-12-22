@@ -188,6 +188,7 @@ export {
   aggregateBeneficialHousingLiquidClaim,
   createBeneficialHousingRentState,
   synchronizeBeneficialHousingRentState,
+  deriveGenuineBeneficialRentPaidCounts,
   prepareBeneficialHousingRent,
   settleBeneficialHousingRent,
   replayBeneficialHousingRent,
@@ -198,6 +199,7 @@ export {
   type BeneficialHousingReclassificationInput,
   type BeneficialHousingReclassificationReceipt,
   type BeneficialRentPaidReceipt,
+  type BeneficialRentPaidCount,
   type BeneficialHousingRentState,
   type BeneficialHousingRentDraft,
 } from './finance/beneficial-housing-rent.js';
