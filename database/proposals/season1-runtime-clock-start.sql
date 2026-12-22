@@ -60,6 +60,7 @@ returns jsonb language plpgsql volatile security definer set search_path='' as $
 declare a jsonb;
 begin
   if to_regprocedure('world_v2.season1_continuous_execution_authority(text,text,text,boolean)') is null
+    or to_regprocedure('world_v2.commit_continuous_season1_start(text,text,text)') is null
     then return null; end if;
   execute 'select world_v2.season1_continuous_execution_authority($1,$2,$3,$4)'
     into a using p_world,p_registration,p_operation,p_lock;
@@ -194,6 +195,9 @@ begin
   receipt_hash:=encode(sha256(convert_to(receipt_text,'UTF8')),'hex');
   insert into private.season1_runtime_clock_start values(b.world_id,receipt_id,receipt_hash,receipt_text,p_idempotency_key,p_readiness_version,auth.uid(),
     at_real,b.running_scheduler,encode(sha256(convert_to(b.running_scheduler,'UTF8')),'hex'));
+  -- The actual successor must consume the exact PREOPEN predecessor in the
+  -- same transaction. A failure rolls back the start receipt itself.
+  perform world_v2.commit_continuous_season1_start(b.world_id,b.registration_ref,receipt_id);
   return private.season1_runtime_started_status();
 end $fn$;
 revoke all on function public.start_world_season1_runtime(text,text) from public,anon,authenticated,service_role;

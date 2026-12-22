@@ -76,7 +76,8 @@ create table public.season1_world_launch_check(season_code text,world_id text,ca
  await store.exec(`
  create table world_v2.fixture_owner(mode text,ref text,origin timestamptz,receipt text);
  insert into world_v2.fixture_owner values('PREOPEN','registration',now()-interval '1 hour',null);
- create function world_v2.season1_continuous_execution_authority(text,text,text,boolean) returns jsonb language sql as $$
+ create function world_v2.commit_continuous_season1_start(text,text,text) returns void language plpgsql as $$begin if not exists(select 1 from private.season1_runtime_clock_start where world_id=$1 and receipt_id=$3) then raise exception 'fixture start absent';end if;end$$;
+create function world_v2.season1_continuous_execution_authority(text,text,text,boolean) returns jsonb language sql as $$
  select jsonb_build_object('worldId',$1,'registrationRef',$2,'registrationSha256',encode(sha256(convert_to('{"simTime":"0"}','UTF8')),'hex'),
    'holderId','WORKER','fencingToken','1','controlRevision','1','validFrom',now()-interval '1 hour','validUntil',now()+interval '1 hour',
    'consumerBound',true,'clockWriterBound',true,'restartSafe',true,'mode',mode,'intake','CLOSED','startReceiptId',receipt,'activeFrom',origin)

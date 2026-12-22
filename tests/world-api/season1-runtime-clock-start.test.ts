@@ -130,6 +130,7 @@ create table public.season1_world_launch_check(season_code text,world_id text,ca
       expect(await status()).toEqual({ status: 'hold', readinessVersion: null });
       await db.exec('reset role');
       await db.exec(`
+create function world_v2.commit_continuous_season1_start(text,text,text) returns void language plpgsql as $$begin if not exists(select 1 from private.season1_runtime_clock_start where world_id=$1 and receipt_id=$3) then raise exception 'fixture start absent';end if;end$$;
 create function world_v2.season1_continuous_execution_authority(text,text,text,boolean)
 returns jsonb language sql as $$
   select jsonb_build_object('worldId',$1,'registrationRef',$2,'registrationSha256',
