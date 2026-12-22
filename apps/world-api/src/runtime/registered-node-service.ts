@@ -24,6 +24,7 @@ import {
 } from '@econmind/world-worker/runtime-command-host';
 import {
   createProductionPostwarFinanceSocialRuntimeConnection,
+  readPostwarFinanceSocialRuntimeBinding,
   type PostwarFinanceSocialRuntimeConnection,
 } from '@econmind/world-worker/finance-social-runtime-connection';
 import { createPostgresWorldActorResolver } from '../integration/postgres-world-actor-registry.js';
@@ -438,14 +439,10 @@ export async function startConfiguredRegisteredNodeService(input: {
           simTime: string;
         }>,
       ) {
-        if (
-          closing ||
-          !started.ready() ||
-          !input.continuousWorker ||
-          !shared.beneficialRent
-        )
+        const rent = readPostwarFinanceSocialRuntimeBinding(shared).beneficialRent;
+        if (closing || !started.ready() || !input.continuousWorker || !rent)
           throw Error('CONFIGURED_CONTINUOUS_RENT_FRONTIER_NOT_READY');
-        return shared.beneficialRent.readContinuousRentFrontier(head);
+        return rent.readContinuousRentFrontier(head);
       },
       publishDueIndustryWork(
         scope: Readonly<{
