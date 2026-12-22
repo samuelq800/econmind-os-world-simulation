@@ -7,7 +7,7 @@ declare a jsonb;t private.season1_continuous_ticket;now_real timestamptz;remaini
 begin
  a:=private.season1_continuous_owner(p_world,p_registration,'READ_CLOCK',false);
  if a is null or a->>'mode' not in ('PREOPEN','RUNNING') or a->>'registrationRef' is distinct from p_registration
- or a->>'worldId' is distinct from p_world or a->>'intake' is distinct from 'CLOSED'
+ or a->>'worldId' is distinct from p_world or a->>'intake' is distinct from 'CLOSED' or a->>'validUntil' is null
  then raise exception 'CONTINUOUS_REGISTERED_CONTROL_AUTHORITY' using errcode='42501';end if;
  select * into strict t from private.season1_continuous_ticket where world_id=p_world and registration_ref=p_registration;
  if a->>'holderId' is distinct from t.worker_id or a->>'fencingToken' is distinct from '1'
