@@ -8,6 +8,8 @@ on:
       - 'apps/world-api/src/runtime/registered-continuous-schedule-compaction.ts'
       - 'apps/world-api/src/runtime/registered-continuous-resident-binding.ts'
       - 'tests/support/continuous-schedule-compaction-pglite.mjs'
+      - 'tests/support/continuous-direct-worker-role-pg17.mjs'
+      - 'apps/world-worker/src/persistence/postwar-social-position-runtime.ts'
 permissions:
   contents: read
 jobs:
@@ -50,3 +52,4 @@ jobs:
             sleep 1
           done
           FIXTURE_PORT=55483 node tests/support/continuous-schedule-compaction-pglite.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-direct-worker-role-pg17.mjs
