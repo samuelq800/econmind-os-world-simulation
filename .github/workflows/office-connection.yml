@@ -2,6 +2,15 @@ name: Office connection contracts and client regressions
 
 on:
   workflow_dispatch:
+    inputs:
+      world_revision:
+        description: World commit in the reviewed CI pair (40 lowercase hex digits)
+        type: string
+        required: true
+      companion_revision:
+        description: OS commit in the same pair (40 lowercase hex digits)
+        type: string
+        required: true
   pull_request:
     paths:
       - .github/workflows/office-connection.yml
@@ -53,7 +62,29 @@ jobs:
           pnpm --filter @econmind/world-worker build &&
           pnpm --filter @econmind/world-api build
       - name: Enumerate every required connection without claiming live readiness
-        run: node tools/office-connection/run.mjs --plan --out node_modules/.cache/office-connection/plan.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          exec 2>/dev/null
+          scratch=
+          finish() {
+            rc=$?
+            trap - EXIT INT TERM
+            if [[ -n "$scratch" ]] && ! rm -rf -- "$scratch" && (( rc == 0 )); then rc=1; fi
+            printf 'stage=office-plan exit=%d\n' "$rc"
+            exit "$rc"
+          }
+          trap finish EXIT
+          scratch=$(mktemp -d "${RUNNER_TEMP:?}/office-plan.XXXXXXXX")
+          unset GITHUB_STEP_SUMMARY GITHUB_OUTPUT GITHUB_ENV GITHUB_PATH GITHUB_STATE
+          node tools/office-connection/run.mjs --plan --out "$scratch/plan.json" > "$scratch/output.log" 2>&1 &
+          child=$!
+          trap 'kill -TERM "$child" || :; exit 130' INT
+          trap 'kill -TERM "$child" || :; exit 143' TERM
+          wait "$child"
+          trap - INT TERM
+          test -s "$scratch/plan.json"
       - name: Execute contract, evidence and shipped client regressions
         run: >-
           pnpm exec vitest run
@@ -68,13 +99,6 @@ jobs:
           tests/world-core/office-native-evidence.test.ts
           tests/world-web/official-full-data-page-read.test.ts
           tests/world-web/trusted-country-runtime.test.ts
-      - name: Retain offline plan with its explicit evidence boundary
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: office-connection-offline-plan
-          path: node_modules/.cache/office-connection/plan.json
-          if-no-files-found: error
 
   registered-node-image:
     runs-on: ubuntu-24.04
@@ -100,25 +124,49 @@ jobs:
             test "$status" -eq 1
             echo 'build=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Select the reviewed pair or the exact PR packaging head
+        id: pair
+        if: steps.select.outputs.build == 'true'
+        shell: bash
+        env:
+          REQUESTED_WORLD: ${{ inputs.world_revision }}
+          REQUESTED_OS: ${{ inputs.companion_revision }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash deploy/registered-node/select-ci-pair.sh >> "$GITHUB_OUTPUT"
       - name: Build and check the registered HTTP image without credentials or network at runtime
         if: steps.select.outputs.build == 'true'
         shell: bash
         env:
-          # Immutable catalog reference for the packaging check. No database connection.
-          COMPANION_REVISION: df8bb4e520914b685b9f5f9353e7f3c184d130e0
+          WORLD_REVISION: ${{ steps.pair.outputs.world }}
+          COMPANION_REVISION: ${{ steps.pair.outputs.companion }}
+          MIGRATIONS_TREE: ${{ steps.pair.outputs.migrations }}
+          GIT_TERMINAL_PROMPT: '0'
         run: |
           set -euo pipefail
-          world=$(git rev-parse HEAD)
+          world=${WORLD_REVISION:?}
+          os="$RUNNER_TEMP/companion"
+          git init -q "$os"
+          git -C "$os" -c credential.helper= fetch -q --no-tags --depth=1 --filter=blob:none \
+            https://github.com/samuelq800/econmind-os.git "${COMPANION_REVISION:?}"
+          test "$(git -C "$os" rev-parse 'FETCH_HEAD^{commit}')" = "$COMPANION_REVISION"
+          test "$(git -C "$os" rev-parse FETCH_HEAD:supabase/migrations)" = "${MIGRATIONS_TREE:?}"
           image="registered-node-ci:$world"
-          deploy/registered-node/context.sh "$world" |
-            docker build -f deploy/registered-node/Dockerfile --build-arg WORLD_REVISION="$world" --build-arg COMPANION_REVISION="$COMPANION_REVISION" -t "$image" -
+          git show "$world:deploy/registered-node/context.sh" > "$RUNNER_TEMP/context.sh"
+          sh "$RUNNER_TEMP/context.sh" "$world" > "$RUNNER_TEMP/context.tar"
+          test "$(git get-tar-commit-id < "$RUNNER_TEMP/context.tar")" = "$world"
+          sha256sum "$RUNNER_TEMP/context.tar"
+          docker build --platform linux/amd64 -f deploy/registered-node/Dockerfile \
+            --build-arg WORLD_REVISION="$world" --build-arg COMPANION_REVISION="$COMPANION_REVISION" \
+            -t "$image" - < "$RUNNER_TEMP/context.tar"
           test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$world"
           test "$(docker image inspect -f '{{index .Config.Labels "io.econmind.companion.revision"}}' "$image")" = "$COMPANION_REVISION"
-          opts=(--rm --read-only --cap-drop ALL --security-opt no-new-privileges --network none)
+          test "$(docker image inspect -f '{{.Config.User}} {{.Os}}/{{.Architecture}}' "$image")" = 'node linux/amd64'
+          opts=(--rm --pull=never --read-only --cap-drop ALL --security-opt no-new-privileges --network none)
           docker run "${opts[@]}" --entrypoint node "$image" --input-type=module -e "
             import assert from 'node:assert/strict';
             import {loadPostwarSourceContext} from './apps/world-worker/dist/preparation/postwar-source-context.js';
             assert.notEqual(process.getuid(), 0);
+            assert.equal(process.env.ECONMIND_REGISTERED_NODE_REVISION, '$world');
             const c = await loadPostwarSourceContext(process.cwd());
             assert.equal(c.loaded.validatedFiles.length, 93);
             assert.equal(Object.keys(c.loaded.inputs.source.datasets).length, 34);"
@@ -126,21 +174,7 @@ jobs:
           docker run "${opts[@]}" "$image" > "$RUNNER_TEMP/registered-startup.log" 2>&1 || status=$?
           test "$status" -eq 1
           test "$(cat "$RUNNER_TEMP/registered-startup.log")" = '{"event":"REGISTERED_NODE_STARTUP_FAILED","code":"STARTUP_DEPENDENCY_FAILED"}'
-      - name: Retain the tested Linux image and checksum
-        if: steps.select.outputs.build == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          world=$(git rev-parse HEAD)
-          mkdir "$RUNNER_TEMP/registered-image"
-          cd "$RUNNER_TEMP/registered-image"
-          docker save "registered-node-ci:$world" | gzip -1 > registered-node.tar.gz
-          sha256sum registered-node.tar.gz > SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        if: steps.select.outputs.build == 'true'
-        with:
-          name: registered-http-image-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ${{ runner.temp }}/registered-image/
-          retention-days: 5
-          compression-level: 0
-          if-no-files-found: error
+          id=$(docker image inspect -f '{{.Id}}' "$image")
+          [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'event=%s world=%s os=%s image_id=%s\n' "$GITHUB_EVENT_NAME" "$world" "$COMPANION_REVISION" "$id"
+          docker save "$image" | gzip -n -1 | sha256sum | sed 's/  -$/  registered-node.tar.gz/'

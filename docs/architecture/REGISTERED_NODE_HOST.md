@@ -55,6 +55,18 @@ matching World/seed/admission/worker, bounded validity and revocation checks.
 Its current simulation time comes from that registration, not wall time or an
 operator-provided callback. Transactions hold and recheck the control record.
 
+For a PREOPEN HTTP host, explicitly append `--preopen-http` after the
+absolute configuration path. This mutually exclusive action never invokes the
+consumer, publication, renewal, or clock paths. It continuously closes new
+Office command intake using the existing definitive source-unavailable
+rejection; original receipt recovery and the ordinary read/health paths retain
+their existing authorization. It rejects enabled lobby or country-navigation
+configuration. This action does **not** create an execution registration,
+first lease, continuous host binding, or start permission. All actual startup
+admission and service prerequisites still apply. The existing health recovery
+label reflects a closed intake, not a successful launch. Never enable it with
+an example configuration or use its health response as admission evidence.
+
 Default process startup leaves the consumer unstarted. A separately controlled
 server integration may call the returned service's `consumer.consumeOnce()` for
 one finite step. Formal consumers remain `PREPARED` between such steps and
@@ -313,11 +325,16 @@ config only after verifying their compatibility with the current catalog
 and committed events, then repeat readiness and authorized readback
 before reopening the gateway.
 
-The existing Office connection workflow retains the tested Linux image for five
-days under `registered-http-image-<World SHA>`. To use that artifact on an
-authorized host, verify the artifact digest from the GitHub run, unzip it, run
-`sha256sum -c SHA256SUMS`, and use `docker load -i registered-node.tar.gz`.
-Check both revision labels against the approved release pair. Mount the host
-configuration and its referenced secrets separately at runtime. After artifact
-expiry, the same Git revision and pinned base can be built with the command
-above. Loading an image does not activate the service or season.
+For an isolated Office connection image check, dispatch from World `main`
+with the full `world_revision` and `companion_revision` in the reviewed
+[`ci-pair.txt`](../../deploy/registered-node/ci-pair.txt). Its third field is
+the companion commit’s `supabase/migrations` Git tree. Review a new line in
+place of the current one for each subsequent pair. The workflow revision may
+be newer than the selected World source. PR checks exercise the PR head
+against the catalog pin and do not qualify the selected pair for release.
+
+The workflow logs the image ID and export checksum without uploading the
+image or plan. For transfer use a separately authorized build and private
+retention path. Check both revision labels and the retained bytes before use.
+Mount configuration and secrets separately. Loading an image does not
+activate the service or season.

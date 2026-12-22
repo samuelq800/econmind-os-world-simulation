@@ -103,14 +103,26 @@ jobs:
           pnpm run pretest
           pnpm exec vitest run tests/foundation/bootstrap-http-probe.test.ts tests/foundation/process-ownership-watch.test.ts tests/foundation/bootstrap-lifecycle.test.ts tests/foundation/public-runtime-lifecycle.test.ts tests/world-core/postwar-bounded-prefix-pages.test.ts
       - name: Run unmodified official pnpm check
+        # Never upload raw checks, even for V09-only, Office-only or unknown diffs.
         shell: bash
         run: |
-          set -o pipefail
-          pnpm check 2>&1 | tee official-pnpm-check.log
-      - name: Upload raw official check output
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: official-pnpm-check-${{ github.sha }}
-          path: official-pnpm-check.log
-          if-no-files-found: error
+          set -euo pipefail
+          umask 077
+          exec 2>/dev/null
+          scratch=
+          finish() {
+            rc=$?
+            trap - EXIT INT TERM
+            if [[ -n "$scratch" ]] && ! rm -rf -- "$scratch" && (( rc == 0 )); then rc=1; fi
+            printf 'stage=official-pnpm-check exit=%d\n' "$rc"
+            exit "$rc"
+          }
+          trap finish EXIT
+          scratch=$(mktemp -d "${RUNNER_TEMP:?}/official-pnpm-check.XXXXXXXX")
+          unset GITHUB_STEP_SUMMARY GITHUB_OUTPUT GITHUB_ENV GITHUB_PATH GITHUB_STATE
+          pnpm check > "$scratch/output.log" 2>&1 &
+          child=$!
+          trap 'kill -TERM "$child" || :; exit 130' INT
+          trap 'kill -TERM "$child" || :; exit 143' TERM
+          wait "$child"
+          trap - INT TERM

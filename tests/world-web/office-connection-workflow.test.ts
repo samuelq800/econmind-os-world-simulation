@@ -1,5 +1,8 @@
-import { spawnSync } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   plan as catalogPlan,
   repositoryRoot,
@@ -103,4 +106,106 @@ describe('immutable migration object preparation', () => {
       'MIGRATION_MANIFEST_INVALID',
     );
   });
+});
+
+describe('registered image source selection', () => {
+  const selector = join(
+    repositoryRoot,
+    'deploy/registered-node/select-ci-pair.sh',
+  );
+  let dir: string;
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  const commit = () => {
+    git('add', '.');
+    git(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-qm',
+      'fixture',
+      '--allow-empty',
+    );
+    return git('rev-parse', 'HEAD');
+  };
+  const os = 'a'.repeat(40);
+  const tree = 'b'.repeat(40);
+  let world: string;
+  let head: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'image-pair-'));
+    git('init', '-q');
+    world = commit();
+    mkdirSync(join(dir, 'deploy/registered-node'), { recursive: true });
+    writeFileSync(
+      join(dir, 'deploy/registered-node/ci-pair.txt'),
+      `${world} ${os} ${tree}\n`,
+    );
+    head = commit();
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  function select(overrides: Record<string, string> = {}) {
+    return spawnSync('bash', [selector], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_REPOSITORY: 'samuelq800/econmind-os-world-simulation',
+        GITHUB_EVENT_NAME: 'workflow_dispatch',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_SHA: head,
+        REQUESTED_WORLD: world,
+        REQUESTED_OS: os,
+        ...overrides,
+      },
+    });
+  }
+
+  it('dispatches the reviewed source pair even when the workflow commit is newer', () => {
+    const selected = select();
+    expect(selected.status, selected.stderr).toBe(0);
+    expect(selected.stdout).toBe(
+      `world=${world}\ncompanion=${os}\nmigrations=${tree}\n`,
+    );
+  });
+  it('tests the actual PR head separately from the paired build', () => {
+    const pr = {
+      GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_REF: 'refs/pull/1/merge',
+      PR_HEAD: head,
+      REQUESTED_WORLD: '',
+      REQUESTED_OS: '',
+    };
+    expect(select(pr).stdout).toBe(
+      `world=${head}\ncompanion=${os}\nmigrations=${tree}\n`,
+    );
+    expect(select({ ...pr, PR_HEAD: world }).status).not.toBe(0);
+    expect(select({ ...pr, GITHUB_REF: 'refs/heads/main' }).status).not.toBe(0);
+    expect(select({ ...pr, REQUESTED_OS: os }).status).not.toBe(0);
+  });
+  it.each([
+    ['REQUESTED_OS', ''],
+    ['REQUESTED_OS', 'main'],
+    ['REQUESTED_OS', 'a'.repeat(39)],
+    ['REQUESTED_OS', 'c'.repeat(40)],
+    ['REQUESTED_WORLD', ''],
+    ['REQUESTED_WORLD', 'HEAD'],
+    ['REQUESTED_WORLD', 'c'.repeat(40)],
+    ['GITHUB_REF', 'refs/tags/test'],
+    ['GITHUB_REF', 'refs/heads/preview'],
+    ['GITHUB_SHA', 'c'.repeat(40)],
+    ['GITHUB_REPOSITORY', 'example/other'],
+    ['GITHUB_EVENT_NAME', 'push'],
+    ['GITHUB_EVENT_NAME', 'schedule'],
+  ])(
+    'rejects an unpaired %s=%s before emitting build outputs',
+    (field, value) => {
+      const result = select({ [field]: value });
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+    },
+  );
 });

@@ -199,7 +199,11 @@ function createApiServer(
     postwarTradeConnection !== undefined ||
     postwarIndustryConnection !== undefined ||
     postwarSocialConnection !== undefined ||
-    postwarTreasuryFxConnection !== undefined
+    postwarTreasuryFxConnection !== undefined ||
+    // A supplied closed-intake gate must cover the Finance-only compatibility
+    // composition too. The structured mux preserves original receipt recovery.
+    (postwarFinanceConnection !== undefined &&
+      commandRecoveryRequired !== undefined)
       ? createPostwarOfficeNodeRoute(
           {
             ...(postwarCentralBankConnection
@@ -507,7 +511,8 @@ function createApiServer(
     if (path === '/readyz') {
       void probeDatabase().then((databaseAvailable) => {
         if (response.destroyed) return;
-        const isReady = ready && databaseAvailable && (preopenReady?.() ?? true);
+        const isReady =
+          ready && databaseAvailable && (preopenReady?.() ?? true);
         sendJson(request, response, isReady ? 200 : 503, {
           service: 'world-api',
           status: isReady ? 'ok' : 'not-ready',
@@ -648,11 +653,17 @@ export async function startApiRuntime(
       )
         throw Error('POSTWAR_SHARED_NODE_EXCLUSIVE_EXACT_ENVIRONMENT_REQUIRED');
     }
-    if (dependencies.preopenReadConfiguration && (
-      !dependencies.preopenReady || shared || dependencies.postwarFinanceConnection ||
-      dependencies.postwarSocialConnection || dependencies.postwarTreasuryFxConnection ||
-      config.season1MyTeam || config.season1ConfirmedCountry
-    )) throw Error('PREOPEN_READ_ONLY_SCOPE_REQUIRED');
+    if (
+      dependencies.preopenReadConfiguration &&
+      (!dependencies.preopenReady ||
+        shared ||
+        dependencies.postwarFinanceConnection ||
+        dependencies.postwarSocialConnection ||
+        dependencies.postwarTreasuryFxConnection ||
+        config.season1MyTeam ||
+        config.season1ConfirmedCountry)
+    )
+      throw Error('PREOPEN_READ_ONLY_SCOPE_REQUIRED');
     officialCountryPool =
       config.officialCountryDatabase === undefined
         ? undefined
