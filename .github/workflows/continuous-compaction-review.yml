@@ -11,6 +11,9 @@ on:
       - 'tests/support/continuous-direct-worker-role-pg17.mjs'
       - 'tests/support/continuous-pinned-worker-pg17.mjs'
       - 'tests/support/registered-preopen-pg17.cjs'
+      - 'tests/support/continuous-consumer-recovery-pg17.mjs'
+      - 'apps/world-api/src/runtime/registered-consumer-recovery.ts'
+      - 'database/proposals/continuous-owner/registered-consumer-recovery.sql'
       - 'database/proposals/continuous-owner/preopen-bridge.sql'
       - 'database/proposals/preopen-owner/registered-preopen.sql'
       - 'apps/world-api/src/runtime/registered-pinned-worker.ts'
@@ -60,6 +63,7 @@ jobs:
           FIXTURE_PORT=55483 node tests/support/continuous-schedule-compaction-pglite.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-direct-worker-role-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-pinned-worker-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-consumer-recovery-pg17.mjs
       - name: Real protected owner bridge splice on isolated PostgreSQL 17
         shell: bash
         run: |
