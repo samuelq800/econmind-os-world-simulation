@@ -3,17 +3,17 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - ".github/workflows/chunked-legacy-adapter-review.yml"
-      - "database/proposals/chunked-source-consumer/**"
-      - "database/proposals/helpers/derive-opening-compact-indexes.mjs"
-      - "database/proposals/helpers/render-legacy-chunked-adapters.mjs"
-      - "database/proposals/helpers/render-legacy-owner-replacement.mjs"
-      - "database/proposals/helpers/render-legacy-inventory-replacement.mjs"
-      - "tests/support/chunked-opening-legacy-guard-pglite.mjs"
-      - "tests/support/chunked-opening-legacy-owner-*.mjs"
-      - "tests/support/chunked-opening-compact-derivation.test.mjs"
-      - "tests/support/chunked-opening-legacy-adapters.test.mjs"
-      - "tests/support/chunked-opening-legacy-index-readers-pglite.mjs"
+      - '.github/workflows/chunked-legacy-adapter-review.yml'
+      - 'database/proposals/chunked-source-consumer/**'
+      - 'database/proposals/helpers/derive-opening-compact-indexes.mjs'
+      - 'database/proposals/helpers/render-legacy-chunked-adapters.mjs'
+      - 'database/proposals/helpers/render-legacy-owner-replacement.mjs'
+      - 'database/proposals/helpers/render-legacy-inventory-replacement.mjs'
+      - 'tests/support/chunked-opening-legacy-guard-pglite.mjs'
+      - 'tests/support/chunked-opening-legacy-owner-*.mjs'
+      - 'tests/support/chunked-opening-compact-derivation.test.mjs'
+      - 'tests/support/chunked-opening-legacy-adapters.test.mjs'
+      - 'tests/support/chunked-opening-legacy-index-readers-pglite.mjs'
 permissions:
   contents: read
 jobs:

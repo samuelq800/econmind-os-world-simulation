@@ -1,18 +1,18 @@
-import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { PGlite } from "@electric-sql/pglite";
-const sha = (x) => createHash("sha256").update(x).digest("hex");
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+const sha = (x) => createHash('sha256').update(x).digest('hex');
 let d, nativeClient;
 if (process.env.FIXTURE_PORT) {
   assert.equal(Number(process.env.FIXTURE_PORT), 55495);
-  const { default: pg } = await import("pg");
+  const { default: pg } = await import('pg');
   const c = new pg.Client({
-    host: "127.0.0.1",
+    host: '127.0.0.1',
     port: 55495,
-    user: "postgres",
-    database: "postgres",
-    password: "fixture-only-password",
+    user: 'postgres',
+    database: 'postgres',
+    password: 'fixture-only-password',
     statement_timeout: 15000,
   });
   await c.connect();
@@ -21,8 +21,8 @@ if (process.env.FIXTURE_PORT) {
       "select current_setting('cluster_name') cluster,host(inet_server_addr()) host,version() v",
     )
   ).rows[0];
-  assert.equal(result.cluster, "econmind_legacy_guard_disposable");
-  assert.equal(result.host, "127.0.0.1");
+  assert.equal(result.cluster, 'econmind_legacy_guard_disposable');
+  assert.equal(result.host, '127.0.0.1');
   assert.match(result.v, /PostgreSQL 17\./);
   nativeClient = pg;
   d = {
@@ -33,7 +33,7 @@ if (process.env.FIXTURE_PORT) {
 } else d = new PGlite();
 const q = (s, a) => d.query(s, a),
   x = (s) => d.exec(s);
-const file = (p) => readFile(new URL("../../" + p, import.meta.url), "utf8");
+const file = (p) => readFile(new URL('../../' + p, import.meta.url), 'utf8');
 try {
   await x(`create schema world_v2;create role anon;create role authenticated;create role service_role;
  create role world_v2_finance_budget_source_owner nologin;create role world_v2_finance_budget_source_publisher nologin;create role world_v2_finance_budget_source_reader nologin;
@@ -77,11 +77,11 @@ $$;
   // Scoped original definer readers, real source hashes; no direct index grant.
   await x(
     await file(
-      "database/proposals/chunked-source-consumer/legacy-index-readers.sql",
+      'database/proposals/chunked-source-consumer/legacy-index-readers.sql',
     ),
   );
-  const auth = "a".repeat(64),
-    admission = "ADMISSION_" + auth.toUpperCase();
+  const auth = 'a'.repeat(64),
+    admission = 'ADMISSION_' + auth.toUpperCase();
   await q(
     "insert into world_v2.opening_seed values('WORLD_FIXTURE','S','FP','CHUNKED'),('WORLD_INLINE','I','IFP','INLINE')",
   );
@@ -100,8 +100,8 @@ $$;
     "insert into world_v2.opening_finance_identity_index values('WORLD_FIXTURE','COUNTRY_01','GOV','AAA');insert into world_v2.opening_social_registration_index values('WORLD_FIXTURE','COUNTRY_01','SRC','HASH');",
   );
   for (const [kind, rows] of [
-    ["FINANCE_COUNTRY_IDENTITY", [["COUNTRY_01", "GOV", "AAA"]]],
-    ["SOCIAL_REGISTRATION", [["COUNTRY_01", "SRC", "HASH"]]],
+    ['FINANCE_COUNTRY_IDENTITY', [['COUNTRY_01', 'GOV', 'AAA']]],
+    ['SOCIAL_REGISTRATION', [['COUNTRY_01', 'SRC', 'HASH']]],
   ]) {
     const payload = JSON.stringify(rows);
     await q(
@@ -111,7 +111,7 @@ $$;
   }
   await x(
     await file(
-      "database/proposals/chunked-source-consumer/legacy-publication-guard.sql",
+      'database/proposals/chunked-source-consumer/legacy-publication-guard.sql',
     ),
   );
   const guard = (
@@ -119,7 +119,7 @@ $$;
       "select proconfig from pg_proc where oid='world_v2.guard_chunked_legacy_source_publication()'::regprocedure",
     )
   ).rows[0].proconfig;
-  assert.deepEqual(guard, ["search_path=pg_catalog, pg_temp"]);
+  assert.deepEqual(guard, ['search_path=pg_catalog, pg_temp']);
   await x(`create trigger fixture_fin_guard before insert on world_v2.finance_budget_policy_original for each row execute function world_v2.guard_chunked_legacy_source_publication();
  create trigger fixture_soc_guard before insert on world_v2.social_operating_source_registration for each row execute function world_v2.guard_chunked_legacy_source_publication();
  create function world_v2.fixture_fin(w text,c text,fp text,ad text,p text) returns void language plpgsql security definer set search_path=pg_catalog as $$begin
@@ -134,42 +134,42 @@ $$;
  alter function world_v2.fixture_soc(text,text,text,text,text,text) owner to world_v2_social_source_owner;
  revoke all on function world_v2.fixture_soc(text,text,text,text,text,text) from public;
  grant execute on function world_v2.fixture_soc(text,text,text,text,text,text) to world_v2_social_source_publisher;`);
-  const policy = (g = "GOV") =>
+  const policy = (g = 'GOV') =>
     JSON.stringify({
-      worldId: "WORLD_FIXTURE",
-      countryId: "COUNTRY_01",
+      worldId: 'WORLD_FIXTURE',
+      countryId: 'COUNTRY_01',
       governmentEntityId: g,
-      currency: "AAA",
-      envelopeRef: "ENV",
-      effectivePeriodRef: "PERIOD",
+      currency: 'AAA',
+      envelopeRef: 'ENV',
+      effectivePeriodRef: 'PERIOD',
     });
   const fin = (p = policy(), a = admission) =>
     q("select world_v2.fixture_fin('WORLD_FIXTURE','COUNTRY_01','FP',$1,$2)", [
       a,
       p,
     ]);
-  const soc = (src = "SRC", h = "HASH") =>
+  const soc = (src = 'SRC', h = 'HASH') =>
     q(
       "select world_v2.fixture_soc('WORLD_FIXTURE','COUNTRY_01','FP',$1,$2,$3)",
       [admission, src, h],
     );
-  await x("set role world_v2_finance_budget_source_publisher");
+  await x('set role world_v2_finance_budget_source_publisher');
   await fin();
-  await assert.rejects(fin(policy("FORGED")), /EXACT_SOURCE_REQUIRED/);
-  await assert.rejects(fin(policy(), "BAD"), /no rows/);
+  await assert.rejects(fin(policy('FORGED')), /EXACT_SOURCE_REQUIRED/);
+  await assert.rejects(fin(policy(), 'BAD'), /no rows/);
   await assert.rejects(soc(), /permission denied/);
-  await x("reset role;set role world_v2_social_source_publisher");
+  await x('reset role;set role world_v2_social_source_publisher');
   await soc();
-  await assert.rejects(soc("SRC", "FORGED"), /EXACT_SOURCE_REQUIRED/);
+  await assert.rejects(soc('SRC', 'FORGED'), /EXACT_SOURCE_REQUIRED/);
   await assert.rejects(fin(), /permission denied/);
-  await x("reset role;set role anon");
+  await x('reset role;set role anon');
   await assert.rejects(fin(), /permission denied/);
-  await x("reset role");
+  await x('reset role');
   await x(
-    "begin isolation level repeatable read;set local role world_v2_finance_budget_source_publisher",
+    'begin isolation level repeatable read;set local role world_v2_finance_budget_source_publisher',
   );
   await assert.rejects(fin(), /READ_COMMITTED_REQUIRED/);
-  await x("rollback");
+  await x('rollback');
   // Direct privileged CHUNKED insert is not accepted merely because the index is valid.
   await assert.rejects(
     q(
@@ -179,13 +179,13 @@ $$;
     /NATIVE_PUBLISHER_REQUIRED/,
   );
   if (nativeClient) {
-    const pid = (await q("select pg_backend_pid() pid")).rows[0].pid;
+    const pid = (await q('select pg_backend_pid() pid')).rows[0].pid;
     const revoker = new nativeClient.Client({
-      host: "127.0.0.1",
+      host: '127.0.0.1',
       port: 55495,
-      user: "postgres",
-      database: "postgres",
-      password: "fixture-only-password",
+      user: 'postgres',
+      database: 'postgres',
+      password: 'fixture-only-password',
       statement_timeout: 15000,
     });
     await revoker.connect();
@@ -193,7 +193,7 @@ $$;
       await revoker.query(
         "begin;set local role world_v2_admission_release;insert into world_v2.runtime_admission_publication_revocation values('AUTH');reset role",
       );
-      await x("set role world_v2_finance_budget_source_publisher");
+      await x('set role world_v2_finance_budget_source_publisher');
       const waiting = fin().then(
         () => ({ ok: true }),
         (error) => ({ ok: false, error }),
@@ -201,7 +201,7 @@ $$;
       let blocked = false;
       for (let n = 0; n < 40; n++) {
         const b = (
-          await revoker.query("select cardinality(pg_blocking_pids($1)) n", [
+          await revoker.query('select cardinality(pg_blocking_pids($1)) n', [
             pid,
           ])
         ).rows[0].n;
@@ -212,15 +212,15 @@ $$;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       assert.equal(blocked, true);
-      await revoker.query("commit");
+      await revoker.query('commit');
       const final = await waiting;
       assert.equal(final.ok, false);
       assert.match(final.error.message, /SIGNED_ADMISSION_REQUIRED/);
       console.log(
-        "TEST_ONLY_PG17_LEGACY_ADMISSION_REVOKE_RACE_READ_COMMITTED_PASS",
+        'TEST_ONLY_PG17_LEGACY_ADMISSION_REVOKE_RACE_READ_COMMITTED_PASS',
       );
     } finally {
-      await revoker.query("rollback").catch(() => {});
+      await revoker.query('rollback').catch(() => {});
       await revoker.end();
     }
   } else {
@@ -229,13 +229,13 @@ $$;
     );
     await assert.rejects(fin(), /SIGNED_ADMISSION_REQUIRED/);
   }
-  await x("reset role;set role world_v2_social_source_publisher");
+  await x('reset role;set role world_v2_social_source_publisher');
   await assert.rejects(soc(), /SIGNED_ADMISSION_REQUIRED/);
-  await x("reset role");
+  await x('reset role');
   assert.equal(
     (
       await q(
-        "select count(*)::int n from world_v2.finance_budget_policy_original",
+        'select count(*)::int n from world_v2.finance_budget_policy_original',
       )
     ).rows[0].n,
     1,
@@ -243,15 +243,15 @@ $$;
   assert.equal(
     (
       await q(
-        "select count(*)::int n from world_v2.social_operating_source_registration",
+        'select count(*)::int n from world_v2.social_operating_source_registration',
       )
     ).rows[0].n,
     1,
   );
   console.log(
-    "TEST_ONLY_" +
-      (process.env.FIXTURE_PORT ? "PG17" : "PGLITE") +
-      "_LEGACY_PUBLICATION_GUARD_EXACT_OWNER_SOURCE_REVOKE_PASS",
+    'TEST_ONLY_' +
+      (process.env.FIXTURE_PORT ? 'PG17' : 'PGLITE') +
+      '_LEGACY_PUBLICATION_GUARD_EXACT_OWNER_SOURCE_REVOKE_PASS',
   );
 } finally {
   await d.close();

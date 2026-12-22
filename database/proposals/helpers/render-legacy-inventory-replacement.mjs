@@ -1,10 +1,10 @@
 /** Review-only invoker replacement. Exact three original body hashes come
  * from independent catalog/checked source comparison; no new execution grant. */
-import { createHash } from "node:crypto";
-import { renderLegacyChunkedAdapter } from "./render-legacy-chunked-adapters.mjs";
-const sha = (x) => createHash("sha256").update(x).digest("hex");
+import { createHash } from 'node:crypto';
+import { renderLegacyChunkedAdapter } from './render-legacy-chunked-adapters.mjs';
+const sha = (x) => createHash('sha256').update(x).digest('hex');
 const need = (ok) => {
-  if (!ok) throw Error("LEGACY_INVENTORY_EXACT_SOURCE_REQUIRED");
+  if (!ok) throw Error('LEGACY_INVENTORY_EXACT_SOURCE_REQUIRED');
 };
 export function renderLegacyInventoryReplacement({
   body,
@@ -14,15 +14,15 @@ export function renderLegacyInventoryReplacement({
 }) {
   need(
     [reviewedOriginalBodySha256, postingBodySha256, triggerBodySha256].every(
-      (v) => typeof v === "string" && /^[a-f0-9]{64}$/u.test(v),
+      (v) => typeof v === 'string' && /^[a-f0-9]{64}$/u.test(v),
     ),
   );
   const replacement = renderLegacyChunkedAdapter({
-    kind: "inventory",
+    kind: 'inventory',
     body,
     reviewedOriginalBodySha256,
   });
-  const tag = "$source_" + sha(replacement).slice(0, 16) + "$";
+  const tag = '$source_' + sha(replacement).slice(0, 16) + '$';
   need(!replacement.includes(tag));
   return `DO $inventory_legacy$ DECLARE p pg_proc; old_p pg_proc; new_p pg_proc; definition text;
  replacement text:=${tag}${replacement}${tag}; BEGIN

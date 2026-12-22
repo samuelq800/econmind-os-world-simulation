@@ -1,30 +1,30 @@
 /** Review-only atomic installation for the existing Finance/Social owners.
  * No production pins, data, credentials or native dispatch. Existing legacy
  * preactivation triggers are intentionally untouched. */
-import { createHash } from "node:crypto";
-import { renderLegacyChunkedAdapter } from "./render-legacy-chunked-adapters.mjs";
+import { createHash } from 'node:crypto';
+import { renderLegacyChunkedAdapter } from './render-legacy-chunked-adapters.mjs';
 
-const sha = (s) => createHash("sha256").update(s).digest("hex");
+const sha = (s) => createHash('sha256').update(s).digest('hex');
 const specs = [
   [
-    "finance-policy",
-    "world_v2_finance_budget_source_owner",
-    "publish_finance_budget_policy(text,text,text,text,text,text)",
+    'finance-policy',
+    'world_v2_finance_budget_source_owner',
+    'publish_finance_budget_policy(text,text,text,text,text,text)',
   ],
   [
-    "social-single",
-    "world_v2_social_source_owner",
-    "register_social_operating_source(text,text)",
+    'social-single',
+    'world_v2_social_source_owner',
+    'register_social_operating_source(text,text)',
   ],
   [
-    "social-world",
-    "world_v2_social_source_owner",
-    "register_social_operating_source_world(text)",
+    'social-world',
+    'world_v2_social_source_owner',
+    'register_social_operating_source_world(text)',
   ],
 ];
 const dollar = (value) => {
-  const tag = "$source_" + sha(value).slice(0, 16) + "$";
-  if (value.includes(tag)) throw Error("LEGACY_OWNER_SOURCE_TAG_COLLISION");
+  const tag = '$source_' + sha(value).slice(0, 16) + '$';
+  if (value.includes(tag)) throw Error('LEGACY_OWNER_SOURCE_TAG_COLLISION');
   return tag + value + tag;
 };
 function roleGuard(owner) {
@@ -35,13 +35,13 @@ function roleGuard(owner) {
 }
 export function renderLegacyOwnerReplacement(inputs) {
   if (
-    Object.keys(inputs).sort().join(",") !==
+    Object.keys(inputs).sort().join(',') !==
     specs
       .map(([k]) => k)
       .sort()
-      .join(",")
+      .join(',')
   )
-    throw Error("LEGACY_OWNER_EXACT_SET_REQUIRED");
+    throw Error('LEGACY_OWNER_EXACT_SET_REQUIRED');
   const out = [
     `DO $legacy_install$ BEGIN
  IF session_user<>'postgres' OR current_user<>session_user OR current_setting('role')<>'none'
@@ -88,5 +88,5 @@ REVOKE ${owner} FROM postgres GRANTED BY postgres;
 DO $legacy_restore$ BEGIN IF NOT (${roleGuard(owner)})
  THEN RAISE EXCEPTION 'LEGACY_OWNER_GRAPH_NOT_RESTORED'; END IF; END $legacy_restore$;`);
   }
-  return out.join("\n") + "\n";
+  return out.join('\n') + '\n';
 }
