@@ -52,6 +52,25 @@ export function renderLegacyChunkedAdapter({
       " select (x->>'canonicalPayload')::jsonb into strict financial",
       " if p->>'governmentEntityId'",
       ` IF s.payload_storage='CHUNKED' THEN
+ -- Existing rule checks must reject SQL NULL as well as wrong values. This
+ -- branch changes no rule, policy, funding, term or existing INLINE behavior.
+ IF p is null OR jsonb_typeof(p) IS DISTINCT FROM 'object'
+ OR p->>'schemaVersion' IS DISTINCT FROM 'finance-native-budget-policy-v1'
+ OR p->>'ruleRef' IS DISTINCT FROM 'FINANCE_ORDINARY_SELF_ADMINISTRATION_FULL_V1'
+ OR p->>'requestingOfficeId' IS DISTINCT FROM 'FINANCE'
+ OR p->>'programmeOwnerOfficeId' IS DISTINCT FROM 'FINANCE'
+ OR p->>'classification' IS DISTINCT FROM 'ORDINARY_DEPARTMENTAL'
+ OR p->>'funding' IS DISTINCT FROM 'FULL_UNCONDITIONAL'
+ OR p->'requiredApprovalOffices' IS DISTINCT FROM '["FINANCE"]'::jsonb
+ OR p_normative_sha256 IS DISTINCT FROM '6152e2c87a5545e1c354c8a6dbe8b948bbfcb3d396ef54624d9326d0bc1b8385'
+ OR p->>'sourceDocumentSHA256' IS DISTINCT FROM 'sha256:'||p_normative_sha256
+ OR p->'normativeUnits' IS DISTINCT FROM '["FINANCE-U0247","FINANCE-U0252","FINANCE-U0265","FINANCE-U0295"]'::jsonb
+ OR coalesce(p->>'governmentEntityId','')='' OR coalesce(p->>'currency','')=''
+ OR coalesce(p->>'countryId','')='' OR coalesce(p->>'envelopeRef','')='' OR coalesce(p->>'effectivePeriodRef','')=''
+ OR coalesce(p->>'validFromSimTime','')!~'^(0|[1-9][0-9]*)$'
+ OR coalesce(p->>'validUntilSimTime','')!~'^(0|[1-9][0-9]*)$'
+ OR p_ref IS NULL OR p_issuer IS NULL
+ THEN RAISE EXCEPTION 'BUDGET_CHUNKED_EXACT_POLICY_FIELDS_REQUIRED' USING ERRCODE='23514';END IF;
  SELECT jsonb_build_object('government',i.government_entity_id),jsonb_build_object('localCurrency',i.currency)
  INTO STRICT roster,country
  FROM world_v2.read_opening_finance_identity_v2(s.world_id,p->>'countryId',s.seed_fingerprint) i;
