@@ -62,6 +62,21 @@ try{
  const actual=guard.wrap({async consumeOnce(){calls++;await rejected('CMD_REJECTED');return {status:'PROCESSED',commandId:'CMD_REJECTED'};}});
  assert.equal((await actual.consumeOnce()).status,'PROCESSED');assert.equal(await guard.read(),'CLEAR');
  assert.equal((await admin.query('select count(*)::int n from private.season1_consumer_turn_end')).rows[0].n,1);
+ // Real ledger event and FINAL with a synthetic persisted derived document;
+ // acknowledgement must match the exact committed World head.
+ await add('CMD_COMMITTED');
+ const committed=guard.wrap({async consumeOnce(){
+   calls++;
+   await admin.query("insert into world_v2.authoritative_event(world_id,event_id,event_sequence,world_version,causation_command_id,correlation_id,event_type,schema_version,canonical_payload,payload_sha256,event_fingerprint,sim_time,recorded_at_real) values($1,'EVENT_TEST',1,1,'CMD_COMMITTED','CORR_TEST','TEST','TEST','{}',$2,$2,0,clock_timestamp())",[world,fp]);
+   await admin.query("insert into world_v2.command_receipt(world_id,command_id,schema_version,command_fingerprint,outcome,transition_id,world_version_before,world_version_after,sim_time,event_ids,recorded_at_real) values($1,'CMD_COMMITTED','command-receipt-v2',$2,'COMMITTED','CMD_COMMITTED',0,1,0,'[\"EVENT_TEST\"]',clock_timestamp())",[world,fp]);
+   await admin.query("update world_v2.command_queue set queue_state='FINALIZED',finalized_at_real=clock_timestamp() where world_id=$1 and command_id='CMD_COMMITTED'",[world]);
+   await admin.query("update world_v2.world_head set world_version=1,event_sequence=1 where world_id=$1",[world]);
+   await admin.query("insert into world_v2.postwar_paged_current_document values('DOC_TEST',$1,'COUNTRY_01',1,1)",[world]);
+   return {status:'PROCESSED',commandId:'CMD_COMMITTED',derivedPublication:{status:'PUBLISHED',commandId:'CMD_COMMITTED',countryId:'COUNTRY_01',head:{worldId:world,worldVersion:'1',eventSequence:'1'},documentCount:1,captain:'NO_REGISTERED_ORIGINAL'}};
+ }});
+ assert.equal((await committed.consumeOnce()).status,'PROCESSED');
+ assert.equal(await read(),'CLEAR');
+ assert.equal((await admin.query('select count(*)::int n from private.season1_consumer_turn_end')).rows[0].n,2);
  // A lost acknowledgement is sticky both in-process and across fresh calls.
  await add('CMD_UNCERTAIN');
  const fail=guard.wrap({async consumeOnce(){calls++;await rejected('CMD_UNCERTAIN');throw Error('TEST_ONLY_LOST_ACK');}});
@@ -70,10 +85,10 @@ try{
  const restart=createRegisteredConsumerRecovery({database:db,worldId:world,registrationRef:reg});
  assert.equal(await restart.read(),'REQUIRED');
  await assert.rejects(restart.wrap({async consumeOnce(){calls++;throw Error('NO_RETRY');}}).consumeOnce(),/CONTINUOUS_CONSUMER_REQUIRES_RECOVERY/);
- assert.equal(calls,2);
+ assert.equal(calls,3);
  await assert.rejects(worker.query("delete from private.season1_consumer_turn_begin"),{code:'42501'});
- assert.equal((await admin.query('select count(*)::int n from private.season1_consumer_turn_begin')).rows[0].n,2);
- assert.equal((await admin.query('select count(*)::int n from private.season1_consumer_turn_end')).rows[0].n,1);
+ assert.equal((await admin.query('select count(*)::int n from private.season1_consumer_turn_begin')).rows[0].n,3);
+ assert.equal((await admin.query('select count(*)::int n from private.season1_consumer_turn_end')).rows[0].n,2);
  console.log('TEST_ONLY_PG17_DURABLE_CONSUMER_RECOVERY_NO_RETRY_PASS');
 }finally{
  await worker?.end();await admin?.end();await root.end();
