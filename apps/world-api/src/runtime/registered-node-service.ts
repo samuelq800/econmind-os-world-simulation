@@ -46,6 +46,7 @@ import {
   retireRegisteredNodeRentSourceAfterDrain,
 } from './registered-node-beneficial-rent-loader.js';
 
+const issuedConfiguredNodeServices = new WeakSet<object>();
 export async function startConfiguredRegisteredNodeService(input: {
   readonly repositoryRoot: string;
   readonly configurationPath: string;
@@ -383,7 +384,7 @@ export async function startConfiguredRegisteredNodeService(input: {
         registrationRef: c.executionRegistrationRef,
       },
     };
-    return Object.freeze({
+    const configured = Object.freeze({
       ...started,
       ready: () => !closing && started.ready(),
       publishLaunchCheck(signal: AbortSignal) {
@@ -428,6 +429,22 @@ export async function startConfiguredRegisteredNodeService(input: {
           },
         });
       },
+      async readContinuousRentFrontier(
+        head: Readonly<{
+          revision: string;
+          factSha256: string;
+          simTime: string;
+        }>,
+      ) {
+        if (
+          closing ||
+          !started.ready() ||
+          !input.continuousWorker ||
+          !shared.beneficialRent
+        )
+          throw Error('CONFIGURED_CONTINUOUS_RENT_FRONTIER_NOT_READY');
+        return shared.beneficialRent.readContinuousRentFrontier(head);
+      },
       publishDueIndustryWork(
         scope: Readonly<{
           countryId: string;
@@ -469,6 +486,8 @@ export async function startConfiguredRegisteredNodeService(input: {
       },
       shutdown,
     });
+    issuedConfiguredNodeServices.add(configured);
+    return configured;
   } catch (error) {
     const cleanupErrors: unknown[] = [];
     try {
@@ -484,4 +503,17 @@ export async function startConfiguredRegisteredNodeService(input: {
       );
     throw error;
   }
+}
+
+export type ConfiguredRegisteredNodeService = Awaited<
+  ReturnType<typeof startConfiguredRegisteredNodeService>
+>;
+export function isConfiguredRegisteredNodeService(
+  value: unknown,
+): value is ConfiguredRegisteredNodeService {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    issuedConfiguredNodeServices.has(value)
+  );
 }

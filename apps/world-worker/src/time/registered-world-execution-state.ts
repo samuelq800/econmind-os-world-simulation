@@ -33,23 +33,28 @@ interface RegisteredWorldExecutionCommon {
   readonly validUntilReal: string;
 }
 export type RegisteredWorldExecutionState = RegisteredWorldExecutionCommon &
-  (Readonly<{
-    schemaVersion: 'world-command-execution-registration-v1';
-    controlMode: 'MANUAL_FINITE';
-  }> | Readonly<{
-    schemaVersion: 'world-continuous-execution-registration-v1';
-    controlMode: 'CONTINUOUS';
-    mode: 'RUNNING';
-    startReceiptId: string;
-    clockRevision: string;
-    clockFactSha256: string;
-    controlRevision: string;
-    fencingToken: string;
-  }>);
+  (
+    | Readonly<{
+        schemaVersion: 'world-command-execution-registration-v1';
+        controlMode: 'MANUAL_FINITE';
+      }>
+    | Readonly<{
+        schemaVersion: 'world-continuous-execution-registration-v1';
+        controlMode: 'CONTINUOUS';
+        mode: 'RUNNING';
+        startReceiptId: string;
+        clockRevision: string;
+        clockFactSha256: string;
+        controlRevision: string;
+        fencingToken: string;
+      }>
+  );
 type ExecutionMode = RegisteredWorldExecutionState['controlMode'];
-const canonicalCounter = (value: unknown, minimum=0n): boolean =>
-  typeof value === 'string' && /^(0|[1-9][0-9]{0,18})$/u.test(value) &&
-  BigInt(value) >= minimum && BigInt(value) <= 9223372036854775807n;
+const canonicalCounter = (value: unknown, minimum = 0n): boolean =>
+  typeof value === 'string' &&
+  /^(0|[1-9][0-9]{0,18})$/u.test(value) &&
+  BigInt(value) >= minimum &&
+  BigInt(value) <= 9223372036854775807n;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const refs = [
   'registrationRef',
@@ -80,7 +85,16 @@ export function parseRegisteredWorldExecutionState(
     'simTime',
     'validFromReal',
     'validUntilReal',
-    ...(continuous ? ['mode','startReceiptId','clockRevision','clockFactSha256','controlRevision','fencingToken'] : []),
+    ...(continuous
+      ? [
+          'mode',
+          'startReceiptId',
+          'clockRevision',
+          'clockFactSha256',
+          'controlRevision',
+          'fencingToken',
+        ]
+      : []),
   ];
   if (
     !v ||
@@ -93,8 +107,8 @@ export function parseRegisteredWorldExecutionState(
         v.mode !== 'RUNNING' ||
         !/^START_[A-F0-9]{64}$/u.test(v.startReceiptId) ||
         !canonicalCounter(v.clockRevision) ||
-        !canonicalCounter(v.controlRevision,1n) ||
-        !canonicalCounter(v.fencingToken,1n) ||
+        !canonicalCounter(v.controlRevision, 1n) ||
+        !canonicalCounter(v.fencingToken, 1n) ||
         !/^[a-f0-9]{64}$/u.test(v.clockFactSha256)
       : v.schemaVersion !== 'world-command-execution-registration-v1' ||
         v.controlMode !== 'MANUAL_FINITE') ||
@@ -132,7 +146,7 @@ interface ClockInput {
   workerId: string;
   registrationRef: string;
 }
-type Entry=ClockInput & { readonly mode:ExecutionMode };
+type Entry = ClockInput & { readonly mode: ExecutionMode };
 const clocks = new WeakMap<object, Readonly<Entry>>();
 const consumerOwners = new Map<string, object>();
 export function reserveRegisteredWorldFiniteConsumer(
@@ -176,7 +190,12 @@ export async function readRegisteredWorldExecutionFrom(
   const r = await tx.query<{
     registration_text: string;
     registration_sha256: string;
-  }>(e.mode === 'CONTINUOUS' ? CONTINUOUS_EXECUTION_STATE_QUERY : WORLD_EXECUTION_STATE_QUERY, [e.worldId, e.workerId, e.registrationRef]);
+  }>(
+    e.mode === 'CONTINUOUS'
+      ? CONTINUOUS_EXECUTION_STATE_QUERY
+      : WORLD_EXECUTION_STATE_QUERY,
+    [e.worldId, e.workerId, e.registrationRef],
+  );
   const row = r.rows[0];
   if (
     r.rows.length !== 1 ||
@@ -200,7 +219,7 @@ export async function readRegisteredWorldExecutionFrom(
 export function createRegisteredWorldExecutionClock(
   input: ClockInput,
 ): Readonly<DurableConsumptionClock> {
-  return createFixedRegisteredClock(input,'MANUAL_FINITE');
+  return createFixedRegisteredClock(input, 'MANUAL_FINITE');
 }
 /** Dedicated trusted owner path. The database routine must hold actual
  * successor registration, clock cutoff and lease through the transaction.
@@ -208,11 +227,11 @@ export function createRegisteredWorldExecutionClock(
 export function createRegisteredContinuousWorldExecutionClock(
   input: ClockInput,
 ): Readonly<DurableConsumptionClock> {
-  return createFixedRegisteredClock(input,'CONTINUOUS');
+  return createFixedRegisteredClock(input, 'CONTINUOUS');
 }
 function createFixedRegisteredClock(
   input: ClockInput,
-  mode:ExecutionMode,
+  mode: ExecutionMode,
 ): Readonly<DurableConsumptionClock> {
   if (
     !input.database ||

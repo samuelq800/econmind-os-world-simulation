@@ -14,6 +14,7 @@ import { bindRegisteredContinuousCustodyControl } from './registered-continuous-
 
 import { continuousWorkerDirectConfig } from './registered-continuous-host-config.js';
 
+const issuedContinuousHostTransports = new WeakSet<object>();
 const ref = /^[A-Z][A-Z0-9_-]{0,255}$/u;
 
 export async function openConfiguredContinuousHostTransport(input: {
@@ -132,7 +133,8 @@ export async function openConfiguredContinuousHostTransport(input: {
         throw Error('CONTINUOUS_HOST_CONFIG_CHANGED');
     };
     await verifyConfiguration();
-    return Object.freeze({
+    const transport = Object.freeze({
+      projectRef: config.read.auth.projectRef,
       configurationSha256,
       configurationPath: input.configurationPath,
       preopenRegistrationRef: input.preopenRegistrationRef,
@@ -148,6 +150,8 @@ export async function openConfiguredContinuousHostTransport(input: {
       isReady: () => !closing && custody!.isReady(),
       close,
     });
+    issuedContinuousHostTransports.add(transport);
+    return transport;
   } catch (error) {
     try {
       await close();
@@ -160,4 +164,17 @@ export async function openConfiguredContinuousHostTransport(input: {
     }
     throw error;
   }
+}
+
+export type ConfiguredContinuousHostTransport = Awaited<
+  ReturnType<typeof openConfiguredContinuousHostTransport>
+>;
+export function isConfiguredContinuousHostTransport(
+  value: unknown,
+): value is ConfiguredContinuousHostTransport {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    issuedContinuousHostTransports.has(value)
+  );
 }

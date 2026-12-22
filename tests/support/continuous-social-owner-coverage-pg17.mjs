@@ -163,7 +163,7 @@ try {
   assert.equal(await verify(false), true);
   await admin.query('rollback');
   await admin.query('begin isolation level repeatable read');
-  assert.equal(await verify(), false);
+  assert.equal(await verify(), true);
   await admin.query('rollback');
   await assert.rejects(
     worker.query(
@@ -186,13 +186,17 @@ try {
   await boot.query(
     "update world_v2.social_operating_match_publisher set valid_until_day=1 where country_id='COUNTRY_70'",
   );
+  await admin.query('begin isolation level repeatable read');
+  await admin.query('select 1 from private.season1_continuous_ticket');
   await boot.query(
     "insert into world_v2.social_operating_match_publisher_revocation values($1,'GRANT_1')",
     [world],
   );
+  await assert.rejects(verify(), { code: '40001' });
+  await admin.query('rollback');
   assert.equal(await verify(), false);
   console.log(
-    'TEST_ONLY_PG17_SOCIAL_DAY_ZERO_NON_SUPERUSER_OWNER_FENCE_NO_SELECT_PASS',
+    'TEST_ONLY_PG17_SOCIAL_DAY_ZERO_NON_SUPERUSER_OWNER_FENCE_NO_SELECT_PASS\nTEST_ONLY_PG17_RR_STALE_FENCE_REVOCATION_40001_PASS',
   );
 } finally {
   await pub?.end();

@@ -30,6 +30,14 @@ on:
       - 'apps/world-api/src/runtime/registered-continuous-host-config.ts'
       - 'apps/world-api/src/runtime/registered-continuous-host-transport.ts'
       - 'tests/world-api/registered-continuous-host-transport.test.ts'
+      - 'apps/world-worker/src/persistence/continuous-rent-frontier.ts'
+      - 'apps/world-worker/src/persistence/postwar-beneficial-housing-rent-runtime.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-rent-host-ports.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-rent-cohort.ts'
+      - 'database/proposals/continuous-owner/beneficial-rent-runtime-frontier-read.sql'
+      - 'tests/world-core/continuous-rent-frontier.test.ts'
+      - 'tests/world-api/continuous-rent-host-cohort.test.ts'
+      - 'tests/support/continuous-rent-runtime-frontier-pg17.mjs'
       - 'tests/support/continuous-industry-coverage-pg17.mjs'
       - 'database/proposals/helpers/render-social-opening-match-chunked.mjs'
       - 'tests/support/social-opening-match-chunked-pg17.mjs'
@@ -75,7 +83,7 @@ jobs:
           pnpm --filter @econmind/world-api typecheck
           pnpm --filter @econmind/world-api build
       - name: Exact earliest daily settlement E01 boundary and stage order
-        run: pnpm exec vitest run tests/world-core/daily-settlement-boundary.test.ts tests/world-api/registered-continuous-host-transport.test.ts
+        run: pnpm exec vitest run tests/world-core/daily-settlement-boundary.test.ts tests/world-api/registered-continuous-host-transport.test.ts tests/world-core/continuous-rent-frontier.test.ts tests/world-api/continuous-rent-host-cohort.test.ts
       - name: Exact same-session custody and atomic START race contract
         run: node tests/support/continuous-custody-handoff.mjs
       - name: Existing due link never republished
@@ -102,6 +110,7 @@ jobs:
           FIXTURE_PORT=55483 node tests/support/continuous-pinned-worker-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-consumer-recovery-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-rent-coverage-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-rent-runtime-frontier-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-industry-coverage-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/social-opening-match-chunked-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-lease-control-pg17.mjs

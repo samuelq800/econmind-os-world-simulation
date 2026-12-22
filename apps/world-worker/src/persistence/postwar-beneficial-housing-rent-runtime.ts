@@ -24,6 +24,7 @@ import {
   validateCanonicalCommand,
   createBeneficialHousingRentState,
   synchronizeBeneficialHousingRentState,
+  deriveGenuineBeneficialRentPaidCounts,
   prepareBeneficialHousingRent,
   settleBeneficialHousingRent,
   parseAuthoritativeEvent,
@@ -72,6 +73,10 @@ import {
   exactRentText as text,
 } from './postgres-postwar-beneficial-housing-rent-originals.js';
 import type { SqlDatabase, SqlExecutor } from './sql-database.js';
+import {
+  selectContinuousRentCoreFrontier,
+  type ContinuousRentCandidate,
+} from './continuous-rent-frontier.js';
 import type { DurableConsumptionClock } from '../preparation/durable-command-consumption.js';
 import {
   replayPostwarBeneficialHousingRentMixedFrom,
@@ -235,6 +240,24 @@ export interface PostwarBeneficialHousingRentRuntime {
   publishRegisteredDue(
     selector: RegisteredRentDueSelector,
   ): Promise<Readonly<RegisteredRentQueueResult>>;
+  /** Bounded actual formal scheduler evidence. Existing pending cohort is
+   * checked without replay; new cohort compares full actual Core state and
+   * independent SQL paid-prefix/source rows at the exact same clock/head. */
+  readContinuousRentFrontier(
+    input: Readonly<{
+      revision: string;
+      factSha256: string;
+      simTime: string;
+    }>,
+  ): Promise<
+    Readonly<
+      | { state: 'CURRENT' }
+      | {
+          state: 'NEEDS_REGISTRATION';
+          candidates: readonly ContinuousRentCandidate[];
+        }
+    >
+  >;
   readCurrentReceipt(input: {
     readonly countryId: string;
     readonly leaseId: string;
@@ -1237,6 +1260,129 @@ function constructRentRuntime(
             },
             recovery ? config.workerId : null,
           );
+        });
+      });
+    },
+    readContinuousRentFrontier(input) {
+      return run(async () => {
+        const b = base(),
+          scope = registeredWorldExecutionClockScope(config.clock);
+        if (
+          !paged ||
+          !registeredClock ||
+          scope?.mode !== 'CONTINUOUS' ||
+          !/^(0|[1-9][0-9]{0,18})$/u.test(input.revision) ||
+          !/^[a-f0-9]{64}$/u.test(input.factSha256) ||
+          !/^(0|[1-9][0-9]{0,18})$/u.test(input.simTime)
+        )
+          invalid('EXACT_FORMAL_CONTINUOUS_RENT_FRONTIER_REQUIRED');
+        const observed = await config.database.transaction(async (tx) => {
+          await tx.query(
+            'set transaction isolation level repeatable read read only',
+          );
+          const q = await tx.query<{ s: unknown }>(
+            'select world_v2.read_continuous_beneficial_rent_frontier($1,$2,$3,$4) s',
+            [world, scope.registrationRef, input.revision, input.factSha256],
+          );
+          if (
+            q.rows.length !== 1 ||
+            !q.rows[0]!.s ||
+            typeof q.rows[0]!.s !== 'object' ||
+            Array.isArray(q.rows[0]!.s)
+          )
+            invalid('EXACT_FORMAL_RENT_FRONTIER_CARDINALITY');
+          return q.rows[0]!.s as Record<string, unknown>;
+        });
+        if (
+          observed.revision !== input.revision ||
+          observed.factSha256 !== input.factSha256 ||
+          observed.simTime !== input.simTime ||
+          observed.seedFingerprint !== b.seedFingerprint ||
+          observed.canonicalSha256 !== b.canonicalSeedSha256 ||
+          typeof observed.admissionRef !== 'string' ||
+          !/^ADMISSION_[A-F0-9]{64}$/u.test(observed.admissionRef) ||
+          typeof observed.manifestSha256 !== 'string' ||
+          !/^[a-f0-9]{64}$/u.test(observed.manifestSha256)
+        )
+          invalid('EXACT_FORMAL_RENT_FRONTIER_SOURCE_REQUIRED');
+        if (observed.state === 'PENDING') {
+          if (observed.rows !== null)
+            invalid('EXACT_FORMAL_RENT_PENDING_PROOF_REQUIRED');
+          return Object.freeze({ state: 'CURRENT' as const });
+        }
+        if (observed.state !== 'FIRST' && observed.state !== 'COMPLETE')
+          invalid('EXACT_FORMAL_RENT_COHORT_STATE_REQUIRED');
+        const candidates = await config.database.transaction(async (tx) => {
+          // Same actual mutable revocation fence: a stale RR snapshot aborts
+          // with 40001, never qualifies a newly revoked source.
+          await tx.query('set transaction isolation level repeatable read');
+          const registered = await registeredFrom(tx, b);
+          if (
+            !registered ||
+            registered.controlMode !== 'CONTINUOUS' ||
+            registered.registrationRef !== scope.registrationRef ||
+            registered.clockRevision !== input.revision ||
+            registered.clockFactSha256 !== input.factSha256 ||
+            registered.simTime !== input.simTime ||
+            registered.admissionRef !== observed.admissionRef
+          )
+            invalid('EXACT_FORMAL_RENT_FRONTIER_CLOCK_CHANGED');
+          const first = b.receipts[0];
+          if (!first) invalid('EXACT_FORMAL_RENT_FRONTIER_ORIGINALS_REQUIRED');
+          const row = await withReader(tx, async () => {
+            const result = await tx.query<Record<string, unknown>>(
+              'select * from world_v2.read_postwar_beneficial_rent_paged_current($1,$2)',
+              [world, first.countryId],
+            );
+            if (result.rows.length !== 1)
+              invalid('EXACT_FORMAL_RENT_FRONTIER_HEAD_REQUIRED');
+            const found = result.rows[0]!;
+            checkBase(b, found);
+            if (
+              found.history_mode !==
+                'GENUINE_SHARED_PAGED_CORE_REPLAY_REQUIRED' ||
+              found.admission_ref !== observed.admissionRef ||
+              text(found.world_version) !== observed.worldVersion ||
+              text(found.event_sequence) !== observed.eventSequence
+            )
+              invalid('EXACT_FORMAL_RENT_FRONTIER_HEAD_CHANGED');
+            return found;
+          });
+          const prefix = {
+            head: {
+              worldVersion: text(row.world_version),
+              eventSequence: text(row.event_sequence),
+            },
+            frames: null,
+          };
+          const current = await currentFrom(
+            tx,
+            first.countryId,
+            b,
+            prefix,
+            text(row.admission_ref),
+          );
+          if (current.lastSim > BigInt(input.simTime))
+            invalid('EXACT_FORMAL_RENT_REPLAY_TIME_REQUIRED');
+          const values = b.receipts.map((receipt) => {
+            const state = current.states.get(receipt.countryId);
+            if (!state) invalid('GENUINE_COMPLETE_RENT_DOMAIN_REQUIRED');
+            return { receipt, state };
+          });
+          const core = deriveGenuineBeneficialRentPaidCounts(
+            { financial: current.financial, values },
+            sha,
+          );
+          return selectContinuousRentCoreFrontier({
+            receipts: b.receipts,
+            core,
+            sqlRows: observed.rows,
+            simTime: input.simTime,
+          });
+        });
+        return Object.freeze({
+          state: 'NEEDS_REGISTRATION' as const,
+          candidates,
         });
       });
     },

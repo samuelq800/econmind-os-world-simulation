@@ -82,9 +82,10 @@ try {
  create function world_v2.continuous_opening_authority(text,text,text,bool)returns bool language sql as $$select true$$;
  create function world_v2.opening_beneficial_rent_compact_complete(p text,m text)returns bool language sql as $$select (select count(*) from world_v2.opening_beneficial_rent_country_index where world_id=p)=70 and (select count(*) from world_v2.opening_beneficial_rent_lease_index where world_id=p)=244$$;
  create function world_v2.read_continuous_beneficial_rent_due_source(text,text,bigint,text)returns jsonb language sql security definer as $$select null::jsonb$$;
- create function world_v2.register_next_continuous_rent_cohort(text,text,bigint,text)returns jsonb language sql security definer as $$select null::jsonb$$;
- revoke all on function world_v2.read_continuous_beneficial_rent_due_source(text,text,bigint,text),world_v2.register_next_continuous_rent_cohort(text,text,bigint,text) from public;
- grant execute on function world_v2.read_continuous_beneficial_rent_due_source(text,text,bigint,text),world_v2.register_next_continuous_rent_cohort(text,text,bigint,text) to rent_coverage_worker;
+ create function world_v2.register_next_continuous_rent_cohort(text,text,bigint,text)returns jsonb language sql security definer as $select null::jsonb$;
+ create function world_v2.read_continuous_beneficial_rent_frontier(text,text,bigint,text)returns jsonb language sql security definer as $select null::jsonb$;
+ revoke all on function world_v2.read_continuous_beneficial_rent_due_source(text,text,bigint,text),world_v2.register_next_continuous_rent_cohort(text,text,bigint,text),world_v2.read_continuous_beneficial_rent_frontier(text,text,bigint,text) from public;
+ grant execute on function world_v2.read_continuous_beneficial_rent_due_source(text,text,bigint,text),world_v2.register_next_continuous_rent_cohort(text,text,bigint,text),world_v2.read_continuous_beneficial_rent_frontier(text,text,bigint,text) to rent_coverage_worker;
  create table world_v2.postwar_source_revocation_fence(world_id text primary key,revision int);
  insert into world_v2.postwar_source_revocation_fence values('WORLD_FIXTURE',0);
  create function world_v2.advance_postwar_revocation_fence() returns trigger language plpgsql as $$begin update world_v2.postwar_source_revocation_fence set revision=revision+1 where world_id=new.world_id;return new;end$$;

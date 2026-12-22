@@ -30,7 +30,7 @@ begin
  or not has_function_privilege('postgres',owner_proc::oid,'EXECUTE') or has_function_privilege(t.worker_oid,owner_proc::oid,'EXECUTE')
  or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a where p.oid=owner_proc::oid and a.grantee=0)
  then return false;end if;
- foreach x in array array['world_v2.read_continuous_beneficial_rent_due_source(text,text,bigint,text)','world_v2.register_next_continuous_rent_cohort(text,text,bigint,text)'] loop
+ foreach x in array array['world_v2.read_continuous_beneficial_rent_due_source(text,text,bigint,text)','world_v2.register_next_continuous_rent_cohort(text,text,bigint,text)','world_v2.read_continuous_beneficial_rent_frontier(text,text,bigint,text)'] loop
   proc:=to_regprocedure(x);
   if proc is null or not exists(select 1 from pg_proc p where p.oid=proc::oid and p.prosecdef and p.proowner='postgres'::regrole)
    or not has_function_privilege(t.worker_oid,proc::oid,'EXECUTE')

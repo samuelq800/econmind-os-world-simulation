@@ -53,6 +53,7 @@ export async function bindContinuousResidentWithIndustry(input: {
   /** From the genuine #268 registered cohort and source publisher on the same worker scope. */
   readonly rent: Readonly<{
     registerCohort(): Promise<'CURRENT' | 'REGISTERED'>;
+    close?(): Promise<void>;
     publishDue(
       head: Parameters<
         NonNullable<
@@ -186,7 +187,19 @@ export async function bindContinuousResidentWithIndustry(input: {
         try {
           service = await input.open(ports);
         } catch (e) {
-          await industry.close();
+          const cleanup = await Promise.allSettled([
+            industry.close(),
+            input.rent.close?.(),
+          ]);
+          const failures = cleanup.filter(
+            (x): x is PromiseRejectedResult => x.status === 'rejected',
+          );
+          if (failures.length)
+            throw new AggregateError(
+              [e, ...failures.map((x) => x.reason)],
+              'CONTINUOUS_RESIDENT_OPEN_DRAIN_FAILED',
+              { cause: e },
+            );
           throw e;
         }
         return Object.freeze({
@@ -195,6 +208,7 @@ export async function bindContinuousResidentWithIndustry(input: {
           async shutdown() {
             const outcomes = await Promise.allSettled([
               industry.close(),
+              input.rent.close?.(),
               service.shutdown(),
             ]);
             const failures = outcomes.filter((x) => x.status === 'rejected');
@@ -208,7 +222,19 @@ export async function bindContinuousResidentWithIndustry(input: {
       },
     });
   } catch (e) {
-    await industry.close();
+    const cleanup = await Promise.allSettled([
+      industry.close(),
+      input.rent.close?.(),
+    ]);
+    const failures = cleanup.filter(
+      (x): x is PromiseRejectedResult => x.status === 'rejected',
+    );
+    if (failures.length)
+      throw new AggregateError(
+        [e, ...failures.map((x) => x.reason)],
+        'CONTINUOUS_RESIDENT_BIND_DRAIN_FAILED',
+        { cause: e },
+      );
     throw e;
   }
 }
