@@ -74,8 +74,13 @@ try{
    await admin.query("insert into world_v2.command_receipt(world_id,command_id,schema_version,command_fingerprint,outcome,transition_id,world_version_before,world_version_after,sim_time,event_ids,recorded_at_real) values($1,'CMD_COMMITTED','command-receipt-v2',$2,'COMMITTED','CMD_COMMITTED',0,1,0,'[\"EVENT_TEST\"]',clock_timestamp())",[world,fp]);
    await admin.query("update world_v2.command_queue set queue_state='FINALIZED',finalized_at_real=clock_timestamp() where world_id=$1 and command_id='CMD_COMMITTED'",[world]);
    await admin.query("update world_v2.world_head set world_version=1,event_sequence=1 where world_id=$1",[world]);
+   const realAck={status:'PROCESSED',commandId:'CMD_COMMITTED',derivedPublication:{status:'PUBLISHED',commandId:'CMD_COMMITTED',countryId:'COUNTRY_01',head:{worldId:world,worldVersion:'1',eventSequence:'1'},documentCount:1,captain:'NO_REGISTERED_ORIGINAL'}};
+   const finish='select world_v2.finish_continuous_consumer_turn($1,$2,$3,$4,$5::jsonb) s';
+   await assert.rejects(worker.query(finish,[world,reg,'2','CMD_COMMITTED',JSON.stringify({...realAck,derivedPublication:{...realAck.derivedPublication,head:{...realAck.derivedPublication.head,worldVersion:'2'}}})]),/CONTINUOUS_RECOVERY_DERIVED_ACK_REQUIRED/);
+   await assert.rejects(worker.query(finish,[world,reg,'2','CMD_COMMITTED',JSON.stringify(realAck)]),/CONTINUOUS_RECOVERY_DERIVED_PERSISTENCE_REQUIRED/);
+   assert.equal(await read(),'REQUIRED');
    await admin.query("insert into world_v2.postwar_paged_current_document values('DOC_TEST',$1,'COUNTRY_01',1,1)",[world]);
-   return {status:'PROCESSED',commandId:'CMD_COMMITTED',derivedPublication:{status:'PUBLISHED',commandId:'CMD_COMMITTED',countryId:'COUNTRY_01',head:{worldId:world,worldVersion:'1',eventSequence:'1'},documentCount:1,captain:'NO_REGISTERED_ORIGINAL'}};
+   return realAck;
  }});
  assert.equal((await committed.consumeOnce()).status,'PROCESSED');
  assert.equal(await read(),'CLEAR');
