@@ -94,3 +94,50 @@ post-settlement scheduler completion and real production business consumer
 remain unbound. Do not activate or grant either clock writer/read port until
 those are reviewed. PREOPEN cannot inherit that authorization. This is a
 restart-safe mechanics candidate, not a runnable live continuous season.
+
+## Implementable owner/worker handoff contract
+
+1. Stage without activation: a reviewed CONTINUOUS successor separately adopts
+   immutable #262 ticket batch, target, release, witness, actual admitted seed,
+   exact read-only capacity roots, live worker PID/backend_start/server_start,
+   image/config and existing unexpired fence. No MANUAL_FINITE registration.
+   Prove actual scheduler and stable-key due-stage/receipt adapter binding;
+   no flag confers authority. Initially PREOPEN/CLOSED.
+2. Atomic transfer: START locks successor control, exact #262 predecessor
+   registration, last immutable renewal fact and lease, then admission/capacity
+   authorities and world head. Recheck admin and CAS; write once-only start
+   receipt + successor RUNNING control together. Revoke PREOPEN registration
+   in same commit, preserving live holder/fence and lease; no dual writer.
+   A replacement PID needs a reviewed successor, exact committed start/clock
+   head and active coverage. After expiry use existing monotonic fencing
+   takeover only following controlled recovery. Keep intake CLOSED.
+3. Running renewal: dedicated continuous owner validates live successor/PID,
+   exact last lease fact, current fence and start receipt (not zero head).
+   Extend lease and append immutable fact atomically; compare two independent
+   scoped readers. Unknown outcome halts, no automatic reissue.
+4. Transaction cutoff: implement world_v2.lock_continuous_world_command_execution
+   (world,worker,registration) as owner-guarded SQL granted only to the actual
+   continuous worker. Lock current authority, start receipt, clock checkpoint
+   and active lease in the business transaction. Return one canonical
+   registration_text/registration_sha256 row: schemaVersion
+   world-continuous-execution-registration-v1, controlMode CONTINUOUS, mode
+   RUNNING, existing seed/admission/clock/control/sole-consumer pins, extra
+   startReceiptId, clockRevision, clockFactSha256, controlRevision, fencingToken.
+   The review worker constructor selects that exact routine, rejects old
+   MANUAL_FINITE/PREOPEN values and reuses existing WeakMap single-consumer
+   registry and canonical transaction before/after comparison. Hold same
+   locked cutoff for every call; recheck expiry/revocation before commit.
+5. Queue integration: RegisteredResident.advanceAndStage invokes actual
+   continuous clock plus registered stable due publisher. CURRENT only after
+   inspecting exact FIFO; BACKLOG only after durable staging same stable key.
+   Existing sole worker commits economic receipt; only verified committed
+   result may complete due work under scheduler CAS. Beneficial-rent
+   clockBindingRef and industry source commit proofs depend on immutable
+   clock/control/sole-consumer pins; retain originals across successor,
+   with new current cutoff digest separately. Intake stays CLOSED until
+   separately authorized release.
+
+The owner SQL and true host-bound economic producer/consumer remain outstanding.
+The existing PREOPEN owner cannot satisfy this by relaxing zero-head/PID
+checks. The worker adapter is a safe SQL seam; missing routine fails closed,
+no grant, no automatic callsite switch or production operation.

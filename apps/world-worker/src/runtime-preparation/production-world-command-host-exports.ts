@@ -13,5 +13,6 @@ export {
 } from './production-world-command-host.js';
 export {
   createRegisteredWorldExecutionClock,
+  createRegisteredContinuousWorldExecutionClock,
   type RegisteredWorldExecutionState,
 } from '../time/registered-world-execution-state.js';
