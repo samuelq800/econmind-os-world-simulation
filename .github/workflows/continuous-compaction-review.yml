@@ -23,6 +23,8 @@ on:
       - 'database/proposals/continuous-owner/industry-source-digest-bridge.sql'
       - 'database/proposals/continuous-owner/additional-domain-coverage.sql'
       - 'tests/support/continuous-industry-coverage-pg17.mjs'
+      - 'database/proposals/helpers/render-social-opening-match-chunked.mjs'
+      - 'tests/support/social-opening-match-chunked-pg17.mjs'
       - 'database/proposals/continuous-owner/beneficial-rent-source-digest-bridge.sql'
       - 'database/proposals/continuous-owner/beneficial-rent-domain-coverage.sql'
       - 'tests/support/continuous-rent-coverage-pg17.mjs'
@@ -91,6 +93,7 @@ jobs:
           FIXTURE_PORT=55483 node tests/support/continuous-consumer-recovery-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-rent-coverage-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-industry-coverage-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/social-opening-match-chunked-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-lease-control-pg17.mjs
       - name: Real protected owner bridge splice on isolated PostgreSQL 17
         shell: bash
