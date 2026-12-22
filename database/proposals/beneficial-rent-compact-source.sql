@@ -91,6 +91,19 @@ create trigger beneficial_rent_lease_insert_scope before insert on world_v2.open
 create trigger beneficial_rent_manifest_immutable before update or delete or truncate on world_v2.opening_beneficial_rent_manifest for each statement execute function world_v2.reject_authoritative_history_mutation();
 create trigger beneficial_rent_country_immutable before update or delete or truncate on world_v2.opening_beneficial_rent_country_index for each statement execute function world_v2.reject_authoritative_history_mutation();
 create trigger beneficial_rent_lease_immutable before update or delete or truncate on world_v2.opening_beneficial_rent_lease_index for each statement execute function world_v2.reject_authoritative_history_mutation();
+-- Innermost protected release readback. Every typed row was checked against
+-- its exact manifest tuple at insertion; count equality plus unique keys
+-- rejects partial indexes. The caller must bind independently derived pins.
+create function world_v2.opening_beneficial_rent_compact_complete(p_world text,p_manifest_sha256 text)
+returns boolean language sql stable set search_path=pg_catalog,pg_temp as $fn$
+ select exists(select 1 from world_v2.opening_beneficial_rent_manifest m
+ join world_v2.opening_seed_payload_manifest o on o.world_id=m.world_id and o.canonical_sha256=m.canonical_sha256
+ where m.world_id=p_world and m.manifest_sha256=p_manifest_sha256
+ and (select count(*) from world_v2.opening_beneficial_rent_country_index c where c.world_id=m.world_id)=m.country_count
+ and (select count(*) from world_v2.opening_beneficial_rent_lease_index l where l.world_id=m.world_id)=m.lease_count);
+$fn$;
+revoke all on function world_v2.opening_beneficial_rent_compact_complete(text,text) from public,anon,authenticated,service_role;
+
 -- Protected release must verify exact row counts / equivalence to the manifest
 -- and receipt pack before admitting any separate scoped reader or issuer.
 -- No GRANT, data insertion or production activation.
