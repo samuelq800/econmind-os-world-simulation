@@ -98,6 +98,8 @@ jobs:
           node-version: 24.20.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Verify allowlisted non-sensitive check diagnostics
+        run: node --test tests/test-summarize-official-check-log.mjs
       - name: Regress startup and bounded prefix checks on this runner
         run: |
           pnpm run pretest
@@ -113,6 +115,9 @@ jobs:
           finish() {
             rc=$?
             trap - EXIT INT TERM
+            if (( rc != 0 )) && [[ -n "$scratch" && -f "$scratch/output.log" ]]; then
+              node scripts/summarize-official-check-log.mjs "$scratch/output.log" || :
+            fi
             if [[ -n "$scratch" ]] && ! rm -rf -- "$scratch" && (( rc == 0 )); then rc=1; fi
             printf 'stage=official-pnpm-check exit=%d\n' "$rc"
             exit "$rc"

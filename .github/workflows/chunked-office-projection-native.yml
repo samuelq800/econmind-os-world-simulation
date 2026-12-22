@@ -3,10 +3,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - ".github/workflows/chunked-office-projection-native.yml"
-      - "database/proposals/chunked-opening-office-projection-adapter.template.sql"
-      - "database/proposals/helpers/render-office-projection-capsules.mjs"
-      - "tests/support/chunked-opening-office-projection-native.mjs"
+      - '.github/workflows/chunked-office-projection-native.yml'
+      - 'database/proposals/chunked-opening-office-projection-adapter.template.sql'
+      - 'database/proposals/helpers/render-office-projection-capsules.mjs'
+      - 'tests/support/chunked-opening-office-projection-native.mjs'
 permissions:
   contents: read
 jobs:

@@ -11,7 +11,8 @@ export function renderOfficeProjectionAdapter(template, pins) {
     legacyGuardBodySha256: ['__REVIEWED_LEGACY_GUARD_BODY_SHA256__', 1],
   };
   if (
-    Object.keys(pins).sort().join('|') !== Object.keys(expected).sort().join('|')
+    Object.keys(pins).sort().join('|') !==
+    Object.keys(expected).sort().join('|')
   )
     throw Error('OFFICE_PROJECTION_EXACT_BODY_PINS_REQUIRED');
   let result = template;
