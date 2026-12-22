@@ -18,6 +18,7 @@ import {
 } from './registered-continuous-clock.js';
 import { restoreSimulationSchedulerState } from '@econmind/core';
 import { createRegisteredContinuousScheduleCompaction } from './registered-continuous-schedule-compaction.js';
+import { createRegisteredContinuousControlRead } from './registered-continuous-control-read.js';
 import { createRegisteredConsumerRecovery } from './registered-consumer-recovery.js';
 import { createRegisteredAdditionalDuePublisher } from './registered-continuous-additional-due-publisher.js';
 
@@ -39,6 +40,7 @@ type Additional = Pick<
  * the separately installed owner verifies complete real due coverage. */
 export async function bindContinuousResidentWithIndustry(input: {
   readonly configurationPath: string;
+  readonly preopenRegistrationRef: string;
   readonly control: RegisteredResidentHost['control'];
   /** The genuine PREOPEN writer/readers remain bound until atomic start transfer. */
   readonly preopenLease: NonNullable<RegisteredResidentHost['preopenLease']>;
@@ -88,6 +90,7 @@ export async function bindContinuousResidentWithIndustry(input: {
     registrationRef: c.registrationRef,
     database: input.database,
   };
+  const actualControl=createRegisteredContinuousControlRead({...scope,workerId:c.workerId,preopenRegistrationRef:input.preopenRegistrationRef});
   const recovery = createRegisteredConsumerRecovery(scope);
   const pulse = createRegisteredContinuousHostPulse({
     ...scope,
@@ -151,13 +154,14 @@ export async function bindContinuousResidentWithIndustry(input: {
           // This pulse is not readiness itself: missing source/lease/domain
           // proof is denied in the actual database. No catch/retry fallback.
           await pulse();
-          const observation = await c.observe();
+          const leased = await c.observe();
+          const observation=await actualControl();
+          if(leased.worldId!==observation.worldId||leased.workerId!==observation.workerId||leased.registrationRef!==observation.registrationRef||
+             leased.mode!==observation.mode||leased.revision!==observation.revision||leased.intake!==observation.intake)
+             throw Error('CONTINUOUS_RESIDENT_CONTROL_LEASE_EPOCH_MISMATCH');
           const checked = await recovery.read();
-          return Object.freeze({
-            ...observation,
-            recovery:
-              observation.recovery === 'CLEAR' ? checked : observation.recovery,
-          });
+          return Object.freeze({...observation,checkInMs:Math.min(leased.checkInMs,observation.checkInMs),
+            recovery:observation.recovery==='CLEAR'&&leased.recovery==='CLEAR'?checked:'REQUIRED'});
         },
       }),
       checkQueue: clock.advanceAndStage,
