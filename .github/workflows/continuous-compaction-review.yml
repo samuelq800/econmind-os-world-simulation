@@ -14,6 +14,8 @@ on:
       - 'tests/support/continuous-consumer-recovery-pg17.mjs'
       - 'apps/world-api/src/runtime/registered-consumer-recovery.ts'
       - 'database/proposals/continuous-owner/registered-consumer-recovery.sql'
+      - 'database/proposals/continuous-owner/derived-persistence-bridge.sql'
+      - 'database/proposals/continuous-owner/registered-domain-coverage.sql'
       - 'database/proposals/continuous-owner/preopen-bridge.sql'
       - 'database/proposals/preopen-owner/registered-preopen.sql'
       - 'apps/world-api/src/runtime/registered-pinned-worker.ts'
