@@ -4,7 +4,10 @@
 import { fileURLToPath } from 'node:url';
 import { startConfiguredRegisteredNodeService } from './runtime/registered-node-service.js';
 import { runRegisteredConsumer } from './runtime/registered-consumer-runner.js';
-import { parseRegisteredNodeArguments } from './runtime/registered-node-arguments.js';
+import {
+  parseRegisteredNodeArguments,
+  registeredPreopenHttpGate,
+} from './runtime/registered-node-arguments.js';
 
 let service:
   Awaited<ReturnType<typeof startConfiguredRegisteredNodeService>> | undefined;
@@ -53,13 +56,16 @@ async function main() {
     return;
   }
   const consumeRequested = action.kind === 'CONSUME';
+  const intakeGate =
+    registeredPreopenHttpGate(action, process.env) ??
+    (action.kind === 'CONSUME' && action.keepReadsOnFailure
+      ? () => commandRecoveryRequired
+      : undefined);
   service = await startConfiguredRegisteredNodeService({
     repositoryRoot: fileURLToPath(new URL('../../../', import.meta.url)),
     configurationPath,
     environment: process.env,
-    ...(action.kind === 'CONSUME' && action.keepReadsOnFailure
-      ? { commandRecoveryRequired: () => commandRecoveryRequired }
-      : {}),
+    ...(intakeGate ? { commandRecoveryRequired: intakeGate } : {}),
   });
   if (stopping) {
     stop();
@@ -72,6 +78,9 @@ async function main() {
         port: service.port,
         consumerStarted: consumeRequested,
         clockStarted: false,
+        ...(action.kind === 'PREOPEN_HTTP'
+          ? { mode: 'PREOPEN_HTTP', commandIntake: 'CLOSED' }
+          : {}),
       }),
     );
     if (action.kind === 'PUBLISH_LAUNCH_CHECK') {
