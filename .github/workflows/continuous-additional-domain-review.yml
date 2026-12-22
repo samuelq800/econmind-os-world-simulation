@@ -1,0 +1,78 @@
+name: Continuous additional domain review (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/continuous-additional-domain-review.yml'
+      - 'database/proposals/continuous-owner/additional-*.sql'
+      - 'database/proposals/continuous-owner/*-due-publication-link.sql'
+      - 'apps/world-api/src/runtime/registered-continuous-*.ts'
+      - 'tests/support/continuous-*-pglite.mjs'
+      - 'tests/support/continuous-additional-due-publisher.mjs'
+      - 'tests/support/continuous-additional-owner-splices-fixture.mjs'
+permissions:
+  contents: read
+jobs:
+  isolated-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile
+      - name: Compile actual Core, Worker and API
+        run: |
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api typecheck
+      - name: Isolated source links and shared schedule regression (no credentials)
+        run: |
+          node tests/support/continuous-social-match-due-pglite.mjs
+          node tests/support/continuous-industry-wage-due-pglite.mjs
+          node tests/support/continuous-additional-due-reader-pglite.mjs
+          node tests/support/continuous-additional-domain-coverage-pglite.mjs
+          node tests/support/continuous-additional-schedule-pglite.mjs
+          node tests/support/continuous-additional-due-publisher.mjs
+
+      - name: Native PostgreSQL 17 social original-owner link
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=social-owner-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_social_owner_disposable \
+            -c listen_addresses=127.0.0.1 -p 55491
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55491 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55491 node tests/support/continuous-social-match-due-pglite.mjs
+
+      - name: Native PostgreSQL 17 wage original-owner link
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=wage-owner-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_wage_owner_disposable \
+            -c listen_addresses=127.0.0.1 -p 55492
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55492 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55492 node tests/support/continuous-industry-wage-due-pglite.mjs

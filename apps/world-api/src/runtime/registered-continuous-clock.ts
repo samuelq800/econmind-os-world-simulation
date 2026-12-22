@@ -442,7 +442,11 @@ export function createRegisteredContinuousScheduleDrain(input: {
     };
     if (
       e.status !== 'PENDING' ||
-      e.eventType !== 'INDUSTRY_FIRST_DAY_WORK_DUE_V1' ||
+      ![
+        'INDUSTRY_FIRST_DAY_WORK_DUE_V1',
+        'SOCIAL_JOB_MATCH_DUE_V1',
+        'INDUSTRY_OPERATING_WAGE_DUE_V1',
+      ].includes(e.eventType) ||
       e.priorityId !== 'ORDER_PRIORITY_000'
     )
       throw Error('CONTINUOUS_SCHEDULE_SOURCE_INVALID');
