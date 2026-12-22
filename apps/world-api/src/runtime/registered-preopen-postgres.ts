@@ -158,7 +158,12 @@ export async function connectPreopenPostgres(options: Options) {
         ]);
         if (signal.aborted || stopped) return 'UNKNOWN';
         return 'COMMITTED';
-      } catch {
+      } catch (error) {
+        // This exact server rejection occurs before the renewal write when the
+        // original authority was revoked by START. A trusted caller may verify
+        // the committed handoff on these same sessions. Transport errors and
+        // every other SQL error remain UNKNOWN and retire this writer.
+        if(!signal.aborted&&!stopped&&error instanceof Error&&'code' in error&&error.code==='42501'&&error.message==='PREOPEN_CURRENT_AUTHORITY_REQUIRED')return 'REJECTED';
         // Preserve readback until drain. No other backend can inherit this
         // registration, even after a crash or a lost commit acknowledgement.
         stopped = true;
