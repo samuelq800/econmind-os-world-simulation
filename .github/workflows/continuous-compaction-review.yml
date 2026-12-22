@@ -24,6 +24,9 @@ on:
       - 'database/proposals/continuous-owner/beneficial-rent-domain-coverage.sql'
       - 'tests/support/continuous-rent-coverage-pg17.mjs'
       - 'tests/support/continuous-lease-control-pg17.mjs'
+      - 'tests/support/continuous-custody-handoff.mjs'
+      - 'apps/world-api/src/runtime/registered-continuous-custody-control.ts'
+      - 'apps/world-api/src/runtime/registered-preopen-postgres.ts'
       - 'apps/world-api/src/runtime/registered-continuous-control-read.ts'
       - 'apps/world-api/src/runtime/registered-continuous-lease-postgres.ts'
       - 'apps/world-api/src/runtime/registered-resident-consumer.ts'
@@ -57,6 +60,9 @@ jobs:
           pnpm --filter @econmind/core build
           pnpm --filter @econmind/world-worker build
           pnpm --filter @econmind/world-api typecheck
+          pnpm --filter @econmind/world-api build
+      - name: Exact same-session custody and atomic START race contract
+        run: node tests/support/continuous-custody-handoff.mjs
       - name: Existing due link never republished
         run: node tests/support/continuous-due-publication-order.mjs
       - name: PGlite compaction oracle
