@@ -35,12 +35,12 @@ begin
  from world_v2.read_beneficial_rent_paid_frontier(p_world,m.manifest_sha256,(h->>'simTime')::bigint,wv)p
  join world_v2.opening_beneficial_rent_lease_index l on l.world_id=p_world and l.country_id=p.country_id
   and l.lease_id=p.lease_id and l.receipt_fingerprint=p.genesis_receipt_fingerprint
- join world_v2.postwar_beneficial_rent_source s on s.world_id=l.world_id and s.country_id=l.country_id
-  and s.receipt_fingerprint=l.receipt_fingerprint and s.seed_fingerprint=t.seed_fingerprint and s.admission_ref=t.admission_ref
+ join lateral (select world_v2.inspect_continuous_rent_source_publication(p_world,l.country_id,null)->'source' b) s
+  on s.b->>'receipt_fingerprint'=l.receipt_fingerprint and s.b->>'seed_id'=t.seed_id
+  and s.b->>'seed_fingerprint'=t.seed_fingerprint and s.b->>'admission_ref'=t.admission_ref
  join world_v2.opening_beneficial_rent_country_index k on k.world_id=l.world_id and k.country_id=l.country_id
-  and k.receipt_fingerprint=s.receipt_fingerprint and k.source_id=s.source_id and k.source_payload_hash=s.source_payload_hash
+  and k.receipt_fingerprint=s.b->>'receipt_fingerprint' and k.source_id=s.b->>'source_id' and k.source_payload_hash=s.b->>'source_payload_hash'
  where l.start_tick::numeric+(p.paid_period_count::numeric+1)*l.period_ticks::numeric<=l.end_tick
- and not exists(select 1 from world_v2.postwar_beneficial_rent_revocation x where x.world_id=s.world_id and x.registration_ref=s.registration_ref)
  )
  select count(*) into matches from eligible x where x.due=(e->>'dueSimTime')::numeric and 'BENEFICIAL_RENT_'||x.logical=e->>'idempotencyKey';
  if matches<>1 then raise exception 'RENT_CONTINUOUS_EXACT_NEXT_ORIGINAL_REQUIRED' using errcode='55000';end if;

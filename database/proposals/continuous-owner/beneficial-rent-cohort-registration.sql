@@ -150,13 +150,14 @@ begin
  select * into strict t from private.season1_continuous_ticket where world_id=p_world and registration_ref=p_registration;
  select * into strict m from world_v2.opening_beneficial_rent_manifest where world_id=p_world and seed_id=t.seed_id;
  if world_v2.opening_beneficial_rent_compact_complete(p_world,m.manifest_sha256) is not true then raise exception 'RENT_SCHEDULE_SOURCE_INCOMPLETE';end if;
+ perform world_v2.lock_continuous_rent_revocation_fence(p_world);
  select world_version into strict wv from world_v2.world_head where world_id=p_world for share;
  select count(*) into n from world_v2.opening_beneficial_rent_lease_index l
  join world_v2.opening_beneficial_rent_country_index c on c.world_id=l.world_id and c.country_id=l.country_id and c.receipt_fingerprint=l.receipt_fingerprint
- join world_v2.postwar_beneficial_rent_source s on s.world_id=l.world_id and s.country_id=l.country_id
-  and s.receipt_fingerprint=l.receipt_fingerprint and s.source_id=c.source_id and s.source_payload_hash=c.source_payload_hash
-  and s.seed_fingerprint=t.seed_fingerprint and s.admission_ref=t.admission_ref
- where l.world_id=p_world and not exists(select 1 from world_v2.postwar_beneficial_rent_revocation x where x.world_id=s.world_id and x.registration_ref=s.registration_ref);
+ join lateral (select world_v2.inspect_continuous_rent_source_publication(p_world,l.country_id,null)->'source' b) s
+  on s.b->>'receipt_fingerprint'=l.receipt_fingerprint and s.b->>'source_id'=c.source_id and s.b->>'source_payload_hash'=c.source_payload_hash
+  and s.b->>'seed_id'=t.seed_id and s.b->>'seed_fingerprint'=t.seed_fingerprint and s.b->>'admission_ref'=t.admission_ref
+ where l.world_id=p_world;
  if n<>m.lease_count then raise exception 'RENT_SCHEDULE_CUSTODY_INCOMPLETE';end if;
  with candidates as materialized (
  select l.lease_id,l.receipt_fingerprint,p.paid_period_count,

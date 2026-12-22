@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
+import { installFixtureOwnerSplices } from './beneficial-rent-compact-owner-splices-fixture.mjs';
 import * as C from '@econmind/core';
 import { verifyRegisteredRentCohort } from '../../apps/world-api/src/runtime/registered-continuous-rent-cohort.ts';
 const sha = (x) => createHash('sha256').update(x).digest('hex');
@@ -62,13 +63,30 @@ create function world_v2.opening_beneficial_rent_compact_complete(text,text) ret
 create table world_v2.world_head(world_id text,world_version bigint);
 create table world_v2.opening_beneficial_rent_lease_index(world_id text,country_id text,lease_id text,receipt_fingerprint text,start_tick bigint,end_tick bigint,period_ticks bigint);
 create table world_v2.opening_beneficial_rent_country_index(world_id text,country_id text,receipt_fingerprint text,source_id text,source_payload_hash text);
-create table world_v2.postwar_beneficial_rent_source(world_id text,country_id text,receipt_fingerprint text,source_id text,source_payload_hash text,seed_fingerprint text,admission_ref text,registration_ref text);
+create table world_v2.postwar_beneficial_rent_source(world_id text,country_id text,receipt_fingerprint text,source_id text,source_payload_hash text,seed_fingerprint text,admission_ref text,registration_ref text,seed_id text default 'SEED_FIXTURE');
 create table world_v2.postwar_beneficial_rent_revocation(world_id text,registration_ref text);
+create table world_v2.postwar_beneficial_rent_publication(world_id text,country_id text,publication_ref text,registration_ref text,command_id text,command_fingerprint text,worker_id text,clock_binding_ref text,clock_sim_time text,valid_from_real timestamptz,valid_until_real timestamptz);
+create table world_v2.postwar_beneficial_rent_publication_revocation(world_id text,publication_ref text);
+create table world_v2.command_submission(world_id text,country_id text,command_id text,command_type text,office_id text,command_fingerprint text,sim_time bigint,canonical_payload text);
+create table world_v2.postwar_source_revocation_fence(world_id text,revision bigint);
+create table world_v2.runtime_admission_publication_revocation(world_id text,authorization_id text);
+create table world_v2.world_actor_binding_revocation(world_id text,binding_ref text);
+create function world_v2.advance_postwar_revocation_fence() returns trigger language plpgsql as $$begin update world_v2.postwar_source_revocation_fence set revision=revision+1 where world_id=new.world_id;return new;end$$;
+create trigger a00_postwar_revocation_fence before insert on world_v2.runtime_admission_publication_revocation for each row execute function world_v2.advance_postwar_revocation_fence();
+create trigger a00_postwar_revocation_fence before insert on world_v2.postwar_beneficial_rent_revocation for each row execute function world_v2.advance_postwar_revocation_fence();
+create trigger a00_postwar_revocation_fence before insert on world_v2.postwar_beneficial_rent_publication_revocation for each row execute function world_v2.advance_postwar_revocation_fence();
+create trigger a00_postwar_revocation_fence before insert on world_v2.world_actor_binding_revocation for each row execute function world_v2.advance_postwar_revocation_fence();
+
 create table world_v2.mock_paid(world_id text,country_id text,lease_id text,genesis_receipt_fingerprint text,paid_period_count bigint);
 create function world_v2.read_beneficial_rent_paid_frontier(text,text,bigint,bigint)
 returns table(country_id text,lease_id text,genesis_receipt_fingerprint text,paid_period_count bigint)
 language sql as $$select country_id,lease_id,genesis_receipt_fingerprint,paid_period_count from world_v2.mock_paid where world_id=$1$$;
 `);
+  await installFixtureOwnerSplices(db, false);
+  await db.query(
+    'insert into world_v2.postwar_source_revocation_fence values($1,0)',
+    [world],
+  );
   const migration = await readFile(
     new URL(
       '../../database/migrations/artifacts/0009_world_v2_posting_payload_integrity.sql',
