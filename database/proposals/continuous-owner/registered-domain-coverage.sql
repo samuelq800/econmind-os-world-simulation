@@ -102,7 +102,7 @@ revoke all on function world_v2.assert_continuous_industry_work_registration(tex
 -- Missing implementation/role/source/revocation proof of ANY family -> HOLD.
 create function world_v2.assert_continuous_due_consumer_ownership(p_world text,p_registration text,p_adapter text,p_lock boolean)
 returns boolean language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $fn$
-declare t private.season1_continuous_ticket; f private.season1_continuous_domain_family; family text; verifier text; proc regprocedure; compact_proc regprocedure; ok boolean;
+declare t private.season1_continuous_ticket; f private.season1_continuous_domain_family; family text; verifier text; proc regprocedure; compact_proc regprocedure; recovery_proc regprocedure; recovery_sig text; ok boolean;
 begin
  select * into t from private.season1_continuous_ticket where world_id=p_world and registration_ref=p_registration;
  if not found or t.due_adapter_sha256 is distinct from p_adapter or private.continuous_live_sessions(t) is not true then return false;end if;
@@ -119,6 +119,17 @@ begin
   or has_table_privilege(t.worker_oid,'private.season1_runtime_completed_archive','INSERT')
   or has_table_privilege(t.worker_oid,'private.season1_runtime_compact_fact','INSERT')
  then return false;end if;
+ -- Exact durable consumer boundary must be installed with no direct table write privilege.
+ if to_regclass('private.season1_consumer_turn_begin') is null or to_regclass('private.season1_consumer_turn_end') is null
+  or has_table_privilege(t.worker_oid,'private.season1_consumer_turn_begin','INSERT,UPDATE,DELETE,TRUNCATE')
+  or has_table_privilege(t.worker_oid,'private.season1_consumer_turn_end','INSERT,UPDATE,DELETE,TRUNCATE') then return false;end if;
+ foreach recovery_sig in array array['world_v2.read_continuous_consumer_recovery(text,text)','world_v2.begin_continuous_consumer_turn(text,text)','world_v2.finish_continuous_consumer_turn(text,text,bigint,text,jsonb)'] loop
+  recovery_proc:=to_regprocedure(recovery_sig);
+  if recovery_proc is null or not exists(select 1 from pg_proc p where p.oid=recovery_proc::oid and p.prosecdef and p.proowner='postgres'::regrole)
+   or not has_function_privilege(t.worker_oid,recovery_proc::oid,'EXECUTE')
+   or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a where p.oid=recovery_proc::oid and a.grantee=0)
+   then return false;end if;
+ end loop;
  foreach family in array array['DAILY_SETTLEMENT','INDUSTRY_WORK','INDUSTRY_WAGE','SOCIAL_MATCH','BENEFICIAL_RENT','TRADE_DELIVERY'] loop
   if p_lock then select * into f from private.season1_continuous_domain_family where world_id=p_world and family_id=family for update;
   else select * into f from private.season1_continuous_domain_family where world_id=p_world and family_id=family;end if;
