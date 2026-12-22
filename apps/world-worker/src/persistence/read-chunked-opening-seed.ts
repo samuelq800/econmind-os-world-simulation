@@ -20,10 +20,10 @@ interface ChunkRow { ordinal: number; content: Buffer; chunk_sha256: string; }
 
 /** Existing caller must already have authorized seed identity. Manifest and
  * chunk ACL remain separate, no SECURITY DEFINER escalation here. */
+function fail(): never { throw new Error('CHUNKED_OPENING_SEED_INVALID'); }
 export async function readChunkedOpeningSeed(
   executor: SqlExecutor, expected: SeedIdentity,
 ): Promise<string> {
-  const fail = (): never => { throw new Error('CHUNKED_OPENING_SEED_INVALID'); };
   const result = await executor.query<ManifestRow>(
     `select m.world_id,m.seed_fingerprint,m.canonical_sha256,m.canonical_bytes::text,
       m.chunk_count,m.replay_sha256,m.expected_chunks,
@@ -68,4 +68,14 @@ export async function readChunkedOpeningSeed(
     'sha256:'+fingerprint.digest('hex')!==expected.seedFingerprint) fail();
   try { return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.concat(parts,bytes)); }
   catch { return fail(); }
+}
+
+/** Preserve the exact inline route. Only an explicit NULL can request CHUNKED
+ * lookup, and absent/invalid manifests fail closed. */
+export async function resolveOpeningSeedCanonicalPayload(
+  executor: SqlExecutor, expected: SeedIdentity, inline: unknown,
+): Promise<string> {
+  if (typeof inline === 'string' && inline.length > 0) return inline;
+  if (inline === null) return readChunkedOpeningSeed(executor, expected);
+  return fail();
 }

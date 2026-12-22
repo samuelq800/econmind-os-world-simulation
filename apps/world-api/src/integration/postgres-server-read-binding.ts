@@ -9,6 +9,7 @@ import {
   type ManualRecoverySnapshotRequest,
 } from './authenticated-command-recovery-reader.js';
 import { createHash } from 'node:crypto';
+import { resolveOpeningSeedCanonicalPayload } from '@econmind/world-worker/chunked-opening-seed-reader';
 import type { Pool, PoolClient } from 'pg';
 import {
   DomainError,
@@ -471,6 +472,27 @@ export function createPostgresServerReadBindingSnapshotReader(input: {
         scope.projection_event_sequence !== seed.event_sequence)
     )
       return null;
+    if (seed.canonical_payload === null) {
+      if (
+        typeof seed.world_id !== 'string' ||
+        typeof seed.seed_fingerprint !== 'string' ||
+        typeof seed.replay_binding !== 'string'
+      ) return null;
+      try {
+        const canonical_payload = await resolveOpeningSeedCanonicalPayload(
+          executor,
+          {
+            worldId: seed.world_id,
+            seedFingerprint: seed.seed_fingerprint,
+            replayBinding: seed.replay_binding,
+          },
+          seed.canonical_payload,
+        );
+        return mapFacts(scope, { ...seed, canonical_payload }, request);
+      } catch {
+        return null;
+      }
+    }
     return mapFacts(scope, seed, request);
   }
   async function read<Result>(
