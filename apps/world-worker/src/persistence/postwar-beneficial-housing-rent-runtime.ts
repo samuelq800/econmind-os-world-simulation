@@ -1263,7 +1263,9 @@ function constructRentRuntime(
         });
       });
     },
-    readContinuousRentFrontier(input) {
+    readContinuousRentFrontier(
+      input: Parameters<PostwarBeneficialHousingRentRuntime['readContinuousRentFrontier']>[0],
+    ) {
       return run(async () => {
         const b = base(),
           scope = registeredWorldExecutionClockScope(config.clock);

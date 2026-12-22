@@ -180,7 +180,12 @@ export function createRegisteredContinuousRentCohort(input: {
     try {
       const before = await read();
       const actual = await input.readActualFrontier?.(before);
-      if (input.readActualFrontier && actual?.state !== 'CURRENT' && actual?.state !== 'NEEDS_REGISTRATION') fail('FRONTIER');
+      if (
+        input.readActualFrontier &&
+        actual?.state !== 'CURRENT' &&
+        actual?.state !== 'NEEDS_REGISTRATION'
+      )
+        fail('FRONTIER');
       if (actual?.state === 'CURRENT') {
         if (canonicalSerialize(await read()) !== canonicalSerialize(before))
           fail('READBACK');

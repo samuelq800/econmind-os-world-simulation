@@ -386,6 +386,8 @@ export async function startConfiguredRegisteredNodeService(input: {
     };
     const configured = Object.freeze({
       ...started,
+      workerId: c.workerId,
+      registrationRef: c.executionRegistrationRef,
       ready: () => !closing && started.ready(),
       publishLaunchCheck(signal: AbortSignal) {
         if (closing) throw Error('CONFIGURED_NODE_NOT_READY');
