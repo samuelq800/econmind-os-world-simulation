@@ -4,39 +4,41 @@ import { readFile } from 'node:fs/promises';
 // Disposable fixture only: exact original owner and restricted execute
 // grants, no actual production membership or changes.
 export async function installAdditionalOwnerSplices(db, family) {
-  const base =
-    family === 'SOCIAL'
-      ? 'world_v2_social_source_'
-      : 'world_v2_industry_source_';
-  const owner = base + 'owner';
-  const relevant =
-    family === 'SOCIAL'
-      ? [
-          'social_operating_match_publisher',
-          'social_operating_match_publisher_revocation',
-          'social_operating_source_revocation',
-          'social_operating_match_publication',
-        ]
-      : [
-          'postwar_industry_first_day_source',
-          'postwar_industry_first_day_source_revocation',
-          'postwar_industry_original_revocation',
-          'postwar_industry_wage_publication',
-        ];
-  for (const r of [
-    owner,
-    base + 'publisher',
-    base + 'reader',
-    'world_v2_revocation_fence_owner',
-  ])
-    await db.exec('create role ' + r + ' nologin');
+  const families = family === 'BOTH' ? ['SOCIAL', 'INDUSTRY'] : [family];
+  const owners = [];
+  for (const f of families) {
+    const base =
+      f === 'SOCIAL' ? 'world_v2_social_source_' : 'world_v2_industry_source_';
+    const owner = base + 'owner';
+    const relevant =
+      f === 'SOCIAL'
+        ? [
+            'social_operating_match_publisher',
+            'social_operating_match_publisher_revocation',
+            'social_operating_source_revocation',
+            'social_operating_match_publication',
+          ]
+        : [
+            'postwar_industry_first_day_source',
+            'postwar_industry_first_day_source_revocation',
+            'postwar_industry_original_revocation',
+            'postwar_industry_wage_publication',
+          ];
+    for (const r of [owner, base + 'publisher', base + 'reader'])
+      await db.exec('create role ' + r + ' nologin');
+    await db.exec('grant usage,create on schema world_v2 to ' + owner);
+    for (const table of relevant)
+      await db.exec('alter table world_v2.' + table + ' owner to ' + owner);
+    owners.push([
+      owner,
+      f === 'SOCIAL'
+        ? 'additional-social-owner-splice.sql'
+        : 'additional-industry-owner-splice.sql',
+    ]);
+  }
   await db.exec(
-    'grant usage,create on schema world_v2 to ' +
-      owner +
-      ',world_v2_revocation_fence_owner',
+    'create role world_v2_revocation_fence_owner nologin;grant usage,create on schema world_v2 to world_v2_revocation_fence_owner',
   );
-  for (const table of relevant)
-    await db.exec('alter table world_v2.' + table + ' owner to ' + owner);
   await db.exec(
     "create table world_v2.postwar_source_revocation_fence(world_id text,revision bigint);insert into world_v2.postwar_source_revocation_fence values('WORLD_FIXTURE',0);alter table world_v2.postwar_source_revocation_fence owner to world_v2_revocation_fence_owner;alter table world_v2.postwar_source_revocation_fence enable row level security;alter table world_v2.postwar_source_revocation_fence force row level security;create policy fixture_owner on world_v2.postwar_source_revocation_fence to world_v2_revocation_fence_owner using(current_user='world_v2_revocation_fence_owner' and world_id=current_setting('econmind.revocation_fence_world',true)) with check(current_user='world_v2_revocation_fence_owner' and world_id=current_setting('econmind.revocation_fence_world',true));",
   );
@@ -62,12 +64,7 @@ export async function installAdditionalOwnerSplices(db, family) {
     );
   }
   for (const [r, file] of [
-    [
-      owner,
-      family === 'SOCIAL'
-        ? 'additional-social-owner-splice.sql'
-        : 'additional-industry-owner-splice.sql',
-    ],
+    ...owners,
     ['world_v2_revocation_fence_owner', 'additional-fence-owner-splice.sql'],
   ]) {
     await db.exec('set role ' + r);
@@ -84,7 +81,7 @@ export async function installAdditionalOwnerSplices(db, family) {
   }
   await db.exec(
     'revoke create on schema world_v2 from ' +
-      owner +
+      owners.map((x) => x[0]).join(',') +
       ',world_v2_revocation_fence_owner',
   );
 }
