@@ -233,7 +233,7 @@ revoke all on function private.continuous_live_sessions(private.season1_continuo
       [world],
     );
     await db.query(
-      "insert into world_v2.world_writer_lease(world_id,holder_id,fencing_token,acquired_at_real,renewed_at_real,lease_expires_at_real) values($1,'WORKER',1,clock_timestamp()-interval '1 minute',clock_timestamp()-interval '10 seconds',clock_timestamp()+interval '10 minutes')",
+      "with n as materialized (select clock_timestamp()-interval '10 seconds' t) insert into world_v2.world_writer_lease(world_id,holder_id,fencing_token,acquired_at_real,renewed_at_real,lease_expires_at_real) select $1,'WORKER',1,t,t,t+interval '10 minutes' from n",
       [world],
     );
     await db.query(
