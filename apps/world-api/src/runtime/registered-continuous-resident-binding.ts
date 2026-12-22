@@ -41,12 +41,18 @@ export async function bindContinuousResidentWithIndustry(input:{
   readonly checkInMs:number;
   readonly industry:Industry;
   readonly additional:Additional;
+  /** From the genuine #268 registered cohort and source publisher on the same worker scope. */
+  readonly rent:Readonly<{
+    registerCohort():Promise<'CURRENT'|'REGISTERED'>;
+    publishDue(head:Parameters<NonNullable<Parameters<typeof createRegisteredContinuousDueStage>[0]['publishDomainDue']>>[0]):Promise<void>;
+  }>;
 }){
   const c=input.control;
   if(!Number.isSafeInteger(c.idleMaxMs)||c.idleMaxMs<1||c.idleMaxMs>5000||
     c.idleMinMs<1||c.idleMinMs>c.idleMaxMs||!input.preopenLease||
     typeof input.preopenLease.readLatestFact!=='function'||typeof input.preopenLease.readCurrent!=='function'||
-    typeof input.preopenLease.extendHeld!=='function'||!Number.isSafeInteger(input.checkInMs)||
+    typeof input.preopenLease.extendHeld!=='function'||!input.rent||
+    typeof input.rent.registerCohort!=='function'||typeof input.rent.publishDue!=='function'||!Number.isSafeInteger(input.checkInMs)||
     input.checkInMs<1||input.checkInMs>5000||c.worldId!==input.industry.socialConnection.worldId||
     c.workerId!==input.industry.socialConnection.workerId)
     throw Error('CONTINUOUS_RESIDENT_EXACT_BOUNDED_SCOPE_REQUIRED');
@@ -62,6 +68,7 @@ export async function bindContinuousResidentWithIndustry(input:{
         // Never parallelize authoritative publication or create a second consumer.
         await industry.publish(head);
         await additional(head);
+        await input.rent.publishDue(head);
       },
     });
     const drainSchedule=createRegisteredContinuousScheduleDrain(scope);
@@ -74,7 +81,11 @@ export async function bindContinuousResidentWithIndustry(input:{
         if(await compactSchedule()!=='COMPACTED')throw Error('CONTINUOUS_COMPACTION_HEAD_CHANGED');
         return 'REGISTERED';
       }
-      return drainSchedule(head);
+      const existing=await drainSchedule(head);
+      if(existing!=='CURRENT')return existing;
+      // At most one fact mutation per turn. Rent cohort verifies its own fresh
+      // checkpoint and returns REGISTERED so clock advancement waits for reread.
+      return input.rent.registerCohort();
     };
     const clock=createRegisteredContinuousClockPort({...scope,workerId:c.workerId,fencingToken:c.fencingToken,checkInMs:input.checkInMs,stageDue,registerSchedule});
     bindRegisteredResidentHost({
