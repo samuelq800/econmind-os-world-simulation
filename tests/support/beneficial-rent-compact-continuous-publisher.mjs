@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as C from '@econmind/core';
-import { createRegisteredBeneficialRentDuePublisher as create } from '../../apps/world-api/src/runtime/registered-continuous-beneficial-rent-publisher.ts';
+import {
+  createRegisteredBeneficialRentDuePublisher as create,
+  createProtectedBeneficialRentPublisherPort as createProtected,
+} from '../../apps/world-api/src/runtime/registered-continuous-beneficial-rent-publisher.ts';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const worldId = 'WORLD_TEST_ONLY_RENT',
   registrationRef = 'REGISTRATION_TEST_RENT',
@@ -116,4 +119,112 @@ test('wrong key fails closed before publisher; wrong canonical command latches H
   assert.equal(wrong.scope.length, 1);
   await assert.rejects(wrong.run(head), /RECOVERY_REQUIRED/);
   assert.equal(wrong.scope.length, 1);
+});
+
+function protectedHarness(alter = (x) => x) {
+  const calls = [];
+  let commits = 0,
+    rollbacks = 0;
+  const c = command({
+    commandId: 'COMMAND_' + expectedIdempotencyKey,
+    actorId: 'ACTOR_BENEFICIAL_RENT_FIXTURE',
+  });
+  const row = {
+    schema_version: c.schemaVersion,
+    world_id: c.worldId,
+    command_id: c.commandId,
+    command_type: c.commandType,
+    correlation_id: c.correlationId,
+    expected_world_version: c.expectedWorldVersion,
+    idempotency_key: c.idempotencyKey,
+    country_id: c.countryId,
+    auth_subject: c.authSubject,
+    actor_id: c.actorId,
+    office_id: c.officeId,
+    sim_time: c.simTime.toCanonicalValue(),
+    submitted_at_real: c.submittedAtReal,
+    canonical_payload: c.canonicalPayload,
+    payload_sha256: c.payloadHash,
+    command_fingerprint: c.fingerprint,
+  };
+  const db = {
+    transaction: async (fn) => {
+      try {
+        const value = await fn({
+          query: async (sql, args) => {
+            calls.push({ sql, args });
+            return { rows: sql.startsWith('set ') ? [] : [alter(row)] };
+          },
+        });
+        commits++;
+        return value;
+      } catch (e) {
+        rollbacks++;
+        throw e;
+      }
+    },
+  };
+  return {
+    calls,
+    get commits() {
+      return commits;
+    },
+    get rollbacks() {
+      return rollbacks;
+    },
+    run: createProtected({ worldId, registrationRef, database: db }),
+  };
+}
+const scope = {
+  ...due,
+  worldId,
+  registrationRef,
+  revision: head.revision,
+  factSha256: head.factSha256,
+};
+test('formal publisher invokes only dedicated held fixed SQL with canonical validation before commit', async () => {
+  const b = protectedHarness();
+  const c = await b.run(scope);
+  assert.equal(c.commandId, 'COMMAND_' + expectedIdempotencyKey);
+  assert.equal(b.commits, 1);
+  assert.equal(b.calls.length, 3);
+  assert.equal(
+    b.calls[0].sql,
+    'set transaction isolation level repeatable read read write',
+  );
+  assert.equal(
+    b.calls[1].sql,
+    'set local role world_v2_beneficial_rent_source_publisher',
+  );
+  assert.match(
+    b.calls[2].sql,
+    /from world_v2\.publish_continuous_beneficial_rent_due\(\$1,\$2,\$3,\$4,\$5\)/,
+  );
+  assert.deepEqual(b.calls[2].args, [
+    worldId,
+    registrationRef,
+    head.revision,
+    head.factSha256,
+    '0',
+  ]);
+});
+test('tampered actual SQL reply rolls back inside transaction and permanently refuses retry', async () => {
+  const bad = protectedHarness((r) => ({
+    ...r,
+    command_fingerprint: 'sha256:' + '0'.repeat(64),
+  }));
+  await assert.rejects(bad.run(scope), /PROTECTED_CANONICAL_ORIGINAL_SCOPE/);
+  assert.equal(bad.commits, 0);
+  assert.equal(bad.rollbacks, 1);
+  await assert.rejects(bad.run(scope), /PROTECTED_RECOVERY_REQUIRED/);
+  assert.equal(bad.calls.length, 3);
+  const wrong = protectedHarness();
+  await assert.rejects(
+    wrong.run({
+      ...scope,
+      expectedIdempotencyKey: 'BENEFICIAL_RENT_' + 'A'.repeat(48),
+    }),
+    /PROTECTED_KEY/,
+  );
+  assert.equal(wrong.calls.length, 0);
 });

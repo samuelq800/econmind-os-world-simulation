@@ -112,15 +112,41 @@ create trigger a00_postwar_revocation_fence before insert on world_v2.postwar_be
 create trigger a00_postwar_revocation_fence before insert on world_v2.postwar_beneficial_rent_publication_revocation for each row execute function world_v2.advance_postwar_revocation_fence();
 create trigger a00_postwar_revocation_fence before insert on world_v2.world_actor_binding_revocation for each row execute function world_v2.advance_postwar_revocation_fence();
 `);
-  const owner = await read(
-    'database/proposals/continuous-owner/registered-continuous-owner.sql',
-  );
-  await db.exec(
-    owner.slice(
-      owner.indexOf('create function private.continuous_live_sessions'),
-      owner.indexOf('-- Called solely by #261'),
-    ),
-  );
+  // Exact native live-session verifier copied from reviewed #267 source
+  // blob 74602d93b9cc57677cec94ab4d3e14fcbe697d82, not a permissive stub.
+  // The stacked PR may not have the dependency file until normal merge.
+  const liveVerifier = String.raw`create function private.continuous_live_sessions(t private.season1_continuous_ticket)
+returns boolean language sql stable security definer set search_path=pg_catalog,pg_temp as $fn$
+ select not pg_is_in_recovery() and t.server_start=pg_postmaster_start_time()
+  and exists(select 1 from pg_stat_activity a join pg_roles r on r.oid=a.usesysid
+   where a.pid=t.worker_pid and a.backend_start=t.worker_backend_start and a.datname=current_database()
+     and a.usesysid=t.worker_oid and a.usename=t.worker_role and a.backend_type='client backend'
+     and r.rolcanlogin and not(r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication))
+  and exists(select 1 from pg_stat_activity a join pg_roles r on r.oid=a.usesysid
+   where a.pid=t.writer_pid and a.backend_start=t.writer_backend_start and a.datname=current_database()
+     and a.usesysid=t.writer_oid and a.usename='world_v2_preopen_writer' and a.backend_type='client backend'
+     and r.rolcanlogin and not(r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication))
+$fn$;
+revoke all on function private.continuous_live_sessions(private.season1_continuous_ticket) from public,anon,authenticated,service_role;
+
+`;
+  try {
+    const composedOwner = await read(
+      'database/proposals/continuous-owner/registered-continuous-owner.sql',
+    );
+    assert.equal(
+      composedOwner.slice(
+        composedOwner.indexOf(
+          'create function private.continuous_live_sessions',
+        ),
+        composedOwner.indexOf('-- Called solely by #261'),
+      ),
+      liveVerifier,
+    );
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  await db.exec(liveVerifier);
   await db.exec(
     await read(
       'database/proposals/continuous-owner/beneficial-rent-formal-publisher.sql',
