@@ -47,6 +47,7 @@ try{
  if op='RENEW' and pg_backend_pid()<>t.writer_pid or op='READ_CLOCK' and pg_backend_pid()<>t.worker_pid then return null;end if;
  return jsonb_build_object('mode','RUNNING','worldId',w,'registrationRef',r,'holderId',t.worker_id,'fencingToken','1','controlRevision','1','intake','CLOSED','startReceiptId',c.start_receipt_id,'validUntil',wl.lease_expires_at_real);
  end$$;
+ create or replace function world_v2.season1_continuous_execution_authority(p_world text,p_registration text,p_operation text,p_lock boolean) returns jsonb language sql volatile security definer set search_path=pg_catalog as $$select private.season1_continuous_owner(p_world,p_registration,p_operation,p_lock)$$;
  `);
  await admin.query(readFileSync(new URL('../../database/proposals/continuous-owner/registered-resident-control.sql',import.meta.url),'utf8'));
  await admin.query('grant execute on function world_v2.read_continuous_registered_control(text,text) to continuous_lease_worker_fixture');
