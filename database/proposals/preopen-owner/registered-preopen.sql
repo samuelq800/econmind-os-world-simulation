@@ -30,6 +30,135 @@ grant select, update(world_version) on world_v2.world_head to world_v2_preopen_o
 grant execute on function world_v2.assert_world_writer_commit_guard(text,text,bigint,bigint,timestamptz),
   world_v2.reject_authoritative_history_mutation() to world_v2_preopen_owner;
 
+-- The production installer is CREATEROLE/BYPASSRLS but NOT superuser.
+-- Its existing table-owner membership grants ADMIN, not SET or INHERIT.
+-- Take a separate transaction-local grant as postgres, create narrow routines
+-- as the original table owners, and remove only that new edge. Any unexpected
+-- baseline, pre-existing CREATE grant, or ACL drift aborts the full install.
+do $owner_baseline$
+declare owner_name name;
+begin
+  if session_user <> 'postgres' or current_user <> session_user or current_setting('role') <> 'none'
+    or not exists (select from pg_roles where rolname=session_user and rolcreaterole and rolbypassrls and not rolsuper)
+  then raise exception 'PREOPEN_INSTALLER_BASELINE'; end if;
+  foreach owner_name in array array['world_v2_admission_owner'::name,'world_v2_finance_budget_source_owner'::name] loop
+    if not exists (select from pg_roles where rolname=owner_name and not (rolcanlogin or rolsuper or rolcreaterole or rolcreatedb or rolbypassrls or rolreplication))
+      or (select count(*) from pg_auth_members m join pg_roles r on r.oid=m.roleid
+          where r.rolname=owner_name and m.member='postgres'::regrole) <> 1
+      or not exists (select from pg_auth_members m join pg_roles r on r.oid=m.roleid
+          where r.rolname=owner_name and m.member='postgres'::regrole and m.grantor='supabase_admin'::regrole
+            and m.admin_option and not m.inherit_option and not m.set_option)
+      or pg_has_role(session_user,owner_name,'SET') or pg_has_role(session_user,owner_name,'USAGE')
+      or has_schema_privilege(owner_name,'world_v2','CREATE')
+    then raise exception 'PREOPEN_EXISTING_OWNER_BASELINE'; end if;
+  end loop;
+  if (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace
+     where n.nspname='world_v2' and c.relname in ('runtime_admission_publication_permit','runtime_admission_publication_revocation')
+       and c.relowner='world_v2_admission_owner'::regrole and c.relkind='r' and not c.relispartition and not c.relhassubclass) <> 2
+   or (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace
+     where n.nspname='world_v2' and c.relname in ('finance_budget_capacity_original','finance_budget_capacity_revocation')
+       and c.relowner='world_v2_finance_budget_source_owner'::regrole and c.relkind='r' and not c.relispartition and not c.relhassubclass) <> 2
+  then raise exception 'PREOPEN_EXISTING_TABLE_OWNER_BASELINE'; end if;
+end $owner_baseline$;
+grant create on schema world_v2 to world_v2_admission_owner,world_v2_finance_budget_source_owner;
+grant world_v2_admission_owner,world_v2_finance_budget_source_owner to postgres
+  with admin false, inherit false, set true granted by postgres;
+
+set local role world_v2_admission_owner;
+-- Only the admission owner can acquire FOR SHARE without widening table ACLs.
+-- Its existing revocation RPC locks the same immutable permit FOR UPDATE.
+create function world_v2.preopen_admission_scope(p_world text,p_ref text,p_lock boolean)
+returns boolean language plpgsql security definer
+set search_path=pg_catalog,pg_temp as $admission$
+declare
+  a world_v2.runtime_opening_admission;
+  permit_id text;
+begin
+  if p_world is distinct from 'WORLD_POSTWAR_GCU_OPENING_20261029_V1'
+    or (p_ref ~ '^ADMISSION_[A-F0-9]{64}$') is not true or p_lock is null
+    or (p_lock and current_setting('transaction_read_only') <> 'off')
+  then return false; end if;
+  select * into a from world_v2.runtime_opening_admission
+    where world_id=p_world and admission_ref=p_ref
+      and seed_id='SEED_POSTWAR_GCU_OPENING_20261029_V1'
+      and seed_fingerprint='sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a';
+  if not found then return false; end if;
+  if p_lock then
+    select q.authorization_id into permit_id from world_v2.runtime_admission_publication_permit q
+      where 'ADMISSION_'||upper(q.authorization_sha256)=p_ref
+        and (q.world_id,q.seed_id,q.seed_fingerprint,q.model_version,q.replay_binding)=
+            (a.world_id,a.seed_id,a.seed_fingerprint,a.model_version,a.replay_binding)
+        and a.admitted_at_real>=q.valid_from and a.admitted_at_real<q.valid_until for share;
+  else
+    select q.authorization_id into permit_id from world_v2.runtime_admission_publication_permit q
+      where 'ADMISSION_'||upper(q.authorization_sha256)=p_ref
+        and (q.world_id,q.seed_id,q.seed_fingerprint,q.model_version,q.replay_binding)=
+            (a.world_id,a.seed_id,a.seed_fingerprint,a.model_version,a.replay_binding)
+        and a.admitted_at_real>=q.valid_from and a.admitted_at_real<q.valid_until;
+  end if;
+  return permit_id is not null and not exists (
+     select from world_v2.runtime_admission_publication_revocation r where r.authorization_id=permit_id);
+end $admission$;
+revoke all on function world_v2.preopen_admission_scope(text,text,boolean) from public;
+grant execute on function world_v2.preopen_admission_scope(text,text,boolean) to world_v2_preopen_owner;
+reset role;
+
+set local role world_v2_finance_budget_source_owner;
+-- Only the existing capacity owner takes these locks; its revocation RPC
+-- locks the same original row FOR UPDATE. Stable country order is deliberate.
+create function world_v2.preopen_capacity_scope(p_world text,p_ref text,p_digest text,p_lock boolean)
+returns boolean language plpgsql security definer
+set search_path=pg_catalog,pg_temp as $capacity$
+declare matches boolean;
+begin
+  if p_world is distinct from 'WORLD_POSTWAR_GCU_OPENING_20261029_V1'
+    or (p_ref ~ '^ADMISSION_[A-F0-9]{64}$') is not true
+    or (p_digest ~ '^[a-f0-9]{64}$') is not true or p_lock is null
+    or (p_lock and current_setting('transaction_read_only') <> 'off')
+  then return false; end if;
+  if p_lock then
+    perform 1 from world_v2.finance_budget_capacity_original x
+      where x.world_id=p_world order by x.country_id for share;
+  end if;
+  if exists (select from world_v2.finance_budget_capacity_revocation r
+    join world_v2.finance_budget_capacity_original c using(capacity_ref) where c.world_id=p_world)
+  then return false; end if;
+  select count(*)=70 and count(distinct c.country_id)=70
+    and bool_and(c.country_id in (select 'COUNTRY_'||lpad(i::text,2,'0') from generate_series(1,70) as i))
+    and bool_and(c.admission_ref=p_ref and c.seed_fingerprint='sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a')
+    and encode(sha256(convert_to(jsonb_agg(jsonb_build_array(c.country_id,c.source_sha256) order by c.country_id)::text,'UTF8')),'hex')=p_digest
+    into matches from world_v2.finance_budget_capacity_original c where c.world_id=p_world;
+  return matches is true;
+end $capacity$;
+revoke all on function world_v2.preopen_capacity_scope(text,text,text,boolean) from public;
+grant execute on function world_v2.preopen_capacity_scope(text,text,text,boolean) to world_v2_preopen_owner;
+reset role;
+
+revoke world_v2_admission_owner,world_v2_finance_budget_source_owner from postgres granted by postgres;
+revoke create on schema world_v2 from world_v2_admission_owner,world_v2_finance_budget_source_owner;
+do $owner_restored$
+declare owner_name name;
+begin
+  foreach owner_name in array array['world_v2_admission_owner'::name,'world_v2_finance_budget_source_owner'::name] loop
+    if (select count(*) from pg_auth_members m join pg_roles r on r.oid=m.roleid
+         where r.rolname=owner_name and m.member='postgres'::regrole) <> 1
+      or not exists (select from pg_auth_members m join pg_roles r on r.oid=m.roleid
+         where r.rolname=owner_name and m.member='postgres'::regrole and m.grantor='supabase_admin'::regrole
+           and m.admin_option and not m.inherit_option and not m.set_option)
+      or pg_has_role(session_user,owner_name,'SET') or pg_has_role(session_user,owner_name,'USAGE')
+      or has_schema_privilege(owner_name,'world_v2','CREATE')
+    then raise exception 'PREOPEN_OWNER_MEMBERSHIP_CHANGED'; end if;
+  end loop;
+  if exists (select from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+    where p.oid in ('world_v2.preopen_admission_scope(text,text,boolean)'::regprocedure,
+                    'world_v2.preopen_capacity_scope(text,text,text,boolean)'::regprocedure)
+      and (acl.grantee not in (p.proowner,'world_v2_preopen_owner'::regrole)
+        or (acl.grantee='world_v2_preopen_owner'::regrole and acl.is_grantable)))
+    or not has_function_privilege('world_v2_preopen_owner','world_v2.preopen_admission_scope(text,text,boolean)','EXECUTE')
+    or not has_function_privilege('world_v2_preopen_owner','world_v2.preopen_capacity_scope(text,text,text,boolean)','EXECUTE')
+  then raise exception 'PREOPEN_SCOPE_FUNCTION_ACL'; end if;
+end $owner_restored$;
+
 -- No principal above can issue, edit or replace this decision. The protected
 -- publisher records an independent original-batch readback and host attestation.
 create table world_v2.preopen_ticket (
@@ -59,14 +188,12 @@ create trigger preopen_ticket_immutable before update or delete or truncate
 -- Publisher-owned predicate only. The custodian gets no monitoring, seed,
 -- source, role administration, BYPASSRLS or admission privileges. The publisher
 -- must be able to see all source and admission rows and backend_start.
-create function world_v2.preopen_scope_current(p_world text, p_verify_rows boolean, p_lock boolean)
+create function world_v2.preopen_scope_current(p_world text, p_verify_rows boolean)
 returns boolean language plpgsql security definer
 set search_path = pg_catalog, pg_temp set row_security = off as $$
 declare
   t world_v2.preopen_ticket;
   source_row world_v2.opening_seed_simulation_source;
-  admission world_v2.runtime_opening_admission;
-  permit world_v2.runtime_admission_publication_permit;
   matches boolean;
 begin
   select * into strict t from world_v2.preopen_ticket where world_id = p_world;
@@ -84,38 +211,9 @@ begin
       encode(sha256(convert_to(jsonb_build_array(system_identifier::text, current_database(),
         (select oid::text from pg_database where datname = current_database()))::text,'UTF8')),'hex'))
   then return false; end if;
-  -- Require the actual immutable admission and its exact original permit.
-  -- Writers lock the same permit/capacity rows used by their revocation RPCs;
-  -- read-only observers never use row locks.
-  select * into strict admission from world_v2.runtime_opening_admission
-   where world_id = p_world and admission_ref = t.admission_ref
-     and seed_fingerprint = 'sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a';
-  if p_lock then
-    select * into strict permit from world_v2.runtime_admission_publication_permit q
-      where 'ADMISSION_' || upper(q.authorization_sha256) = t.admission_ref
-      and (q.world_id,q.seed_id,q.seed_fingerprint,q.model_version,q.replay_binding) =
-          (admission.world_id,admission.seed_id,admission.seed_fingerprint,admission.model_version,admission.replay_binding)
-      and admission.admitted_at_real >= q.valid_from and admission.admitted_at_real < q.valid_until for share;
-    perform 1 from world_v2.finance_budget_capacity_original x where x.world_id=p_world
-      order by x.country_id for share;
-  else
-    select * into strict permit from world_v2.runtime_admission_publication_permit q
-      where 'ADMISSION_' || upper(q.authorization_sha256) = t.admission_ref
-      and (q.world_id,q.seed_id,q.seed_fingerprint,q.model_version,q.replay_binding) =
-          (admission.world_id,admission.seed_id,admission.seed_fingerprint,admission.model_version,admission.replay_binding)
-      and admission.admitted_at_real >= q.valid_from and admission.admitted_at_real < q.valid_until;
-  end if;
-  if exists (select from world_v2.runtime_admission_publication_revocation q where q.authorization_id=permit.authorization_id)
-      or exists (select from world_v2.finance_budget_capacity_revocation r join world_v2.finance_budget_capacity_original c using(capacity_ref) where c.world_id=p_world)
-  then return false; end if;
-  -- Check the exact sealed 70-country capacity rollup recorded by the real
-  -- release owner. Do not accept caller counts or a seed digest in its place.
-  select count(*)=70 and count(distinct c.country_id)=70
-    and bool_and(c.country_id in (select 'COUNTRY_'||lpad(i::text,2,'0') from generate_series(1,70) as i))
-    and bool_and(c.admission_ref=t.admission_ref and c.seed_fingerprint=admission.seed_fingerprint)
-    and encode(sha256(convert_to(jsonb_agg(jsonb_build_array(c.country_id,c.source_sha256) order by c.country_id)::text,'UTF8')),'hex')=t.capacity_binding_sha256
-    into matches from world_v2.finance_budget_capacity_original c where c.world_id=p_world;
-  if matches is not true then return false; end if;
+  -- Admission and capacity are checked by their own owners under the
+  -- exact revocation locks by the enclosing PREOPEN routines. This installer
+  -- owned helper is strictly read-only and has no authority-table lock access.
   select s.* into strict source_row from world_v2.opening_seed_simulation_source s
     join world_v2.opening_seed o using (world_id, seed_fingerprint)
     where s.world_id = p_world and s.authorization_reference = t.batch_id
@@ -139,8 +237,8 @@ begin
   end if;
   return true;
 end $$;
-revoke all on function world_v2.preopen_scope_current(text,boolean,boolean) from public;
-grant execute on function world_v2.preopen_scope_current(text,boolean,boolean) to world_v2_preopen_owner;
+revoke all on function world_v2.preopen_scope_current(text,boolean) from public;
+grant execute on function world_v2.preopen_scope_current(text,boolean) to world_v2_preopen_owner;
 
 set local role world_v2_preopen_owner;
 create table world_v2.preopen_registration (
@@ -167,6 +265,22 @@ revoke all on world_v2.preopen_registration, world_v2.preopen_lease_fact from pu
 create trigger preopen_fact_immutable before update or delete or truncate
   on world_v2.preopen_lease_fact for each statement
   execute function world_v2.reject_authoritative_history_mutation();
+
+-- Callable only within the PREOPEN owner-definer routines. For write
+-- calls the two original owners acquire and retain their own row locks through
+-- transaction commit; the observer path is all read-only/no-lock. No caller
+-- obtains a direct privilege on an authority table or a table-owner role.
+create function world_v2.preopen_authority_current(
+    p_ticket world_v2.preopen_ticket, p_verify_rows boolean, p_lock boolean)
+returns boolean language plpgsql
+set search_path=pg_catalog,pg_temp as $scope$
+begin
+  if world_v2.preopen_admission_scope(p_ticket.world_id,p_ticket.admission_ref,p_lock) is not true
+    or world_v2.preopen_capacity_scope(p_ticket.world_id,p_ticket.admission_ref,p_ticket.capacity_binding_sha256,p_lock) is not true
+    then return false; end if;
+  return world_v2.preopen_scope_current(p_ticket.world_id,p_verify_rows);
+end $scope$;
+revoke all on function world_v2.preopen_authority_current(world_v2.preopen_ticket,boolean,boolean) from public;
 
 create function world_v2.preopen_login(expected name)
 returns void language plpgsql set search_path = pg_catalog, pg_temp as $$
@@ -202,7 +316,7 @@ begin
   if found then raise exception 'PREOPEN_PRIOR_LINEAGE' using errcode = '55000'; end if;
   perform 1 from world_v2.world_head where world_id = p_world
     and world_version = 0 and event_sequence = 0 for update;
-  if not found or world_v2.preopen_scope_current(p_world,true,true) is not true then
+  if not found or world_v2.preopen_authority_current(t,true,true) is not true then
     raise exception 'PREOPEN_OPENING_REQUIRED' using errcode = '55000';
   end if;
   observed := date_trunc('milliseconds',clock_timestamp());
@@ -300,7 +414,7 @@ begin
       and p_expiry = date_trunc('milliseconds', p_expiry)
       and a.valid_from <= p_acquired and observed > p_renewed
       and observed < p_expiry and deadline > p_expiry and deadline <= a.valid_until
-      and world_v2.preopen_scope_current(p_world,false,true)) is not true then
+      and world_v2.preopen_authority_current(a,false,true)) is not true then
     raise exception 'PREOPEN_EXACT_PREDECESSOR_REQUIRED' using errcode = '55000';
   end if;
 
@@ -360,7 +474,7 @@ begin
   return query select r.registration_ref, t.revision::text,
     r.revoked_at is not null or h.world_version <> 0 or h.event_sequence <> 0
       or t.valid_until <= clock_timestamp() or t.valid_from > clock_timestamp()
-      or world_v2.preopen_scope_current(p_world,false,false) is not true,
+      or world_v2.preopen_authority_current(t,false,false) is not true,
     world_v2.preopen_time(date_trunc('milliseconds',clock_timestamp())),
     l.holder_id, l.fencing_token::text, world_v2.preopen_time(l.acquired_at_real),
     world_v2.preopen_time(l.renewed_at_real), world_v2.preopen_time(l.lease_expires_at_real)

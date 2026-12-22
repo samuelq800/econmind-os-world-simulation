@@ -15,14 +15,12 @@ const hex='a'.repeat(64),auth='b'.repeat(64),batch='DUALADMIN_'+auth.toUpperCase
 const conf={w:'world_v2_preopen_writer',r:'world_v2_preopen_release',f:'world_v2_preopen_fact',s:'world_v2_preopen_state'}
 const migration=fs.readFileSync(path.join(root,'database/proposals/preopen-owner/registered-preopen.sql'),'utf8')
 ;(async()=>{
-  const superuser=c('postgres');await superuser.connect()
-  const check=(await superuser.query("select current_setting('cluster_name') as cluster, current_database() as db, inet_server_addr()::text as host")).rows[0];
+  const superuser=c('supabase_admin');await superuser.connect()
+  const check=(await superuser.query("select current_setting('cluster_name') as cluster, current_database() as db, host(inet_server_addr()) as host")).rows[0];
   if(check.cluster!=='econmind_preopen_disposable_fixture' || check.db!=='postgres' || check.host!=='127.0.0.1'){await superuser.end();throw Error('DISPOSABLE_PREOPEN_FIXTURE_REQUIRED');}
-  let all=[superuser],admin=superuser;
-  if(process.env.NON_SUPER_INSTALLER==='1') {
-    await superuser.query("create role fixture_installer login createrole bypassrls password '"+password+"'; grant create on database postgres to fixture_installer; grant pg_read_all_stats to fixture_installer; grant execute on function pg_control_system() to fixture_installer")
-    admin=c('fixture_installer');await admin.connect();all.push(admin)
-  }
+  let all=[superuser];
+  await superuser.query("create role postgres login noinherit createrole createdb bypassrls password '"+password+"'; grant create on database postgres to postgres; grant pg_read_all_stats to postgres with inherit true; grant execute on function pg_control_system() to postgres")
+  const admin=c('postgres');await admin.connect();all.push(admin);
   try{
     assert.match((await admin.query('select version()')).rows[0].version,/PostgreSQL 17\./)
     await admin.query(`
@@ -48,9 +46,48 @@ insert into world_v2.runtime_opening_admission values(${qq(world)},${qq(admissio
 insert into world_v2.runtime_admission_publication_permit values('TEST_ONLY_ID',${qq(hex)},${qq(world)},${qq(seed)},${qq(fp)},'MODEL_FIXTURE','REPLAY_FIXTURE',clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour');
 insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNTRY_'||lpad(i::text,2,'0'),'TEST_CAPACITY_'||i,${qq(fp)},${qq(admission)},encode(sha256(convert_to(i::text,'UTF8')),'hex') from generate_series(1,70) i;
 `)
+    // Reproduce the observed production actor/owner graph, not a fixture in
+    // which postgres owns the authority tables or has UPDATE by coincidence.
+    await admin.query("set createrole_self_grant=''; create role world_v2_admission_owner nologin; create role world_v2_finance_budget_source_owner nologin; grant usage on schema world_v2 to world_v2_admission_owner,world_v2_finance_budget_source_owner")
+    await superuser.query(`alter table world_v2.runtime_admission_publication_permit owner to world_v2_admission_owner;
+      alter table world_v2.runtime_admission_publication_revocation owner to world_v2_admission_owner;
+      alter table world_v2.finance_budget_capacity_original owner to world_v2_finance_budget_source_owner;
+      alter table world_v2.finance_budget_capacity_revocation owner to world_v2_finance_budget_source_owner;
+      grant select on world_v2.runtime_opening_admission to world_v2_admission_owner;
+      grant select on world_v2.runtime_admission_publication_permit,world_v2.runtime_admission_publication_revocation,
+        world_v2.finance_budget_capacity_original,world_v2.finance_budget_capacity_revocation to postgres;
+      alter table world_v2.runtime_opening_admission enable row level security;
+      alter table world_v2.runtime_opening_admission force row level security;
+      create policy admission_owner_read on world_v2.runtime_opening_admission for select to world_v2_admission_owner using (true);`)
+    const ownerGraph=async()=>(await admin.query(`select r.rolname,
+      pg_get_userbyid(m.grantor) grantor,m.admin_option,m.inherit_option,m.set_option,
+      pg_has_role('postgres',r.oid,'SET') can_set,pg_has_role('postgres',r.oid,'USAGE') can_inherit,
+      has_schema_privilege(r.oid,'world_v2','CREATE') schema_create
+      from pg_auth_members m join pg_roles r on r.oid=m.roleid where m.member='postgres'::regrole
+      and r.rolname in ('world_v2_admission_owner','world_v2_finance_budget_source_owner') order by r.rolname,m.grantor`)).rows
+    const graphBaseline=await ownerGraph()
+    assert.deepEqual(graphBaseline.map(({rolname,...row})=>row),Array(2).fill({grantor:'supabase_admin',admin_option:true,inherit_option:false,set_option:false,can_set:false,can_inherit:false,schema_create:false}))
+    const tableAcl=async()=>(await admin.query(`select n,has_table_privilege('postgres',n,'SELECT') sel,
+        has_any_column_privilege('postgres',n,'UPDATE') upd from unnest(array['world_v2.runtime_admission_publication_permit','world_v2.finance_budget_capacity_original']) n order by n`)).rows
+    const aclBaseline=await tableAcl()
+    assert.deepEqual(aclBaseline.map(({n,...row})=>row),Array(2).fill({sel:true,upd:false}))
+    for(const table of aclBaseline)await assert.rejects(admin.query('select 1 from '+table.n+' for share'),{code:'42501'})
     const t=(await admin.query(`select encode(sha256(convert_to(jsonb_build_array(system_identifier::text,current_database(),(select oid::text from pg_database where datname=current_database()))::text,'UTF8')),'hex') target from pg_control_system()`)).rows[0].target
     await admin.query('insert into world_v2.opening_seed_simulation_source values ($1,$2,$3,$4,$5,$6,1001,258837680,$7)',[world,fp,batch,hex,auth,t,data])
     await admin.query(migration)
+    assert.deepEqual(await ownerGraph(),graphBaseline)
+    assert.deepEqual(await tableAcl(),aclBaseline)
+    for(const table of aclBaseline)await assert.rejects(admin.query('select 1 from '+table.n+' for share'),{code:'42501'})
+    const helpers=(await admin.query(`select p.proname,pg_get_userbyid(p.proowner) owner,p.prosecdef,
+       has_function_privilege('postgres',p.oid,'EXECUTE') admin_exec,
+       has_function_privilege('world_v2_preopen_owner',p.oid,'EXECUTE') custodian_exec,
+       has_function_privilege('world_v2_preopen_writer',p.oid,'EXECUTE') writer_exec
+       from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='world_v2'
+         and p.proname in ('preopen_admission_scope','preopen_capacity_scope') order by p.proname`)).rows
+    assert.deepEqual(helpers,[
+      {proname:'preopen_admission_scope',owner:'world_v2_admission_owner',prosecdef:true,admin_exec:false,custodian_exec:true,writer_exec:false},
+      {proname:'preopen_capacity_scope',owner:'world_v2_finance_budget_source_owner',prosecdef:true,admin_exec:false,custodian_exec:true,writer_exec:false}
+    ])
     for(const n of Object.values(conf)) await superuser.query('alter role '+n+' login password '+qq(password))
     const writer=c(conf.w),release=c(conf.r),fact=c(conf.f),state=c(conf.s);all.push(writer,release,fact,state)
     await Promise.all([writer,release,fact,state].map(x=>x.connect()))
@@ -62,6 +99,8 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await admin.query(`insert into world_v2.preopen_ticket (world_id,registration_ref,holder_id,batch_id,admission_ref,capacity_binding_sha256,target_sha256,release_sha256,witness_sha256,instance_sha256,login_oid,session_pid,server_start,backend_start,revision,ttl_ms,valid_from,valid_until) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,7,30000,clock_timestamp()-interval '1 min',clock_timestamp()+interval '1 hour')`,params)
     await assert.rejects(writer.query('select * from world_v2.preopen_ticket'),{code:'42501'})
     await assert.rejects(writer.query('select world_v2.register_preopen($1,$2)',[world,'TEST_ONLY_REG']),{code:'42501'})
+    const checkScopes=(await superuser.query('select world_v2.preopen_admission_scope($1,$2,false) admission, world_v2.preopen_capacity_scope($1,$2,$3,false) capacity, world_v2.preopen_scope_current($1,true) source',[world,admission,cap])).rows[0];
+    assert.deepEqual(checkScopes,{admission:true,capacity:true,source:true})
     await release.query('select world_v2.register_preopen($1,$2)',[world,'TEST_ONLY_REG'])
     const queryf='select * from world_v2.read_preopen_fact($1)',querys='select * from world_v2.read_preopen_current($1)'
     const read=async()=>[(await fact.query(queryf,[world])).rows[0],(await state.query(querys,[world])).rows[0]]
@@ -69,15 +108,30 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await new Promise(r=>setTimeout(r,50))
     const extend='select world_v2.extend_preopen_held($1,$2,$3,$4,$5,$6,$7,$8)'
     const args=[world,f.holder_id,f.registration_ref,f.revision,'2',f.acquired,f.renewed,f.expiry]
+    // A real concurrent write lock with the same lock mode as each
+    // revocation RPC must block while renewal holds the original owner locks.
+    await writer.query('begin')
+    await writer.query(extend,args)
+    for(const table of aclBaseline) {
+      await superuser.query('begin; set local lock_timeout=150')
+      await assert.rejects(superuser.query('select 1 from '+table.n+' for update'),{code:'55P03'})
+      await superuser.query('rollback')
+    }
+    await writer.query('rollback')
+    assert.equal((await read())[0].ordinal,'1')
     await writer.query(extend,args)
     let [next,snext]=await read();assert.equal(next.ordinal,'2');assert.equal(next.expiry,snext.expiry);assert(Date.parse(next.expiry)>Date.parse(f.expiry));assert.equal(next.acquired,f.acquired)
     await assert.rejects(writer.query(extend,args),{code:'55000'})
     await assert.rejects(release.query('select world_v2.register_preopen($1,$2)',[world,'TEST_ONLY_REG']),{code:'23505'})
-    await release.query('select world_v2.revoke_preopen($1,$2,$3)',[world,'TEST_ONLY_REG','TEST_ONLY'])
+    const revokeMode=process.env.REVOKE_MODE||'registration'
+    if(revokeMode==='admission') await superuser.query("begin; select 1 from world_v2.runtime_admission_publication_permit for update; insert into world_v2.runtime_admission_publication_revocation values('TEST_ONLY_ID'); commit")
+    else if(revokeMode==='capacity') await superuser.query("begin; select 1 from world_v2.finance_budget_capacity_original where country_id='COUNTRY_01' for update; insert into world_v2.finance_budget_capacity_revocation values('TEST_CAPACITY_1'); commit")
+    else await release.query('select world_v2.revoke_preopen($1,$2,$3)',[world,'TEST_ONLY_REG','TEST_ONLY'])
     const [fr,sr]=await read();assert.equal(sr.revoked,true);assert.equal(fr.ordinal,'2')
-    await assert.rejects(writer.query(extend,[world,next.holder_id,next.registration_ref,next.revision,'3',next.acquired,next.renewed,next.expiry]),{code:'42501'})
+    await assert.rejects(writer.query(extend,[world,next.holder_id,next.registration_ref,next.revision,'3',next.acquired,next.renewed,next.expiry]),{code:revokeMode==='registration'?'42501':'55000'})
+    assert.equal((await read())[0].ordinal,'2')
     const head=(await admin.query('select world_version,event_sequence from world_v2.world_head')).rows[0];assert.deepEqual(head,{world_version:'0',event_sequence:'0'})
     const role=(await admin.query("select count(*)::int n from pg_auth_members where roleid='world_v2_preopen_owner'::regrole or member='world_v2_preopen_owner'::regrole")).rows[0];assert.equal(role.n,0)
-    console.log('PASS: PG17 SCRAM roles, admission/capacity joined, real 490 JSONL, first lease, independent readers, renew same holder/fence, replay refused, revoke stopped renew, H0 unchanged, no owner memberships')
+    console.log('PASS: PG17 production-shaped ACL; direct locks denied, original memberships restored; true scoped lock blocks both revokers; rollback, first issue, real 490, dual readers, renew/replay, revoke='+revokeMode+', H0 unchanged')
   }finally{await Promise.allSettled(all.map(x=>x.end()))}
 })().catch(e=>{console.error(e.message,e.code,e.where,e.position);process.exitCode=1})
