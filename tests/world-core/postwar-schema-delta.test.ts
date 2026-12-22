@@ -978,4 +978,3 @@ describe('fixed logistics V2 utility forward', () => {
     expect(result.stderr).toContain('ABSOLUTE_PATHS_REQUIRED');
   });
 });
-
