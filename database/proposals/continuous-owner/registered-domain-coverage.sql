@@ -102,10 +102,23 @@ revoke all on function world_v2.assert_continuous_industry_work_registration(tex
 -- Missing implementation/role/source/revocation proof of ANY family -> HOLD.
 create function world_v2.assert_continuous_due_consumer_ownership(p_world text,p_registration text,p_adapter text,p_lock boolean)
 returns boolean language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $fn$
-declare t private.season1_continuous_ticket; f private.season1_continuous_domain_family; family text; verifier text; proc regprocedure; ok boolean;
+declare t private.season1_continuous_ticket; f private.season1_continuous_domain_family; family text; verifier text; proc regprocedure; compact_proc regprocedure; ok boolean;
 begin
  select * into t from private.season1_continuous_ticket where world_id=p_world and registration_ref=p_registration;
  if not found or t.due_adapter_sha256 is distinct from p_adapter or private.continuous_live_sessions(t) is not true then return false;end if;
+ -- 140 simulated days can exceed the bounded hot scheduler. No launch without
+ -- independently installed archive protection and the exact worker RPC grant.
+ compact_proc:=to_regprocedure('world_v2.compact_completed_continuous_schedule(text,text,bigint,text)');
+ if compact_proc is null
+  or to_regclass('private.season1_runtime_completed_archive') is null
+  or to_regclass('private.season1_runtime_compact_fact') is null
+  or to_regprocedure('private.continuous_archived_schedule_append_allowed(text,jsonb)') is null
+  or not exists(select 1 from pg_proc p where p.oid=compact_proc::oid and p.prosecdef and p.proowner='postgres'::regrole)
+  or not has_function_privilege(t.worker_oid,compact_proc::oid,'EXECUTE')
+  or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a where p.oid=compact_proc::oid and a.grantee=0)
+  or has_table_privilege(t.worker_oid,'private.season1_runtime_completed_archive','INSERT')
+  or has_table_privilege(t.worker_oid,'private.season1_runtime_compact_fact','INSERT')
+ then return false;end if;
  foreach family in array array['DAILY_SETTLEMENT','INDUSTRY_WORK','INDUSTRY_WAGE','SOCIAL_MATCH','BENEFICIAL_RENT','TRADE_DELIVERY'] loop
   if p_lock then select * into f from private.season1_continuous_domain_family where world_id=p_world and family_id=family for update;
   else select * into f from private.season1_continuous_domain_family where world_id=p_world and family_id=family;end if;
