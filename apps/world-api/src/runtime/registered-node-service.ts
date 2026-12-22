@@ -33,7 +33,10 @@ import {
 } from './registered-node-launch-check.js';
 import { startRegisteredPostwarOfficeNodeBootstrap } from './registered-postwar-office-node-bootstrap.js';
 import { ownedPool } from './postwar-office-node-bootstrap.js';
-import { isPinnedRegisteredWorker, type PinnedRegisteredWorker } from './registered-pinned-worker.js';
+import {
+  isPinnedRegisteredWorker,
+  type PinnedRegisteredWorker,
+} from './registered-pinned-worker.js';
 import {
   parseRegisteredNodeConfiguration,
   registeredNodeDatabaseUrls,
@@ -59,7 +62,12 @@ export async function startConfiguredRegisteredNodeService(input: {
   const season1AdminLaunch = readSeason1AdminLaunchConfiguration(
     input.environment,
   );
-  if(input.continuousWorker&&(!isPinnedRegisteredWorker(input.continuousWorker)||input.continuousWorker.proof.role!==c.roles.worker||!season1AdminLaunch))
+  if (
+    input.continuousWorker &&
+    (!isPinnedRegisteredWorker(input.continuousWorker) ||
+      input.continuousWorker.proof.role !== c.roles.worker ||
+      !season1AdminLaunch)
+  )
     throw Error('REGISTERED_CONTINUOUS_DIRECT_WORKER_BINDING_REQUIRED');
   const urls = registeredNodeDatabaseUrls(input.environment, {
     industryPublisher: c.install?.industry === true,
@@ -157,13 +165,15 @@ export async function startConfiguredRegisteredNodeService(input: {
         'utf8',
       ),
     ]);
-    const pinnedWorker=input.continuousWorker?ownedPool(input.continuousWorker.pool):undefined;
-    if(pinnedWorker)createdPools.push(pinnedWorker);
+    const pinnedWorker = input.continuousWorker
+      ? ownedPool(input.continuousWorker.pool)
+      : undefined;
+    if (pinnedWorker) createdPools.push(pinnedWorker);
     const pools = {
       read: pool(urls.read),
       intake: pool(urls.intake),
       source: pool(urls.source),
-      worker: pinnedWorker??pool(urls.worker),
+      worker: pinnedWorker ?? pool(urls.worker),
       publication: pool(urls.publication),
       industryPublication: urls.industryPublication
         ? pool(urls.industryPublication)
@@ -176,7 +186,9 @@ export async function startConfiguredRegisteredNodeService(input: {
       workerRole: c.roles.worker,
       openingAdoption,
     });
-    const createClock=pinnedWorker?createRegisteredContinuousWorldExecutionClock:createRegisteredWorldExecutionClock;
+    const createClock = pinnedWorker
+      ? createRegisteredContinuousWorldExecutionClock
+      : createRegisteredWorldExecutionClock;
     const clock = createClock({
       database: source.database,
       worldId: seed.worldId,

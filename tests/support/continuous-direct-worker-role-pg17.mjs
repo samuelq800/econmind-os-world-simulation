@@ -37,39 +37,53 @@ try {
   `);
   worker = connect('worker_fixture');
   await worker.connect();
-  const scope = createPostwarSocialSourceRoleScope({ workerRole: 'worker_fixture' });
-  const tx = { query: (sql,args) => worker.query(sql,args) };
-  const readRole = async () => (
-    await worker.query("select current_user as current_name,session_user as session_name,current_setting('role') as setting,system_user")
-  ).rows[0];
+  const scope = createPostwarSocialSourceRoleScope({
+    workerRole: 'worker_fixture',
+  });
+  const tx = { query: (sql, args) => worker.query(sql, args) };
+  const readRole = async () =>
+    (
+      await worker.query(
+        "select current_user as current_name,session_user as session_name,current_setting('role') as setting,system_user",
+      )
+    ).rows[0];
   await worker.query('begin');
-  assert.equal((await readRole()).setting,'none');
-  await scope.withSourceReaderFrom(tx,async () => {
-    assert.equal((await readRole()).setting,'world_v2_social_source_reader');
-    await worker.query('lock table public.fixture_role_lock in access share mode');
+  assert.equal((await readRole()).setting, 'none');
+  await scope.withSourceReaderFrom(tx, async () => {
+    assert.equal((await readRole()).setting, 'world_v2_social_source_reader');
+    await worker.query(
+      'lock table public.fixture_role_lock in access share mode',
+    );
   });
   const restored = await readRole();
-  assert.equal(restored.current_name,'worker_fixture');
-  assert.equal(restored.setting,'none');
-  assert.equal(restored.system_user,'scram-sha-256:worker_fixture');
+  assert.equal(restored.current_name, 'worker_fixture');
+  assert.equal(restored.setting, 'none');
+  assert.equal(restored.system_user, 'scram-sha-256:worker_fixture');
   await assert.rejects(
-    admin.query('begin;lock table public.fixture_role_lock in access exclusive mode nowait'),
-    {code:'55P03'},
+    admin.query(
+      'begin;lock table public.fixture_role_lock in access exclusive mode nowait',
+    ),
+    { code: '55P03' },
   );
   await admin.query('rollback');
   await worker.query('rollback');
   await worker.query('begin;set local role worker_fixture');
-  await scope.withSourceReaderFrom(tx,async () => {});
-  assert.equal((await readRole()).setting,'worker_fixture');
+  await scope.withSourceReaderFrom(tx, async () => {});
+  assert.equal((await readRole()).setting, 'worker_fixture');
   await worker.query('rollback');
-  assert.equal((await readRole()).setting,'none');
+  assert.equal((await readRole()).setting, 'none');
   await worker.query('begin');
-  await assert.rejects(scope.withSourceReaderFrom(tx,async () => {
-    throw Error('TEST_ONLY_EXPECTED_SOURCE_FAILURE');
-  }),/TEST_ONLY_EXPECTED_SOURCE_FAILURE/);
-  assert.equal((await readRole()).setting,'none');
+  await assert.rejects(
+    scope.withSourceReaderFrom(tx, async () => {
+      throw Error('TEST_ONLY_EXPECTED_SOURCE_FAILURE');
+    }),
+    /TEST_ONLY_EXPECTED_SOURCE_FAILURE/,
+  );
+  assert.equal((await readRole()).setting, 'none');
   await worker.query('rollback');
-  console.log('TEST_ONLY_PG17_DIRECT_WORKER_ROLE_RESTORE_AND_LOCK_RETENTION_PASS');
+  console.log(
+    'TEST_ONLY_PG17_DIRECT_WORKER_ROLE_RESTORE_AND_LOCK_RETENTION_PASS',
+  );
 } finally {
   await worker?.end();
   await admin.end();

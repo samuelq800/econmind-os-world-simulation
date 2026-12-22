@@ -368,13 +368,16 @@ export function createPostwarSocialSourceRoleScope(configuration: {
       const roleState = await tx.query<{
         session_name: string;
         role_setting: string;
-      }>("select session_user as session_name,current_setting('role') as role_setting");
+      }>(
+        "select session_user as session_name,current_setting('role') as role_setting",
+      );
       const original = roleState.rows[0];
       if (
         roleState.rows.length !== 1 ||
         !original ||
         !(
-          (original.role_setting === 'none' && original.session_name === role) ||
+          (original.role_setting === 'none' &&
+            original.session_name === role) ||
           original.role_setting === role
         )
       )
@@ -392,7 +395,9 @@ export function createPostwarSocialSourceRoleScope(configuration: {
         // A direct registered worker starts with role=none. Restoring
         // SET LOCAL ROLE worker would change that exact native session proof.
         await tx.query(
-          original.role_setting === 'none' ? 'reset role' : `set local role ${role}`,
+          original.role_setting === 'none'
+            ? 'reset role'
+            : `set local role ${role}`,
         );
         await assertWorker(tx);
         const restored = await tx.query<{ role_setting: string }>(

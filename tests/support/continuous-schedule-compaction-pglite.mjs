@@ -264,7 +264,9 @@ create function private.continuous_registered_schedule_source(text,jsonb) return
   });
   assert.equal(await adapter(), 'CURRENT');
   console.log(
-    fixturePort ? 'TEST_ONLY_PG17_COMPLETED_PREFIX_ARCHIVE_CORE_CAS_AND_FRONTIER_PASS' : 'TEST_ONLY_PGLITE_COMPLETED_PREFIX_ARCHIVE_CORE_CAS_AND_FRONTIER_PASS',
+    fixturePort
+      ? 'TEST_ONLY_PG17_COMPLETED_PREFIX_ARCHIVE_CORE_CAS_AND_FRONTIER_PASS'
+      : 'TEST_ONLY_PGLITE_COMPLETED_PREFIX_ARCHIVE_CORE_CAS_AND_FRONTIER_PASS',
   );
 } finally {
   await db.close();
