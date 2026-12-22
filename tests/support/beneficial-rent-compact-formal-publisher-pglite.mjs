@@ -274,6 +274,35 @@ revoke all on function private.continuous_live_sessions(private.season1_continuo
       "insert into private.season1_continuous_beneficial_rent_custody values($1,$2,$3,$4,$5,$6,pg_postmaster_start_time(),encode(sha256(convert_to(pg_get_functiondef($7::regprocedure),'UTF8')),'hex'),'ACTOR_BIND',$3)",
       [world, reg, digest, ip.oid, ip.pid, ip.started, fun],
     );
+    // Disposable cluster only: test the real installer security shape,
+    // non-superuser postgres BYPASSRLS, without cross-owner table privileges.
+    // The separate fixture bootstrap may inspect actual persisted rows only;
+    // the issuer and all formal wrappers execute as their original principals.
+    await db.exec(
+      "create role rent_fixture_bootstrap login superuser password 'fixture-only-password'",
+    );
+    const observer = await fixture('rent_fixture_bootstrap');
+    await observer.query('grant pg_read_all_stats to postgres');
+    await observer.query(
+      'alter role postgres nosuperuser createrole bypassrls',
+    );
+    const baseline = (
+      await db.query(
+        "select rolsuper,rolbypassrls,has_table_privilege('postgres','world_v2.postwar_beneficial_rent_source','select') source_read,has_table_privilege('postgres','world_v2.postwar_beneficial_rent_publication','insert') pub_write,has_table_privilege('postgres','world_v2.postwar_source_revocation_fence','select') fence_read,has_table_privilege('postgres','world_v2.world_actor_binding','select') actor_read from pg_roles where rolname='postgres'",
+      )
+    ).rows[0];
+    assert.deepEqual(baseline, {
+      rolsuper: false,
+      rolbypassrls: true,
+      source_read: false,
+      pub_write: false,
+      fence_read: false,
+      actor_read: false,
+    });
+    await assert.rejects(
+      db.query('select * from world_v2.postwar_beneficial_rent_source'),
+      /permission denied/,
+    );
     assert.equal(
       (
         await db.query(
@@ -313,7 +342,7 @@ revoke all on function private.continuous_live_sessions(private.season1_continuo
     assert.equal(
       Number(
         (
-          await db.query(
+          await observer.query(
             'select count(*) n from world_v2.postwar_beneficial_rent_publication',
           )
         ).rows[0].n,
@@ -334,12 +363,12 @@ revoke all on function private.continuous_live_sessions(private.season1_continuo
       ),
       0,
     );
-    await db.query(
+    await observer.query(
       'insert into world_v2.postwar_beneficial_rent_publication_revocation select world_id,publication_ref from world_v2.postwar_beneficial_rent_publication',
     );
     await assert.rejects(run(), /EXISTING_PUBLICATION_REVOKED/);
     console.log(
-      'TEST_ONLY_PG17_RENT_FORMAL_PUBLISHER_REAL_SCRAM_PINNED_ISSUANCE_NO_REPUBLISH_PASS',
+      'TEST_ONLY_PG17_RENT_FORMAL_PUBLISHER_REAL_SCRAM_PINNED_ISSUANCE_NO_REPUBLISH_NON_SUPERUSER_ACL_PASS',
     );
   }
 } finally {
