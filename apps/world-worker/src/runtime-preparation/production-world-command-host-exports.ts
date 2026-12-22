@@ -17,3 +17,5 @@ export {
   type RegisteredWorldExecutionState,
 } from '../time/registered-world-execution-state.js';
 export { createPostwarIndustryWorkPublisher } from '../persistence/postwar-industry-work-publisher.js';
+
+export { publishPostwarMixedSocialMatchDue } from '../persistence/postwar-social-mixed-match-publisher.js';

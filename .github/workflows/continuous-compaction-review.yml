@@ -28,6 +28,8 @@ on:
       - 'packages/core/src/time/daily-settlement-boundary.ts'
       - 'tests/world-core/daily-settlement-boundary.test.ts'
       - 'apps/world-api/src/runtime/registered-continuous-host-config.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-domain-publishers.ts'
+      - 'apps/world-worker/src/runtime-preparation/production-world-command-host-exports.ts'
       - 'apps/world-api/src/runtime/registered-continuous-host-transport.ts'
       - 'tests/world-api/registered-continuous-host-transport.test.ts'
       - 'apps/world-worker/src/persistence/continuous-rent-frontier.ts'

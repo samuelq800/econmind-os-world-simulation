@@ -21,6 +21,7 @@ import {
   createRegisteredContinuousWorldExecutionClock,
   assertProductionFinanceExecutionCurrent,
   createServerCommandHostBinding,
+  publishPostwarMixedSocialMatchDue,
 } from '@econmind/world-worker/runtime-command-host';
 import {
   createProductionPostwarFinanceSocialRuntimeConnection,
@@ -39,6 +40,11 @@ import {
   type PinnedRegisteredWorker,
 } from './registered-pinned-worker.js';
 import {
+  isConfiguredContinuousDomainPublishers,
+  type ConfiguredContinuousDomainPublishers,
+} from './registered-continuous-domain-publishers.js';
+import { continuousDomainPublisherDirectConfigs } from './registered-continuous-host-config.js';
+import {
   parseRegisteredNodeConfiguration,
   registeredNodeDatabaseUrls,
 } from './registered-node-configuration.js';
@@ -55,6 +61,7 @@ export async function startConfiguredRegisteredNodeService(input: {
   readonly commandRecoveryRequired?: () => boolean;
   // Trusted in-process binding only. Configuration/CLI cannot confer it.
   readonly continuousWorker?: PinnedRegisteredWorker;
+  readonly continuousDomainPublishers?: ConfiguredContinuousDomainPublishers;
 }) {
   const configurationText = await readFile(input.configurationPath, 'utf8');
   const c = parseRegisteredNodeConfiguration(configurationText);
@@ -74,6 +81,25 @@ export async function startConfiguredRegisteredNodeService(input: {
   const urls = registeredNodeDatabaseUrls(input.environment, {
     industryPublisher: c.install?.industry === true,
   });
+  const domain = input.continuousDomainPublishers;
+  if (
+    Boolean(input.continuousWorker) !== Boolean(domain) ||
+    (domain &&
+      (!isConfiguredContinuousDomainPublishers(domain) ||
+        domain.worldId !== c.read.admittedWorldPins.worldId ||
+        domain.workerId !== c.workerId ||
+        domain.registrationRef !== c.executionRegistrationRef ||
+        !urls.industryPublication))
+  )
+    throw Error('REGISTERED_CONTINUOUS_EXACT_DOMAIN_PUBLISHERS_REQUIRED');
+  if (domain)
+    continuousDomainPublisherDirectConfigs({
+      environment: input.environment,
+      projectRef: c.read.auth.projectRef,
+      workerRole: c.roles.worker,
+      industryRole: domain.industry.proof.role,
+      socialRole: domain.social.proof.role,
+    });
   const loaded = await loadRegisteredNodeStartupArtifacts({
     seedPath: c.seedPath,
     seedFileSha256: c.seedFileSha256,
@@ -171,15 +197,20 @@ export async function startConfiguredRegisteredNodeService(input: {
       ? ownedPool(input.continuousWorker.pool)
       : undefined;
     if (pinnedWorker) createdPools.push(pinnedWorker);
+    const pinnedIndustry = domain ? ownedPool(domain.industry.pool) : undefined;
+    const pinnedSocial = domain ? ownedPool(domain.social.pool) : undefined;
+    if (pinnedIndustry) createdPools.push(pinnedIndustry);
+    if (pinnedSocial) createdPools.push(pinnedSocial);
     const pools = {
       read: pool(urls.read),
       intake: pool(urls.intake),
       source: pool(urls.source),
       worker: pinnedWorker ?? pool(urls.worker),
       publication: pool(urls.publication),
-      industryPublication: urls.industryPublication
-        ? pool(urls.industryPublication)
-        : null,
+      industryPublication:
+        pinnedIndustry ??
+        (urls.industryPublication ? pool(urls.industryPublication) : null),
+      socialPublication: pinnedSocial ?? null,
     };
     source = createPostwarSocialRuntimeConnection({
       worldId: seed.worldId,
@@ -439,10 +470,38 @@ export async function startConfiguredRegisteredNodeService(input: {
           simTime: string;
         }>,
       ) {
-        const rent = readPostwarFinanceSocialRuntimeBinding(shared).beneficialRent;
+        const rent =
+          readPostwarFinanceSocialRuntimeBinding(shared).beneficialRent;
         if (closing || !started.ready() || !input.continuousWorker || !rent)
           throw Error('CONFIGURED_CONTINUOUS_RENT_FRONTIER_NOT_READY');
         return rent.readContinuousRentFrontier(head);
+      },
+      async publishContinuousSocialMatch(
+        scope: Readonly<{ countryId: string; planCommandId: string }>,
+      ) {
+        if (
+          closing ||
+          !started.ready() ||
+          !input.continuousWorker ||
+          !pools.socialPublication ||
+          !source
+        )
+          throw Error('CONFIGURED_CONTINUOUS_SOCIAL_PUBLISHER_NOT_READY');
+        const stamp = await clockSource.query<{ observed: string }>(
+          `select to_char(clock_timestamp() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') observed`,
+        );
+        const observed = stamp.rows[0]?.observed;
+        if (stamp.rows.length !== 1 || typeof observed !== 'string')
+          throw Error('CONFIGURED_CONTINUOUS_SOCIAL_OBSERVATION_REQUIRED');
+        return publishPostwarMixedSocialMatchDue({
+          socialConnection: source,
+          publisherDatabase: new PostgresSqlDatabase(pools.socialPublication),
+          worldId: seed.worldId,
+          countryId: scope.countryId,
+          planCommandId: scope.planCommandId,
+          workerRole: c.roles.worker,
+          observedAtReal: observed,
+        });
       },
       publishDueIndustryWork(
         scope: Readonly<{

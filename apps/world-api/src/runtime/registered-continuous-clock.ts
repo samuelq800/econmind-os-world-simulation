@@ -15,6 +15,10 @@ import {
   restoreSimulationSchedulerState,
   serializeSimulationSchedulerState,
 } from '@econmind/core';
+import {
+  isConfiguredRegisteredNodeService,
+  type ConfiguredRegisteredNodeService,
+} from './registered-node-service.js';
 import type { RegisteredResidentInput } from './registered-resident-consumer.js';
 
 type Head = Readonly<{
@@ -376,18 +380,38 @@ export async function createRegisteredContinuousIndustryDuePublisher(input: {
   readonly worldId: string;
   readonly registrationRef: string;
   readonly database: Database;
-  readonly publisher: Parameters<
+  readonly publisher?: Parameters<
     typeof import('@econmind/world-worker/runtime-command-host').createPostwarIndustryWorkPublisher
   >[0];
+  readonly workerId?: string;
+  readonly getConfiguredService?: () =>
+    ConfiguredRegisteredNodeService | undefined;
 }) {
   const { createPostwarIndustryWorkPublisher } =
     await import('@econmind/world-worker/runtime-command-host');
   if (
     ![input.worldId, input.registrationRef].every((x) => ref.test(x)) ||
-    input.publisher.socialConnection.worldId !== input.worldId
+    Boolean(input.publisher) === Boolean(input.getConfiguredService) ||
+    (input.publisher &&
+      input.publisher.socialConnection.worldId !== input.worldId) ||
+    (input.getConfiguredService && !input.workerId)
   )
     throw Error('CONTINUOUS_INDUSTRY_DUE_SCOPE_REQUIRED');
-  const publisher = createPostwarIndustryWorkPublisher(input.publisher);
+  const publisher = input.publisher
+    ? createPostwarIndustryWorkPublisher(input.publisher)
+    : undefined;
+  const actualService = () => {
+    const service = input.getConfiguredService?.();
+    if (
+      !isConfiguredRegisteredNodeService(service) ||
+      service.worldId !== input.worldId ||
+      service.workerId !== input.workerId ||
+      service.registrationRef !== input.registrationRef ||
+      !service.ready()
+    )
+      throw Error('CONTINUOUS_INDUSTRY_ACTUAL_CONFIGURED_SERVICE_REQUIRED');
+    return service;
+  };
   return Object.freeze({
     async publish(head: Head) {
       const r = await input.database.query<{ s: unknown }>(
@@ -410,18 +434,21 @@ export async function createRegisteredContinuousIndustryDuePublisher(input: {
         )
       )
         throw Error('CONTINUOUS_INDUSTRY_SOURCE_INVALID');
-      const p = await publisher.publishDue({
+      const scope = {
         countryId: s.countryId,
         facilityId: s.facilityId,
         runId: s.runId,
-      });
+      };
+      const p = publisher
+        ? await publisher.publishDue(scope)
+        : await actualService().publishDueIndustryWork(scope);
       if (
         p.command.worldId !== input.worldId ||
         p.command.commandId !== s.expectedCommandId
       )
         throw Error('CONTINUOUS_INDUSTRY_PUBLISHER_MISMATCH');
     },
-    close: () => publisher.close(),
+    close: () => publisher?.close() ?? Promise.resolve(),
   });
 }
 

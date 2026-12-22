@@ -16,6 +16,10 @@ import {
   createRegisteredContinuousIndustryDuePublisher,
   createRegisteredContinuousScheduleDrain,
 } from './registered-continuous-clock.js';
+import {
+  isConfiguredRegisteredNodeService,
+  type ConfiguredRegisteredNodeService,
+} from './registered-node-service.js';
 import { restoreSimulationSchedulerState } from '@econmind/core';
 import { createRegisteredContinuousScheduleCompaction } from './registered-continuous-schedule-compaction.js';
 import { createRegisteredContinuousControlRead } from './registered-continuous-control-read.js';
@@ -48,8 +52,10 @@ export async function bindContinuousResidentWithIndustry(input: {
   readonly database: Database;
   readonly expectedReleaseSha256: string;
   readonly checkInMs: number;
-  readonly industry: Industry;
-  readonly additional: Additional;
+  readonly industry?: NonNullable<Industry>;
+  readonly additional?: Additional;
+  readonly getConfiguredService?: () =>
+    ConfiguredRegisteredNodeService | undefined;
   /** From the genuine #268 registered cohort and source publisher on the same worker scope. */
   readonly rent: Readonly<{
     registerCohort(): Promise<'CURRENT' | 'REGISTERED'>;
@@ -82,8 +88,12 @@ export async function bindContinuousResidentWithIndustry(input: {
     !Number.isSafeInteger(input.checkInMs) ||
     input.checkInMs < 1 ||
     input.checkInMs > 5000 ||
-    c.worldId !== input.industry.socialConnection.worldId ||
-    c.workerId !== input.industry.socialConnection.workerId
+    (input.getConfiguredService
+      ? Boolean(input.industry || input.additional)
+      : !input.industry || !input.additional) ||
+    (input.industry &&
+      (c.worldId !== input.industry.socialConnection.worldId ||
+        c.workerId !== input.industry.socialConnection.workerId))
   )
     throw Error('CONTINUOUS_RESIDENT_EXACT_BOUNDED_SCOPE_REQUIRED');
   const scope = {
@@ -103,12 +113,38 @@ export async function bindContinuousResidentWithIndustry(input: {
   });
   const industry = await createRegisteredContinuousIndustryDuePublisher({
     ...scope,
-    publisher: input.industry,
+    ...(input.getConfiguredService
+      ? {
+          getConfiguredService: input.getConfiguredService,
+          workerId: c.workerId,
+        }
+      : { publisher: input.industry! }),
   });
   try {
+    const configured = () => {
+      const s = input.getConfiguredService?.();
+      if (
+        !isConfiguredRegisteredNodeService(s) ||
+        s.worldId !== c.worldId ||
+        s.workerId !== c.workerId ||
+        s.registrationRef !== c.registrationRef ||
+        !s.ready()
+      )
+        throw Error('CONTINUOUS_ADDITIONAL_ACTUAL_CONFIGURED_SERVICE_REQUIRED');
+      return s;
+    };
     const additional = createRegisteredAdditionalDuePublisher({
       ...scope,
-      ...input.additional,
+      ...(input.getConfiguredService
+        ? {
+            publishSocialMatch: (
+              scope: Parameters<Additional['publishSocialMatch']>[0],
+            ) => configured().publishContinuousSocialMatch(scope),
+            publishIndustryWage: (
+              scope: Parameters<Additional['publishIndustryWage']>[0],
+            ) => configured().publishIndustryDueWage(scope),
+          }
+        : input.additional!),
     });
     const stageDue = createRegisteredContinuousDueStage({
       ...scope,
