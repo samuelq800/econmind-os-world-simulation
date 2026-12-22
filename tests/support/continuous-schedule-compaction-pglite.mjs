@@ -21,7 +21,36 @@ import {
   createRegisteredContinuousScheduleCompaction,
 } from '../../apps/world-api/src/runtime/registered-continuous-schedule-compaction.ts';
 const sha = (x) => createHash('sha256').update(x).digest('hex');
-const db = new PGlite();
+// Native mode is confined to an explicitly named disposable loopback cluster.
+const fixturePort = process.env.FIXTURE_PORT;
+const db = fixturePort
+  ? await (async () => {
+      const port = Number(fixturePort);
+      assert.ok(Number.isSafeInteger(port) && port > 0 && port <= 65535);
+      const { default: pg } = await import('pg');
+      const client = new pg.Client({
+        host: '127.0.0.1',
+        port,
+        database: 'postgres',
+        user: 'postgres',
+        password: 'fixture-only-password',
+        statement_timeout: 10000,
+      });
+      await client.connect();
+      const result = await client.query(
+        "select current_setting('cluster_name') n,host(inet_server_addr()) host,version() v",
+      );
+      const state = result.rows[0];
+      assert.equal(state.n, 'econmind_continuous_disposable');
+      assert.equal(state.host, '127.0.0.1');
+      assert.match(state.v, /PostgreSQL 17\./);
+      return {
+        exec: (sql) => client.query(sql),
+        query: (sql, args) => client.query(sql, args),
+        close: () => client.end(),
+      };
+    })()
+  : new PGlite();
 const world = 'WORLD_FIXTURE',
   start = 'START_FIXTURE',
   at = '2026-12-22T00:00:00.000Z';
@@ -235,7 +264,7 @@ create function private.continuous_registered_schedule_source(text,jsonb) return
   });
   assert.equal(await adapter(), 'CURRENT');
   console.log(
-    'TEST_ONLY_PGLITE_COMPLETED_PREFIX_ARCHIVE_CORE_CAS_AND_FRONTIER_PASS',
+    fixturePort ? 'TEST_ONLY_PG17_COMPLETED_PREFIX_ARCHIVE_CORE_CAS_AND_FRONTIER_PASS' : 'TEST_ONLY_PGLITE_COMPLETED_PREFIX_ARCHIVE_CORE_CAS_AND_FRONTIER_PASS',
   );
 } finally {
   await db.close();
