@@ -43,21 +43,25 @@ try {
   await admin.connect();
   await admin.query(`
  create schema private;create schema world_v2;
- do $$declare n text;begin foreach n in array array['anon','authenticated','service_role','world_v2_industry_source_owner','world_v2_industry_source_publisher','world_v2_industry_source_reader'] loop if not exists(select from pg_roles where rolname=n) then execute format('create role %I nologin',n);end if;end loop;end$$;
+ do $$declare n text;begin foreach n in array array['anon','authenticated','service_role','world_v2_industry_source_owner','world_v2_industry_source_publisher','world_v2_industry_source_reader','world_v2_revocation_fence_owner'] loop if not exists(select from pg_roles where rolname=n) then execute format('create role %I nologin',n);end if;end loop;end$$;
  create role industry_coverage_publisher login noinherit password 'fixture-only-password';
  create role industry_coverage_worker login noinherit password 'fixture-only-password';
  create role industry_coverage_writer login noinherit password 'fixture-only-password';
  grant world_v2_industry_source_publisher to industry_coverage_publisher with set true,inherit false;
  grant world_v2_industry_source_reader to industry_coverage_worker with set true,inherit false;
  grant usage on schema world_v2 to industry_coverage_publisher,industry_coverage_worker,industry_coverage_writer,world_v2_industry_source_publisher,world_v2_industry_source_reader;
- grant usage,create on schema world_v2 to world_v2_industry_source_owner;
- grant world_v2_industry_source_owner to postgres with set true,inherit false;
+ grant usage,create on schema world_v2 to world_v2_industry_source_owner,world_v2_revocation_fence_owner;
+ grant world_v2_industry_source_owner,world_v2_revocation_fence_owner to postgres with set true,inherit false;
  create table world_v2.postwar_industry_first_day_source(world_id text,country_id text,facility_id text,registration_ref text,source_ref text,source_sha256 text,source_text text,seed_id text,seed_fingerprint text,admission_ref text);
  create table world_v2.postwar_industry_first_day_source_revocation(world_id text,source_ref text);
  create table world_v2.postwar_industry_original_revocation(world_id text,registration_ref text);
  create table world_v2.runtime_admission_publication_revocation(world_id text);
  create table world_v2.postwar_source_revocation_fence(world_id text primary key,revision int);
  insert into world_v2.postwar_source_revocation_fence values('WORLD_FIXTURE',0);
+ alter table world_v2.postwar_source_revocation_fence owner to world_v2_revocation_fence_owner;
+ alter table world_v2.postwar_source_revocation_fence enable row level security;
+ alter table world_v2.postwar_source_revocation_fence force row level security;
+ create policy fixture_fence on world_v2.postwar_source_revocation_fence to world_v2_revocation_fence_owner using(world_id=current_setting('econmind.revocation_fence_world',true));
  create function world_v2.advance_postwar_revocation_fence() returns trigger language plpgsql security definer as $$begin update world_v2.postwar_source_revocation_fence set revision=revision+1 where world_id=new.world_id;return new;end$$;
  create function world_v2.reject_authoritative_history_mutation() returns trigger language plpgsql as $$begin raise exception 'immutable';end$$;
  do $$declare n text;begin foreach n in array array['postwar_industry_first_day_source','postwar_industry_first_day_source_revocation','postwar_industry_original_revocation'] loop
@@ -95,6 +99,11 @@ try {
   await admin.query(read('industry-source-digest-bridge.sql'));
   await admin.query(
     'reset role; revoke create on schema world_v2 from world_v2_industry_source_owner; revoke world_v2_industry_source_owner from postgres',
+  );
+  await admin.query('set role world_v2_revocation_fence_owner');
+  await admin.query(read('additional-fence-owner-splice.sql'));
+  await admin.query(
+    'reset role; revoke create on schema world_v2 from world_v2_revocation_fence_owner; revoke world_v2_revocation_fence_owner from postgres',
   );
   await admin.query(read('registered-domain-coverage.sql'));
   await admin.query(read('additional-domain-coverage.sql'));

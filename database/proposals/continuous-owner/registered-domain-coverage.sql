@@ -40,7 +40,7 @@ create trigger continuous_industry_work_scope_immutable before update or delete 
 create function world_v2.assert_continuous_industry_work_registration(p_world text,p_registration text,p_adapter text,p_lock boolean)
 returns boolean language plpgsql volatile security definer set search_path=pg_catalog,pg_temp set timezone='UTC' set datestyle='ISO,YMD' as $fn$
 declare t private.season1_continuous_ticket;b private.season1_continuous_industry_work_custody;
- grant_proc regprocedure;owner_proc regprocedure;source_count integer;actual_scope text;proof jsonb;rel text;pub_role oid;
+ grant_proc regprocedure;owner_proc regprocedure;fence_proc regprocedure;source_count integer;actual_scope text;proof jsonb;pub_role oid;
 begin
  select * into t from private.season1_continuous_ticket where world_id=p_world and registration_ref=p_registration;
  if not found or t.due_adapter_sha256 is distinct from p_adapter or private.continuous_live_sessions(t) is not true then return false;end if;
@@ -83,13 +83,12 @@ begin
   or not has_function_privilege('postgres',owner_proc::oid,'EXECUTE') or has_function_privilege(t.worker_oid,owner_proc::oid,'EXECUTE')
   or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x where p.oid=owner_proc::oid and x.grantee=0)
   or to_regclass('world_v2.postwar_source_revocation_fence') is null then return false;end if;
- foreach rel in array array['runtime_admission_publication_revocation','postwar_industry_first_day_source_revocation','postwar_industry_original_revocation'] loop
-  if not exists(select 1 from pg_trigger g where g.tgrelid=to_regclass('world_v2.'||rel) and g.tgname='a00_postwar_revocation_fence'
-    and g.tgfoid=to_regprocedure('world_v2.advance_postwar_revocation_fence()') and g.tgenabled='O' and not g.tgisinternal) then return false;end if;
- end loop;
- if p_lock then perform 1 from world_v2.postwar_source_revocation_fence where world_id=p_world for share;
- else perform 1 from world_v2.postwar_source_revocation_fence where world_id=p_world;end if;
- if not found then return false;end if;
+ fence_proc:=to_regprocedure('world_v2.inspect_continuous_publication_fence(text,text,boolean)');
+ if fence_proc is null or not exists(select 1 from pg_proc p where p.oid=fence_proc::oid and p.prosecdef and p.proowner=to_regrole('world_v2_revocation_fence_owner'))
+  or not has_function_privilege('postgres',fence_proc::oid,'EXECUTE') or has_function_privilege(t.worker_oid,fence_proc::oid,'EXECUTE')
+  or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x where p.oid=fence_proc::oid and x.grantee=0)
+  then return false;end if;
+ if world_v2.inspect_continuous_publication_fence(p_world,'INDUSTRY',p_lock) is not true then return false;end if;
  proof:=world_v2.read_continuous_industry_source_digest(p_world,t.seed_id,t.seed_fingerprint,t.admission_ref);
  if proof->>'count' is distinct from b.count_sources::text or proof->>'matched' is distinct from b.count_sources::text
   or proof->>'revoked' is distinct from '0' or proof->>'digest' is distinct from b.source_scope_sha256 then return false;end if;

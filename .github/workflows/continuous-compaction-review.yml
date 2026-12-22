@@ -22,6 +22,9 @@ on:
       - 'database/proposals/continuous-owner/registered-domain-coverage.sql'
       - 'database/proposals/continuous-owner/industry-source-digest-bridge.sql'
       - 'database/proposals/continuous-owner/additional-domain-coverage.sql'
+      - 'database/proposals/continuous-owner/additional-social-owner-splice.sql'
+      - 'database/proposals/continuous-owner/additional-fence-owner-splice.sql'
+      - 'tests/support/continuous-social-owner-coverage-pg17.mjs'
       - 'tests/support/continuous-industry-coverage-pg17.mjs'
       - 'database/proposals/helpers/render-social-opening-match-chunked.mjs'
       - 'tests/support/social-opening-match-chunked-pg17.mjs'
@@ -116,3 +119,20 @@ jobs:
             sleep 1
           done
           CONTINUOUS_PREOPEN_BRIDGE_TEST=1 PREOPEN_FIXTURE_JSONL="$RUNNER_TEMP/preopen-fixture.jsonl" FIXTURE_PORT=55484 node tests/support/continuous-preopen-bridge-pg17.mjs
+      - name: Native non-superuser day-zero Social coverage and owner fence
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=continuous-social-owner-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_continuous_social_disposable \
+            -c listen_addresses=127.0.0.1 -p 55489
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55489 -U supabase_admin; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55489 node tests/support/continuous-social-owner-coverage-pg17.mjs
