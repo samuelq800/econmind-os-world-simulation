@@ -41,6 +41,7 @@ CREATE TABLE world_v2.season1_admission_operator_review (
   world_id text NOT NULL CHECK(world_id='WORLD_POSTWAR_GCU_OPENING_20261029_V1'),
   operator_subject uuid NOT NULL,
   evidence_sha256 text NOT NULL CHECK(evidence_sha256 ~ '^[a-f0-9]{64}$'),
+  binding_sha256 text NOT NULL CHECK(binding_sha256 ~ '^[a-f0-9]{64}$'),
   reviewed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY(world_id,operator_subject)
 );
@@ -52,13 +53,13 @@ FOR EACH ROW EXECUTE FUNCTION world_v2.reject_authoritative_history_mutation();
 CREATE TRIGGER season1_admission_review_notruncate BEFORE TRUNCATE ON world_v2.season1_admission_operator_review
 FOR EACH STATEMENT EXECUTE FUNCTION world_v2.reject_authoritative_history_mutation();
 
-CREATE FUNCTION world_v2.season1_admission_evidence()
+CREATE FUNCTION world_v2.season1_admission_evidence(p_records boolean DEFAULT true)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
-DECLARE s world_v2.opening_seed%ROWTYPE; h world_v2.world_head%ROWTYPE;
-  a world_v2.opening_seed_simulation_source%ROWTYPE; records jsonb; keys jsonb; target text;
+DECLARE s record; h world_v2.world_head%ROWTYPE;
+  a world_v2.opening_seed_simulation_source%ROWTYPE; records jsonb; target text; base jsonb; n integer;
 BEGIN
   SELECT * INTO STRICT h FROM world_v2.world_head WHERE world_id='WORLD_POSTWAR_GCU_OPENING_20261029_V1';
-  SELECT * INTO STRICT s FROM world_v2.opening_seed WHERE world_id=h.world_id;
+  SELECT world_id,seed_id,seed_fingerprint,opening_world_version,replay_binding,octet_length(canonical_payload) canonical_size INTO STRICT s FROM world_v2.opening_seed WHERE world_id=h.world_id;
   SELECT * INTO STRICT a FROM world_v2.opening_seed_simulation_source WHERE world_id=h.world_id;
   SELECT encode(sha256(convert_to(jsonb_build_array(system_identifier::text,current_database(),
        (SELECT oid::text FROM pg_database WHERE datname=current_database()))::text,'UTF8')),'hex')
@@ -67,8 +68,14 @@ BEGIN
     OR s.seed_id<>'SEED_POSTWAR_GCU_OPENING_20261029_V1'
     OR s.seed_fingerprint<>'sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a'
     OR a.seed_fingerprint<>s.seed_fingerprint OR s.opening_world_version<>0
-    OR encode(sha256(convert_to(s.canonical_payload,'UTF8')),'hex')<>'fda043f64940ef8429ac98cc04c5f803fa5e93b84475509e43e8311cf06493f4'
-    OR s.replay_binding IS DISTINCT FROM (s.canonical_payload::json->'replayBinding')::text
+    OR s.canonical_size<>125315740
+    OR encode(sha256(convert_to(s.replay_binding,'UTF8')),'hex')<>'bf881d8b9a0b0be24366148b669ebe08674154a229a1415be5d7b4ae1b7576cc'
+    OR NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='world_v2.opening_seed'::regclass
+       AND tgname='opening_seed_is_immutable' AND tgenabled='O'
+       AND tgfoid='world_v2.reject_authoritative_history_mutation()'::regprocedure)
+    OR (SELECT count(*) FROM pg_trigger WHERE tgrelid='world_v2.opening_seed_simulation_source'::regclass
+       AND tgname IN ('opening_simulation_immutable','opening_simulation_no_truncate') AND tgenabled='O'
+       AND tgfoid='world_v2.reject_authoritative_history_mutation()'::regprocedure)<>2
     OR a.approval_actor_id<>258837680 OR a.native_run_id<=0
     OR a.authorization_reference IS DISTINCT FROM 'DUALADMIN_'||upper(a.authorization_manifest_sha256)
     OR encode(sha256(convert_to(a.rows_jsonl,'UTF8')),'hex')<>'8c2e002caeab7a59c866e653f29be039bbbd78e2b6f9911658db82c9c39c86ee'
@@ -81,24 +88,28 @@ BEGIN
     OR EXISTS(SELECT FROM world_v2.runtime_read_seat)
     OR EXISTS(SELECT FROM world_v2.current_commit_authorization)
   THEN RAISE EXCEPTION 'SEASON1_DUAL_ADMISSION_EXACT_H0_REQUIRED'; END IF;
-  SELECT jsonb_agg(jsonb_build_array(line::json->>'recordId',encode(sha256(convert_to(line,'UTF8')),'hex')) ORDER BY ordinal),
-         jsonb_agg(line::json->>'recordId' ORDER BY ordinal)
-    INTO records,keys FROM string_to_table(left(a.rows_jsonl,-1),E'\n') WITH ORDINALITY AS x(line,ordinal);
-  IF keys IS DISTINCT FROM (
-    SELECT jsonb_agg('COUNTRY_'||lpad(i::text,2,'0')||':'||category ORDER BY i,j)
-      FROM generate_series(1,70)i CROSS JOIN unnest(ARRAY['countryAllocationAndSeats','facilityOperations',
-      'mineralExtraction','waterRights','gridAndPower','employmentAndWages','publicServiceAssets']) WITH ORDINALITY AS c(category,j))
-  THEN RAISE EXCEPTION 'SEASON1_DUAL_ADMISSION_EXACT_490_REQUIRED'; END IF;
-  RETURN jsonb_build_object('schemaVersion','season1-dual-admin-opening-review-v1',
+  IF p_records THEN
+    SELECT count(*)::int,jsonb_agg(jsonb_build_array(k.key,encode(sha256(convert_to(l.line,'UTF8')),'hex')) ORDER BY l.ordinal)
+      INTO n, records FROM string_to_table(left(a.rows_jsonl,-1),E'\n') WITH ORDINALITY AS l(line,ordinal)
+      JOIN (SELECT 'COUNTRY_'||lpad(i::text,2,'0')||':'||category AS key, (i-1)*7+j AS ordinal
+        FROM generate_series(1,70)i CROSS JOIN unnest(ARRAY['countryAllocationAndSeats','facilityOperations',
+        'mineralExtraction','waterRights','gridAndPower','employmentAndWages','publicServiceAssets']) WITH ORDINALITY AS c(category,j)) k USING(ordinal);
+    IF n<>490 OR array_length(string_to_array(left(a.rows_jsonl,-1),E'\n'),1)<>490
+    THEN RAISE EXCEPTION 'SEASON1_DUAL_ADMISSION_EXACT_490_REQUIRED'; END IF;
+  END IF;
+  base:=jsonb_build_object('schemaVersion','season1-dual-admin-opening-review-v1',
    'worldId',h.world_id,'seedId',s.seed_id,'seedFingerprint',s.seed_fingerprint,
+   'seedVerification','A_IMMUTABLE_COMMIT_PIN','seedOctets',s.canonical_size,'replaySha256','bf881d8b9a0b0be24366148b669ebe08674154a229a1415be5d7b4ae1b7576cc',
    'seedSha256','fda043f64940ef8429ac98cc04c5f803fa5e93b84475509e43e8311cf06493f4',
    'simulationSha256','8c2e002caeab7a59c866e653f29be039bbbd78e2b6f9911658db82c9c39c86ee',
    'targetSha256',target,'batchId',a.authorization_reference,'releaseManifestSha256',a.release_manifest_sha256,
    'authorizationManifestSha256',a.authorization_manifest_sha256,'nativeRunId',a.native_run_id::text,
    'reviewedOsCommit',a.reviewed_os_commit,'modelVersion',s.replay_binding::json->>'modelVersion',
-   'replayBinding',s.replay_binding,'records',records,'worldVersion','0','eventSequence','0');
+   'replayBinding',s.replay_binding,'worldVersion','0','eventSequence','0');
+  IF p_records THEN RETURN base||jsonb_build_object('records',records); END IF;
+  RETURN base;
 END $f$;
-REVOKE ALL ON FUNCTION world_v2.season1_admission_evidence() FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION world_v2.season1_admission_evidence(boolean) FROM PUBLIC,anon,authenticated,service_role;
 
 -- Only an actual OS authenticated request may record a review. A postgres
 -- management session with fabricated JWT GUCs is explicitly not a substitute.
@@ -114,7 +125,7 @@ BEGIN
 END $f$;
 CREATE FUNCTION public.confirm_season1_opening_review(p_evidence_sha256 text)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
-DECLARE e jsonb; d text; old text;
+DECLARE e jsonb; d text; binding text; old text;
 BEGIN
  IF session_user<>'authenticator' OR current_setting('role')<>'authenticated'
    OR public.get_season1_world_launch_access() IS DISTINCT FROM true
@@ -124,9 +135,10 @@ BEGIN
  THEN RAISE EXCEPTION 'SEASON1_ALREADY_ADMITTED'; END IF;
  e:=world_v2.season1_admission_evidence(); d:=encode(sha256(convert_to(e::text,'UTF8')),'hex');
  IF p_evidence_sha256 IS DISTINCT FROM d THEN RAISE EXCEPTION 'SEASON1_REVIEW_DIGEST_CHANGED'; END IF;
- INSERT INTO world_v2.season1_admission_operator_review(world_id,operator_subject,evidence_sha256)
- VALUES(e->>'worldId',auth.uid(),d) ON CONFLICT DO NOTHING;
- SELECT evidence_sha256 INTO STRICT old FROM world_v2.season1_admission_operator_review WHERE world_id=e->>'worldId' AND operator_subject=auth.uid();
+ binding:=encode(sha256(convert_to((e-'records')::text,'UTF8')),'hex');
+ INSERT INTO world_v2.season1_admission_operator_review(world_id,operator_subject,evidence_sha256,binding_sha256)
+ VALUES(e->>'worldId',auth.uid(),d,binding) ON CONFLICT DO NOTHING;
+ SELECT evidence_sha256 INTO STRICT old FROM world_v2.season1_admission_operator_review WHERE world_id=e->>'worldId' AND operator_subject=auth.uid() AND binding_sha256=binding;
  IF old IS DISTINCT FROM d THEN RAISE EXCEPTION 'SEASON1_REVIEW_IMMUTABLE_CONFLICT'; END IF;
  RETURN d;
 END $f$;
@@ -135,15 +147,15 @@ GRANT EXECUTE ON FUNCTION public.get_season1_opening_review(),public.confirm_sea
 
 CREATE FUNCTION world_v2.season1_dual_admission_authorization()
 RETURNS text LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
-DECLARE e jsonb; d text; approvals jsonb;
+DECLARE e jsonb; d text; binding text; approvals jsonb; variants integer;
 BEGIN
- e:=world_v2.season1_admission_evidence(); d:=encode(sha256(convert_to(e::text,'UTF8')),'hex');
+ e:=world_v2.season1_admission_evidence(false); binding:=encode(sha256(convert_to(e::text,'UTF8')),'hex');
  SELECT jsonb_agg(jsonb_build_object('operatorSha256',encode(sha256(convert_to(operator_subject::text,'UTF8')),'hex'),
          'reviewedAt',to_char(reviewed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
-         ORDER BY operator_subject)
- INTO approvals FROM world_v2.season1_admission_operator_review
- WHERE world_id=e->>'worldId' AND evidence_sha256=d AND private.can_control_season1_world_launch(operator_subject) IS TRUE;
- IF jsonb_array_length(approvals) IS DISTINCT FROM 2 THEN
+         ORDER BY operator_subject),min(evidence_sha256),count(DISTINCT evidence_sha256)::int
+ INTO approvals,d,variants FROM world_v2.season1_admission_operator_review
+ WHERE world_id=e->>'worldId' AND binding_sha256=binding AND private.can_control_season1_world_launch(operator_subject) IS TRUE;
+ IF jsonb_array_length(approvals) IS DISTINCT FROM 2 OR variants<>1 THEN
    RAISE EXCEPTION 'SEASON1_TWO_ACTUAL_ADMIN_REVIEWS_REQUIRED' USING ERRCODE='42501';
  END IF;
  RETURN jsonb_build_object('schemaVersion','season1-native-dual-admin-admission-v1',
@@ -241,4 +253,35 @@ BEGIN
  RETURN v;
 END $f$;
 REVOKE ALL ON FUNCTION world_v2.publish_season1_native_dual_admission() FROM PUBLIC,anon,authenticated,service_role;
+
+-- Finance must serialize against genuine permit revocation using the existing
+-- permit owner. SELECT-only postgres / finance caller must not fake FOR SHARE
+-- permission. This exact definer helper cannot mutate a permit.
+CREATE FUNCTION world_v2.season1_lock_native_capacity_admission(p_ref text)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE p world_v2.runtime_admission_publication_permit%ROWTYPE; a world_v2.runtime_opening_admission%ROWTYPE; j jsonb;
+BEGIN
+ IF p_ref !~ '^ADMISSION_[A-F0-9]{64}$' THEN RAISE EXCEPTION 'SEASON1_REAL_ADMISSION_REQUIRED'; END IF;
+ SELECT * INTO STRICT a FROM world_v2.runtime_opening_admission WHERE world_id='WORLD_POSTWAR_GCU_OPENING_20261029_V1'
+  AND admission_ref=p_ref AND authorization_kind='DUAL_ADMIN_NATIVE';
+ SELECT * INTO STRICT p FROM world_v2.runtime_admission_publication_permit x
+  WHERE 'ADMISSION_'||upper(x.authorization_sha256)=p_ref AND x.world_id=a.world_id AND x.seed_id=a.seed_id
+   AND x.seed_fingerprint=a.seed_fingerprint AND x.model_version=a.model_version AND x.replay_binding=a.replay_binding
+   AND x.authorization_kind='DUAL_ADMIN_NATIVE' AND a.admitted_at_real>=x.valid_from AND a.admitted_at_real<x.valid_until FOR SHARE;
+ IF EXISTS(SELECT FROM world_v2.runtime_admission_publication_revocation WHERE authorization_id=p.authorization_id)
+ THEN RAISE EXCEPTION 'SEASON1_REAL_ADMISSION_REVOKED'; END IF;
+ j:=p.canonical_authorization::jsonb;
+ IF p.source_bundle_sha256<>'fda043f64940ef8429ac98cc04c5f803fa5e93b84475509e43e8311cf06493f4'
+    OR j->>'simulationSha256'<>'8c2e002caeab7a59c866e653f29be039bbbd78e2b6f9911658db82c9c39c86ee'
+    OR j->>'schemaVersion'<>'season1-native-dual-admin-admission-v1'
+    OR p.authorization_sha256<>encode(sha256(convert_to(p.canonical_authorization,'UTF8')),'hex')
+ THEN RAISE EXCEPTION 'SEASON1_NATIVE_ADMISSION_BINDING_CHANGED'; END IF;
+ RETURN jsonb_build_object('worldId',a.world_id,'seedId',a.seed_id,'seedFingerprint',a.seed_fingerprint,
+  'modelVersion',a.model_version,'admissionRef',a.admission_ref,'canonicalSeedSha256',p.source_bundle_sha256);
+END $f$;
+GRANT CREATE ON SCHEMA world_v2 TO world_v2_admission_owner;
+ALTER FUNCTION world_v2.season1_lock_native_capacity_admission(text) OWNER TO world_v2_admission_owner;
+REVOKE CREATE ON SCHEMA world_v2 FROM world_v2_admission_owner;
+REVOKE ALL ON FUNCTION world_v2.season1_lock_native_capacity_admission(text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION world_v2.season1_lock_native_capacity_admission(text) TO world_v2_finance_budget_source_owner;
 COMMIT;

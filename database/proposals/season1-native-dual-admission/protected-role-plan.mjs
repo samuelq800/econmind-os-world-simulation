@@ -8,7 +8,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {capacityTransaction} from './capacity-plan.mjs';
 const roles=Object.freeze({
- admission:['world_v2_admission_owner',true,false],
+ admission:['world_v2_admission_owner',true,true],
  financeOwner:['world_v2_finance_budget_source_owner',true,true],
  financePublisher:['world_v2_finance_budget_source_publisher',false,true],
 });
@@ -37,14 +37,14 @@ function wrap(body,spec,isolation=''){
 }
 export function admissionInstall(sql){return wrap(strip(sql),[roles.admission]);}
 export function admissionPublish(){return wrap('SELECT world_v2.publish_season1_native_dual_admission();',[roles.admission]);}
-export function financeInstall(sql,reviewSql){return wrap(strip(sql)+'\n'+strip(reviewSql),[roles.financeOwner]);}
-export function financeCountry(country,ref){return wrap(strip(capacityTransaction(country,ref)),[roles.financeOwner,roles.financePublisher],' ISOLATION LEVEL REPEATABLE READ');}
+export function financeInstall(sql,reviewSql,capsuleSql){return wrap(strip(sql)+'\n'+strip(reviewSql)+'\n'+strip(capsuleSql),[roles.financeOwner]);}
+export function financeCountry(country,ref,capsule){return wrap(strip(capacityTransaction(country,ref,capsule)),[roles.financeOwner,roles.financePublisher],' ISOLATION LEVEL REPEATABLE READ');}
 if(process.argv[1]===fileURLToPath(import.meta.url)){
- const [mode,ref,country]=process.argv.slice(2);
+ const [mode,ref,country,capsuleFile]=process.argv.slice(2);
  const here=new URL('.',import.meta.url);
  if(mode==='admission-install')console.log(admissionInstall(readFileSync(new URL('install.sql',here),'utf8')));
  else if(mode==='admission-publish')console.log(admissionPublish());
- else if(mode==='finance-install')console.log(financeInstall(readFileSync(new URL('../finance-budget-capacity-source.sql',here),'utf8'),readFileSync(new URL('capacity-review.sql',here),'utf8')));
- else if(mode==='finance-country')console.log(financeCountry(country,ref));
+ else if(mode==='finance-install')console.log(financeInstall(readFileSync(new URL('../finance-budget-capacity-source.sql',here),'utf8'),readFileSync(new URL('capacity-review.sql',here),'utf8'),readFileSync(new URL('capacity-capsule.sql',here),'utf8')));
+ else if(mode==='finance-country')console.log(financeCountry(country,ref,JSON.parse(readFileSync(capsuleFile,'utf8'))[country]));
  else throw Error('EXPLICIT_PROTECTED_RELEASE_MODE_REQUIRED');
 }
