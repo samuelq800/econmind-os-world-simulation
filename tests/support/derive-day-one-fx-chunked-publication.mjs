@@ -17,8 +17,8 @@ const childPath = process.env.FX_FIXTURE_CHILD_SEED,
   out = process.env.FX_FIXTURE_PUBLICATION_FILE;
 if (!childPath || !out) throw Error('FX_OFFLINE_FIXTURE_PATHS_REQUIRED');
 const s = JSON.parse(fs.readFileSync(childPath, 'utf8'));
-assert.equal(s.fingerprint, fp);
 const { fingerprint, ...intent } = s;
+assert.equal(fingerprint, fp);
 const raw = JSON.stringify(intent);
 assert.equal(Buffer.byteLength(raw), 125315740);
 assert.equal(sha(raw), canonicalDigest);
