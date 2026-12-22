@@ -49,7 +49,8 @@ jobs:
           for fixture in continuous-owner-pg17 continuous-due-pg17; do
             container="continuous-fixture-${fixture}"
             docker run --rm -d --name "$container" --network host \
-              -e POSTGRES_PASSWORD=fixture-only-password postgres:17 \
+              -e POSTGRES_PASSWORD=fixture-only-password \
+              -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
               -c cluster_name=econmind_continuous_disposable \
               -c listen_addresses=127.0.0.1 -p 55483
             trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
