@@ -114,9 +114,8 @@ begin
    or ack->'head'->>'eventSequence' is distinct from w.event_sequence::text
    or jsonb_typeof(ack->'documentCount') is distinct from 'number' or (ack->>'documentCount')::numeric<=0
    then raise exception 'CONTINUOUS_RECOVERY_DERIVED_ACK_REQUIRED';end if;
-   if not exists(select 1 from world_v2.postwar_paged_current_document d where d.world_id=p_world and d.country_id=country
-      and d.world_version=w.world_version and d.event_sequence=w.event_sequence
-      and not exists(select 1 from world_v2.postwar_paged_current_revocation v where v.document_ref=d.document_ref))
+   if to_regprocedure('world_v2.confirm_continuous_derived_document(text,text,bigint,bigint)') is null
+      or world_v2.confirm_continuous_derived_document(p_world,country,w.world_version,w.event_sequence) is not true
    then raise exception 'CONTINUOUS_RECOVERY_DERIVED_PERSISTENCE_REQUIRED';end if;
  elsif r.outcome not in ('REJECTED','AUTHORIZATION_REVOKED') or ack is not null then
    raise exception 'CONTINUOUS_RECOVERY_FINAL_OUTCOME_REQUIRED';
