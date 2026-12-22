@@ -2,8 +2,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { PGlite } from '@electric-sql/pglite';
-const db = new PGlite();
+import {
+  installAdditionalOwnerSplices,
+  additionalOwnerFixture,
+} from './continuous-additional-owner-splices-fixture.mjs';
+const db = await additionalOwnerFixture('econmind_wage_owner_disposable');
 const sha = (x) => createHash('sha256').update(x).digest('hex');
 const world = 'WORLD_FIXTURE',
   seed = 'sha256:' + 'a'.repeat(64),
@@ -39,6 +42,7 @@ create table world_v2.postwar_industry_wage_publication(world_id text,country_id
   await db.exec(
     "create function world_v2.authoritative_sha256(value text) returns text language sql immutable as $$select encode(sha256(convert_to(value,'UTF8')),'hex')$$",
   );
+  await installAdditionalOwnerSplices(db, 'INDUSTRY');
   await db.exec(
     await readFile(
       new URL(
@@ -160,7 +164,9 @@ create table world_v2.postwar_industry_wage_publication(world_id text,country_id
   assert.equal(await source(ev), null);
   assert.equal(await link(ev), null);
   console.log(
-    'TEST_ONLY_PGLITE_INDUSTRY_WAGE_COMMITTED_WORK_EXACT_LINK_REVOCATION_PASS',
+    'TEST_ONLY_' +
+      (process.env.FIXTURE_PORT ? 'PG17' : 'PGLITE') +
+      '_INDUSTRY_WAGE_COMMITTED_WORK_EXACT_LINK_REVOCATION_PASS',
   );
 } finally {
   await db.close();
