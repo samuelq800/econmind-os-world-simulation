@@ -12,7 +12,7 @@ declare a jsonb; h jsonb; earliest jsonb; t private.season1_continuous_ticket;
  pub world_v2.postwar_beneficial_rent_publication;
  src world_v2.postwar_beneficial_rent_source;
  l world_v2.opening_beneficial_rent_lease_index;
- payload jsonb; actual_version bigint; expected_due numeric;
+ payload jsonb; custody jsonb; actual_version bigint; expected_due numeric;
  n text; now_real timestamptz;
 begin
  if p_event->>'eventType' is distinct from 'BENEFICIAL_HOUSING_RENT_DUE_V1' then return null;end if;
@@ -36,13 +36,7 @@ begin
  -- The exact existing world revocation fence is updated by the real
  -- append-only revocation triggers. A held SHARE lock catches a stale
  -- repeatable snapshot (40001), and serializes concurrent revocations at RC.
- foreach n in array array['runtime_admission_publication_revocation','postwar_beneficial_rent_revocation','postwar_beneficial_rent_publication_revocation'] loop
-  if not exists(select 1 from pg_trigger x where x.tgrelid=to_regclass('world_v2.'||n)
-   and x.tgname='a00_postwar_revocation_fence' and x.tgfoid=to_regprocedure('world_v2.advance_postwar_revocation_fence()')
-   and x.tgenabled='O' and not x.tgisinternal) then raise exception 'RENT_DUE_LINK_REVOCATION_FENCE_REQUIRED' using errcode='55000';end if;
- end loop;
- perform 1 from world_v2.postwar_source_revocation_fence x where x.world_id=p_world for share;
- if not found then raise exception 'RENT_DUE_LINK_REVOCATION_FENCE_REQUIRED' using errcode='55000';end if;
+ perform world_v2.lock_continuous_rent_revocation_fence(p_world);
  -- Recheck the real registered owner after locking the source fence.
  a:=private.season1_continuous_owner(p_world,p_registration,'CONSUME',true);
  if a is null or a->>'mode' is distinct from 'RUNNING' or a->>'startReceiptId' is distinct from h->>'startReceiptId'
@@ -50,8 +44,11 @@ begin
  select world_version into strict actual_version from world_v2.world_head x where x.world_id=p_world for share;
  select * into c from world_v2.command_submission x where x.world_id=p_world and x.idempotency_key=p_event->>'idempotencyKey';
  if not found then return null;end if;
- select * into pub from world_v2.postwar_beneficial_rent_publication x where x.world_id=p_world and x.command_id=c.command_id;
- if not found then return null;end if;
+ custody:=world_v2.inspect_continuous_rent_source_publication(p_world,c.country_id,c.command_id);
+ if custody is null then raise exception 'RENT_DUE_LINK_EXACT_ORIGINAL_REQUIRED' using errcode='55000';end if;
+ if custody->'publication'='null'::jsonb then return null;end if;
+ pub:=jsonb_populate_record(null::world_v2.postwar_beneficial_rent_publication,custody->'publication');
+ src:=jsonb_populate_record(null::world_v2.postwar_beneficial_rent_source,custody->'source');
  select * into q from world_v2.command_queue x where x.world_id=p_world and x.command_id=c.command_id for update;
  if not found then return null;end if;
  now_real:=clock_timestamp();
@@ -66,7 +63,6 @@ begin
   or pub.valid_from_real>now_real or pub.valid_until_real<=now_real
   or pub.valid_from_real<(a->>'activeFrom')::timestamptz or pub.valid_until_real>(a->>'validUntil')::timestamptz
   or a->>'activeFrom' is null or a->>'validUntil' is null
-  or exists(select 1 from world_v2.postwar_beneficial_rent_publication_revocation x where x.world_id=p_world and x.publication_ref=pub.publication_ref)
   or exists(select 1 from world_v2.command_receipt x where x.world_id=p_world and x.command_id=c.command_id)
   then raise exception 'RENT_DUE_LINK_PUBLICATION_SCOPE_INVALID' using errcode='55000';end if;
  payload:=c.canonical_payload::jsonb;
@@ -77,8 +73,9 @@ begin
   or c.canonical_payload is distinct from world_v2.canonical_json(payload)
   or c.payload_sha256 is distinct from 'sha256:'||encode(sha256(convert_to('SHA-256'||chr(10)||c.canonical_payload,'UTF8')),'hex')
   then raise exception 'RENT_DUE_LINK_CANONICAL_COMMAND_REQUIRED' using errcode='23514';end if;
- select * into strict src from world_v2.postwar_beneficial_rent_source x where x.world_id=p_world and x.country_id=c.country_id
-  and x.registration_ref=pub.registration_ref and x.seed_id=t.seed_id and x.seed_fingerprint=t.seed_fingerprint and x.admission_ref=t.admission_ref;
+ if (src.world_id,src.country_id,src.registration_ref,src.seed_id,src.seed_fingerprint,src.admission_ref)
+  is distinct from (p_world,c.country_id,pub.registration_ref,t.seed_id,t.seed_fingerprint,t.admission_ref)
+ then raise exception 'RENT_DUE_LINK_EXACT_ORIGINAL_REQUIRED' using errcode='55000';end if;
  select * into strict l from world_v2.opening_beneficial_rent_lease_index x where x.world_id=p_world and x.country_id=c.country_id
   and x.lease_id=payload->>'leaseId' and x.receipt_fingerprint=src.receipt_fingerprint;
  expected_due:=l.start_tick::numeric+((payload->>'periodIndex')::numeric+1)*l.period_ticks::numeric;
@@ -88,7 +85,6 @@ begin
     world_v2.canonical_json(jsonb_build_object('leaseId',l.lease_id,'periodIndex',payload->>'periodIndex','receipt',l.receipt_fingerprint)),'UTF8')),'hex'),1,48))
   or not exists(select 1 from world_v2.opening_beneficial_rent_country_index x where x.world_id=p_world and x.country_id=c.country_id
     and x.receipt_fingerprint=src.receipt_fingerprint and x.source_id=src.source_id and x.source_payload_hash=src.source_payload_hash)
-  or exists(select 1 from world_v2.postwar_beneficial_rent_revocation x where x.world_id=p_world and x.registration_ref=src.registration_ref)
   then raise exception 'RENT_DUE_LINK_EXACT_ORIGINAL_REQUIRED' using errcode='55000';end if;
  return jsonb_build_object('dueKey',p_due_key,'commandId',c.command_id,'commandFingerprint',c.command_fingerprint);
 end $fn$;

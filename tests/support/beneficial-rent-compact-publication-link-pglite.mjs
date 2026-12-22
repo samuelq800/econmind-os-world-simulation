@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
+import { installFixtureOwnerSplices } from './beneficial-rent-compact-owner-splices-fixture.mjs';
 const port = process.env.FIXTURE_PORT;
 const db = port
   ? await (async () => {
@@ -75,12 +76,14 @@ create table world_v2.opening_beneficial_rent_lease_index(world_id text,country_
 create table world_v2.opening_beneficial_rent_country_index(world_id text,country_id text,receipt_fingerprint text,source_id text,source_payload_hash text);
 create table world_v2.postwar_source_revocation_fence(world_id text,revision bigint);
 create table world_v2.runtime_admission_publication_revocation(world_id text,authorization_id text);
+create table world_v2.world_actor_binding_revocation(world_id text,binding_ref text);
 create table world_v2.postwar_beneficial_rent_revocation(world_id text,registration_ref text);
 create table world_v2.postwar_beneficial_rent_publication_revocation(world_id text,publication_ref text);
 create function world_v2.advance_postwar_revocation_fence() returns trigger language plpgsql as $$begin update world_v2.postwar_source_revocation_fence set revision=revision+1 where world_id=new.world_id;return new;end$$;
 create trigger a00_postwar_revocation_fence before insert on world_v2.runtime_admission_publication_revocation for each row execute function world_v2.advance_postwar_revocation_fence();
 create trigger a00_postwar_revocation_fence before insert on world_v2.postwar_beneficial_rent_revocation for each row execute function world_v2.advance_postwar_revocation_fence();
 create trigger a00_postwar_revocation_fence before insert on world_v2.postwar_beneficial_rent_publication_revocation for each row execute function world_v2.advance_postwar_revocation_fence();
+create trigger a00_postwar_revocation_fence before insert on world_v2.world_actor_binding_revocation for each row execute function world_v2.advance_postwar_revocation_fence();
 `);
   const m = await readFile(
     new URL(
@@ -95,6 +98,7 @@ create trigger a00_postwar_revocation_fence before insert on world_v2.postwar_be
       m.indexOf('create or replace function world_v2.authoritative_sha256'),
     ),
   );
+  await installFixtureOwnerSplices(db, false);
   await db.exec(
     await readFile(
       new URL(
@@ -216,7 +220,7 @@ create trigger a00_postwar_revocation_fence before insert on world_v2.postwar_be
     "insert into world_v2.postwar_beneficial_rent_publication_revocation values($1,'PUBLICATION')",
     [world],
   );
-  await assert.rejects(link(), /PUBLICATION_SCOPE_INVALID/);
+  await assert.rejects(link(), /EXISTING_PUBLICATION_REVOKED/);
   await db.exec(
     'delete from world_v2.postwar_beneficial_rent_publication_revocation',
   );

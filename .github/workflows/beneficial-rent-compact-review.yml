@@ -15,6 +15,7 @@ on:
       - 'database/proposals/continuous-owner/beneficial-rent-due-source-reader.sql'
       - 'database/proposals/continuous-owner/beneficial-rent-due-publication-link.sql'
       - 'database/proposals/continuous-owner/beneficial-rent-formal-publisher.sql'
+      - 'database/proposals/continuous-owner/beneficial-rent-formal-*-owner-splice.sql'
       - 'database/proposals/continuous-owner/beneficial-rent-cohort-registration.sql'
       - 'apps/world-api/src/runtime/registered-continuous-rent-cohort.ts'
       - 'apps/world-api/src/runtime/registered-continuous-beneficial-rent-publisher.ts'

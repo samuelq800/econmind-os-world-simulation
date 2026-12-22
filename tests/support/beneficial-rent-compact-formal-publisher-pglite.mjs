@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
+import { installFixtureOwnerSplices } from './beneficial-rent-compact-owner-splices-fixture.mjs';
 const port = process.env.FIXTURE_PORT,
   clients = [];
 const fixture = async (user) => {
@@ -147,6 +148,7 @@ revoke all on function private.continuous_live_sessions(private.season1_continuo
     if (error?.code !== 'ENOENT') throw error;
   }
   await db.exec(liveVerifier);
+  await installFixtureOwnerSplices(db, true);
   await db.exec(
     await read(
       'database/proposals/continuous-owner/beneficial-rent-formal-publisher.sql',
@@ -335,7 +337,7 @@ revoke all on function private.continuous_live_sessions(private.season1_continuo
     await db.query(
       'insert into world_v2.postwar_beneficial_rent_publication_revocation select world_id,publication_ref from world_v2.postwar_beneficial_rent_publication',
     );
-    await assert.rejects(run(), /EXISTING_PUBLICATION_CONFLICT/);
+    await assert.rejects(run(), /EXISTING_PUBLICATION_REVOKED/);
     console.log(
       'TEST_ONLY_PG17_RENT_FORMAL_PUBLISHER_REAL_SCRAM_PINNED_ISSUANCE_NO_REPUBLISH_PASS',
     );
