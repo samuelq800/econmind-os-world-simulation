@@ -42,27 +42,11 @@ export function createBeneficialRentDueFrontier(manifestBytes, expectedSha256) {
     if (period === 0n || end <= start || (end-start)%period !== 0n) fail('INTERVAL');
     leases.set(key(r[0],r[1]),Object.freeze({countryId:r[0],leaseId:r[1],receipt:r[5],start,end,period}));
   }
-  return Object.freeze({
-    /** At most one candidate per lease, restricted to the globally earliest
-     * period. The clock consumer must hold before that tick until registration
-     * and genuine committed receipts are complete. No future-period preload.
-     */
-    select({simTime, committedPeriods}) {
-      const now=integer(simTime), seen = new Map();
-      if (!Array.isArray(committedPeriods)) fail('REPLAY');
-      for (const p of committedPeriods) {
-        const k=key(p.countryId,p.leaseId), l=leases.get(k);
-        if (!l || p.genesisReceiptFingerprint !== l.receipt) fail('REPLAY_SCOPE');
-        const index=integer(p.periodIndex), due=l.start+(index+1n)*l.period;
-        if (due>l.end || due>now) fail('REPLAY_TIME');
-        const set=seen.get(k)??new Set();
-        if(set.has(index)) fail('REPLAY_DUPLICATE');
-        set.add(index);seen.set(k,set);
-      }
-      let earliest=null;const next=[];
+  function plan(now,counts){
+    let earliest=null;const next=[];
       for (const [k,l] of leases) {
-        const s=seen.get(k)??new Set(), count=BigInt(s.size);
-        for(const i of s) if(i>=count)fail('REPLAY_PREFIX');
+        const count=counts.get(k)??0n;
+        if(count>(l.end-l.start)/l.period || (count>0n && l.start+count*l.period>now))fail('REPLAY_TIME');
         const due=l.start+(count+1n)*l.period;
         if(due>l.end)continue;
         const periodIndex=count.toString();
@@ -82,6 +66,50 @@ export function createBeneficialRentDueFrontier(manifestBytes, expectedSha256) {
       if(new Set(next.map(r=>r.idempotencyKey)).size!==next.length) fail('IDENTITY_COLLISION');
       return Object.freeze({state:earliest===null?'EXHAUSTED':earliest<=now?'DUE':'FUTURE',
         nextDueSimTime:earliest?.toString()??null,candidates:Object.freeze(next)});
+  }
+  return Object.freeze({
+    /** At most one candidate per lease, restricted to the globally earliest
+     * period. The clock consumer must hold before that tick until registration
+     * and genuine committed receipts are complete. No future-period preload.
+     */
+    select({simTime, committedPeriods}) {
+      const now=integer(simTime), seen = new Map();
+      if (!Array.isArray(committedPeriods)) fail('REPLAY');
+      for (const p of committedPeriods) {
+        const k=key(p.countryId,p.leaseId), l=leases.get(k);
+        if (!l || p.genesisReceiptFingerprint !== l.receipt) fail('REPLAY_SCOPE');
+        const index=integer(p.periodIndex), due=l.start+(index+1n)*l.period;
+        if (due>l.end || due>now) fail('REPLAY_TIME');
+        const set=seen.get(k)??new Set();
+        if(set.has(index)) fail('REPLAY_DUPLICATE');
+        set.add(index);seen.set(k,set);
+      }
+      const counts=new Map();
+      for(const [k,periods] of seen){
+        const count=BigInt(periods.size);
+        for(const i of periods)if(i>=count)fail('REPLAY_PREFIX');
+        counts.set(k,count);
+      }
+      return plan(now,counts);
+    },
+    /** Compact cursor path: compare independently replayed Core counts against
+     * one SQL count per actual lease. A DB count alone cannot authorize work.
+     * Both lists must be complete and match pinned rights and population. */
+    selectFromVerifiedCounts({simTime,sqlCounts,coreReplayCounts}){
+      const now=integer(simTime);
+      const read=(rows)=>{
+        if(!Array.isArray(rows)||rows.length!==leases.size)fail('COUNT_COVERAGE');
+        const counts=new Map();
+        for(const p of rows){
+          const k=key(p.countryId,p.leaseId),l=leases.get(k);
+          if(!l||p.genesisReceiptFingerprint!==l.receipt||counts.has(k))fail('COUNT_SCOPE');
+          counts.set(k,integer(p.paidPeriodCount));
+        }
+        return counts;
+      };
+      const sql=read(sqlCounts),core=read(coreReplayCounts);
+      for(const [k,v] of sql)if(core.get(k)!==v)fail('COUNT_REPLAY_MISMATCH');
+      return plan(now,sql);
     }
   });
 }

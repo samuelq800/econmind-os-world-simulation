@@ -27,3 +27,12 @@ test('reject incorrect manifest, duplicate/gap/future/unknown witness',()=>{
  assert.throws(()=>select('100',[A(0)]),/REPLAY_TIME/);
  assert.throws(()=>select('201',[{...A(0),genesisReceiptFingerprint:b}]),/REPLAY_SCOPE/);
 });
+test('bounded paid-count cursor requires full exact independently replayed counts',()=>{
+ const counts=[{...A(0),paidPeriodCount:'1'},{...B(0),paidPeriodCount:'0'}];
+ const read=(sqlCounts,coreReplayCounts=counts)=>frontier.selectFromVerifiedCounts({simTime:'201',sqlCounts,coreReplayCounts});
+ assert.deepEqual(read(counts),select('201',[A(0)]));
+ assert.throws(()=>read(counts.slice(0,1)),/COUNT_COVERAGE/);
+ assert.throws(()=>read([{...counts[0],paidPeriodCount:'2'},counts[1]]),/COUNT_REPLAY_MISMATCH/);
+ assert.throws(()=>read([counts[0],counts[0]]),/COUNT_SCOPE/);
+ assert.throws(()=>frontier.selectFromVerifiedCounts({simTime:'100',sqlCounts:counts,coreReplayCounts:counts}),/REPLAY_TIME/);
+});
