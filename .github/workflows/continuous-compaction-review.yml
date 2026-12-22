@@ -9,6 +9,8 @@ on:
       - 'apps/world-api/src/runtime/registered-continuous-resident-binding.ts'
       - 'tests/support/continuous-schedule-compaction-pglite.mjs'
       - 'tests/support/continuous-direct-worker-role-pg17.mjs'
+      - 'tests/support/continuous-pinned-worker-pg17.mjs'
+      - 'apps/world-api/src/runtime/registered-pinned-worker.ts'
       - 'apps/world-worker/src/persistence/postwar-social-position-runtime.ts'
 permissions:
   contents: read
@@ -53,3 +55,4 @@ jobs:
           done
           FIXTURE_PORT=55483 node tests/support/continuous-schedule-compaction-pglite.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-direct-worker-role-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-pinned-worker-pg17.mjs
