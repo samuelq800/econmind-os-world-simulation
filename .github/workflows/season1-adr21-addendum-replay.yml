@@ -1,0 +1,25 @@
+name: Season 1 ADR-21 addendum replay
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/architecture/decisions/ADR-21.md'
+      - 'docs/architecture/decisions/ADR-21-season1-approval-addendum.md'
+      - '.github/workflows/season1-adr21-addendum-replay.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: ADR-21 addendum preserves frozen conversion
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify all 490 frozen records and rejection cases
+        working-directory: docs/reports/world-connection/season1-adr21-conversion
+        run: python3 -B -m unittest -v

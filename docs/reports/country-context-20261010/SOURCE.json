@@ -1,0 +1,151 @@
+{
+  "status": "IMPLEMENTED_UNVERIFIED",
+  "worldBaseCommit": "42991acfee9d0eacc702ba47a380c938a4516f03",
+  "projection": "V8_IMAGE_PIXELS_TOP_LEFT",
+  "extent": [1774, 887],
+  "sourceManifestSha256": "9a83b2de3e0da39dae9e485e8de4be5bf236de26d68937c48c7941d7d50f795f",
+  "immutableInputs": [
+    {
+      "path": "apps/world-web/src/map-lab/land-partition.json",
+      "bytes": 662704,
+      "sha256": "394a43ffc94df7c27c8fe8610378d348f07c1680675c89ecad26300aa9c7b101"
+    },
+    {
+      "path": "apps/world-web/src/assets/asterra-satellite-terrain-v8.png",
+      "bytes": 2590149,
+      "sha256": "4cc5e79b1293c5c5c6dbfecc0688a66aa031307ec144332c22f3fc962c179ed7"
+    },
+    {
+      "path": "apps/world-web/public/official-map-source/index.json",
+      "bytes": 186843,
+      "sha256": "0ee3fc6ae44d41a2d95cd20f2dcddfeea927ad0485036f0874b117414700904d"
+    },
+    {
+      "path": "apps/world-web/src/assets/country-detail/index.json",
+      "bytes": 38950,
+      "sha256": "b28794cb3285c6130c7f3c7d4e3af2f7c19f28eca625b3597e14636cdf360e06"
+    }
+  ],
+  "adaptedSources": [
+    {
+      "path": "apps/world-web/public/country-home-layout.css",
+      "bytes": 14178,
+      "sha256": "4989aceafb08db30095bbd17ee32dfdf93603dae6955bf3349ba603658ad5b0d"
+    },
+    {
+      "path": "apps/world-web/public/country-home-surroundings.js",
+      "bytes": 37307,
+      "sha256": "700c707c7d1a8eabe85504d9ac3592d9c33f65e6049f6bc183c6a2dc990eb60a"
+    },
+    {
+      "path": "apps/world-web/src/map-explorer/WorldExplorer.tsx",
+      "bytes": 65217,
+      "sha256": "fb6dfba339ab80f4f6196fd59babb36e371164dbea99d9e41878ae2a48a2d68b"
+    },
+    {
+      "path": "apps/world-web/src/map-explorer/viewport-camera.ts",
+      "bytes": 2277,
+      "sha256": "69412183b7ac5b54451419e5fdbcbdfaecc594f8553e239883630cf89253d666"
+    },
+    {
+      "path": "apps/world-web/public/country-home-surroundings.d.ts",
+      "bytes": 513,
+      "sha256": "a267cda1ef44b2ad1b1a74e25a1d9552e789d533473bdcc3312187a6753c0cd5"
+    },
+    {
+      "path": "apps/world-web/src/map-explorer/world-explorer.css",
+      "bytes": 25408,
+      "sha256": "927d5ae64a9fe56f37de9b98ba083aaf0a26d54267b5871d80696fbe0721f535"
+    },
+    {
+      "path": "apps/world-web/src/map-explorer/navigation-scroll.ts",
+      "bytes": 859,
+      "sha256": "4524fde45ce93aafb9e5f598c614b76ca573e3c7d6f1bec4861c1ed5573d022e"
+    },
+    {
+      "path": "apps/world-web/src/world-preview/public-route.ts",
+      "bytes": 885,
+      "sha256": "39b6426def6ba66c4b9d9d38bdd6edc9d0eaa1ad5a0c59b479bf11472777398a"
+    },
+    {
+      "path": "apps/world-web/src/world-preview/locale.ts",
+      "bytes": 8967,
+      "sha256": "a505b2b3a9048af91194d1706724236c914f442570149a83e9f3380897aa8ebe"
+    }
+  ],
+  "method": "Pinned world terrain and all 70 unchanged paths form geographic context only. Each original 1254px country scene remains a separate complete illustration, with original scene-anchor positions. Original country detail SVGs retain their geographic coordinates. Context uses the exact selected silhouette distance fade; it never replaces a country image or supplies illustration pin coordinates.",
+  "fallback": "If either fixed source hash fails, retain the original illustration and source controls with an unavailable notice; no fabricated geography.",
+  "authorityChanged": false,
+  "dataChanged": false,
+  "neighbourHitTargets": false,
+  "panZoom": "HOME and selected-country React Atlas default to the unchanged original independent illustration and native illustration anchors. Canonical geography remains a distinct explicit view. Existing zoom and coordinate semantics are retained.",
+  "oldSceneAssets": "All original scene and detail bytes unchanged. Original illustrations are the default national presentation, not warped or clipped into geographic country silhouettes.",
+  "atlasSelectedCountry": "PR139 full scene separation and explicit sidebar locate remain. Default national view is the original illustration; view=geography explicitly selects canonical geography. Public world overview stays geographic, mobile country statistics collapsed, and immutable season1-immersive pages unchanged.",
+  "legacyAtlas": "Native country.scene/detail images remain visible, and countries.js owns original scene/detail pin mapping, zoom, aspect and scrolling. A separate verified regional SVG is background only; it never hides the original image, overwrites native captions, rebases pins or overrides stage geometry.",
+  "countryFit": "Automatic selected-country camera fits are contained in the real world source extent, preventing an empty strip beyond polar terrain on narrow screens. Manual drag/zoom intent and overview/continent fits remain unchanged.",
+  "integration20261011": "The public legacy Atlas adapter is a statically resolved browser module, with the deployed public base passed explicitly so bundle relocation cannot change its immutable geography URLs. No authority or connection change. Runtime publication URL avoids asset-glob rewriting; the actual compiled legacy entry is browser checked.",
+  "successor20261012": {
+    "baseCommit": "0ba32ab46828fb6f7e0189f6b2501891de1516fa",
+    "baseTree": "7914403df0c3c8b81bc9d311235bf01fa30aff4a",
+    "inputLibraryId": "libfile_39808f2c70608191a101d65ce4b7c467",
+    "inputLibraryVersion": 5,
+    "defaultGeographicContext": "Original visible country-detail SVGs, each registered in its native viewBox and clipped to its canonical country; darker neighbors under the shared silhouette-distance fade. Geographic/presentation detail, not surveyed or newly generated texture.",
+    "worldChrome": "Measured navigation clearance, compact expandable world facts, visible World return at narrow widths. Portrait world camera fills the map viewport without changing geographic coordinates; full-world fit remains explicit.",
+    "hitTargets": "Overlapping 36px facility dots aggregate at the first original point; exact-ID choice buttons select the original record. No point/ID mutation.",
+    "realWindowLabel": "First 14 real days/two weeks, independent of target10x; no fabricated server time/date/countdown.",
+    "HDVisualAcceptance": "PENDING_INDEPENDENT_SCREENSHOT_REVIEW",
+    "perspectiveRasterGeoreferencing": "BLOCKED_NO_SHARED_GEOGRAPHIC_TRANSFORM",
+    "authorityChanged": false
+  },
+  "cameraSuccessor20261012": {
+    "baseTree": "5d0e37aed884b05687da5b9841a7f400910030ea",
+    "baseLibraryId": "libfile_1108d44e8f0881919cfafea950da276f",
+    "baseLibraryVersion": 0,
+    "cameraPolicy": "COUNTRY_CENTERED_UNMAPPED_EDGE_BLANK",
+    "assetGeometryChanged": false,
+    "geographyInventedBeyondWorldExtent": false,
+    "mobileNoncriticalCountryDetails": "EXPLICIT_DISCLOSURE",
+    "allFiveCrisisFeedbackSourcesVisible": true,
+    "HDVisualAcceptance": "CHANGES_REQUIRED_ASSET_REGISTRATION_BLOCKED",
+    "layoutAcceptance": "PENDING_INDEPENDENT_SCREENSHOT_REVIEW",
+    "unselectedCountryCrisisTextSurface": "OPAQUE_DARK_BRAND_NAV_AND_CLOCK_CARDS"
+  },
+  "routeScrollSuccessor20261012": {
+    "baseCommit": "c0bdeae4678b7e6ffecef71374045851ed65b271",
+    "baseTree": "f5fb0ccce2267dc65200aacdd52698de361d6f8e",
+    "routeReset": "POST_COMMIT_COUNTRY_CHANGE_ONLY",
+    "sameCountrySelection": "PRESERVE_CAMERA_SELECTION_AND_PAGE_SCROLL",
+    "facilitySelection": "INSPECTOR_SCROLL_ONLY_WITH_PREVENT_SCROLL_FOCUS",
+    "mobileDetails": "EXPLICIT_VIEW_DETAILS_ACTION",
+    "sourceCoordinatesChanged": false,
+    "HD": "BLOCKED_NO_VERIFIED_ORTHOGRAPHIC_REGISTRATION",
+    "independentReview": "PENDING_FRESH_BROWSER_QA"
+  },
+  "originalIllustrationRestoration20261013": {
+    "baseCommit": "3aa1d3b23df7628a0b52380d74318677d9dbd48b",
+    "scope": "RESTORE_ORIGINAL_DEFAULT_PRESENTATION_ONLY",
+    "originalAssetBytesChanged": false,
+    "illustrationWorldCoordinateRegistrationInvented": false,
+    "continuousGeographicHD": "BLOCKED_NO_VERIFIED_ORTHOGRAPHIC_REGISTRATION",
+    "publicOverviewOrOperationEntryChanged": false,
+    "independentVisualAcceptance": "PENDING"
+  },
+  "originalIllustrationContainmentFix20261013": {
+    "supersededCandidate": "3f71fd938b440e00baee6cc66455799da7b164ca",
+    "finding": "Country 63 anchors used the nonsquare container rather than its centered square image",
+    "imageAndAnchorBasis": "SHARED_CENTERED_CONTAIN_RECT_FOR_PINNED_SQUARE_ORIGINAL_IMAGES",
+    "sourceFramesOrAnchorsChanged": false,
+    "geographicPointsChanged": false,
+    "independentDeltaReview": "PENDING"
+  },
+  "publicReturnSuccessor20261012": {
+    "baseCommit": "d561f78bdcf603f3fbd571a88b58d105bf8614af",
+    "baseTree": "2fa1e2c2e7862f1650cf95272a20a4adfd1c6ac5",
+    "emptyCountryReturn": "REAL_DOCUMENT_NAVIGATION_USING_BASE_URL",
+    "reason": "Cross legacy/public component and brand shell boundary, not merely pushState",
+    "returnLabel": "Shared saved ZH/EN preference",
+    "nonemptyCountryCameraSelectionHistory": "UNCHANGED",
+    "sourceGeographyAndAuthorityChanged": false,
+    "independentReview": "PENDING_NARROW_FIXED_SUCCESSOR_REVIEW"
+  }
+}

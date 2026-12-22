@@ -1,0 +1,14 @@
+{
+  "pullRequest": 226,
+  "head": "dba8f101f437b79c43f26d21bf6d3222ad87da28",
+  "merge": "676b61543c266f0eb5bb2d0c10690c7f8d4172bf",
+  "tree": "a45c3bf746201bf01d9445174d7e71c99fcf1c92",
+  "mergedAt": "2026-12-07T13:21:45Z",
+  "mergeActor": { "login": "Lagesan", "id": 134145263 },
+  "readyForReviewAt": "2026-12-07T13:21:38Z",
+  "nativeReviews": [],
+  "nativeReviewRequests": [],
+  "scopeSha256": "666d7f090ef65128c8de80a79108caa9e661dfc8bf9b2968ecc4cdd07990be91",
+  "earlierIncidents": "review-history-225.json",
+  "productionAuthorized": false
+}

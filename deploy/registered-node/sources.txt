@@ -1,0 +1,17 @@
+artifacts/world-balanced-candidate-v1
+artifacts/world-map-files-v1/manifest.json
+artifacts/E_OPENING_SEMANTIC_MAPPING_PROPOSAL_2026_10_07.md
+status/world-data-selection.json
+docs/reports/world-connection/C_OFFICIAL_WORLD_OPENING_MAPPING.json
+docs/reports/world-connection/C_OFFICIAL_WORLD_COMPLETE_COVERAGE.json
+docs/reports/world-connection/C_OFFICIAL_WORLD_OPENING_GAPS.json
+docs/governance/owner-inputs/2026-10-07/OWNER_NON_HOST_DECISIONS.original.md
+docs/governance/owner-inputs/2026-10-07/OWNER_NON_HOST_DECISION_RECEIPT.json
+docs/governance/owner-inputs/2026-10-29/DAY_ONE_FX_USER_ADOPTION.original.json
+docs/governance/owner-inputs/2026-11-01/INDUSTRY_FIRST_DAY_USER_ADOPTION.original.json
+docs/reports/office-connection/INDUSTRY_UTILITIES_ADOPTION_20261101.json
+config/postwar-genesis/day-one-fx.v1.json
+config/postwar-genesis/utilities.v1.json
+config/postwar-genesis/industry-first-day.v1.json
+config/postwar-genesis/industry-internal-logistics-first-day.v1.json
+config/postwar-genesis/industry-internal-logistics-first-day.multicountry-v2.json

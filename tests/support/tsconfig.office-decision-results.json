@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node", "emscripten"],
+    "lib": ["ES2024", "DOM"],
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": false
+  },
+  "include": [
+    "../../apps/world-api/src/integration/postgres-read-adapter.ts",
+    "../../apps/world-api/src/integration/office-decision-result-validator.ts",
+    "../../apps/world-worker/src/projections/office-decision-result-projector.ts",
+    "../../apps/world-worker/src/projections/authoritative-activity-read-projection-publisher.ts",
+    "../world-core/office-decision-result-projector.test.ts"
+  ]
+}

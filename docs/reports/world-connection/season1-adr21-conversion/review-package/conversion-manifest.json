@@ -1,0 +1,105 @@
+{
+  "schemaVersion": "season1-adr21-conversion-v1",
+  "classification": "SEASON_1_PRODUCTION_SIMULATION_FILES_FOR_RELEASE_REVIEW",
+  "convertedAt": "2026-12-06T12:47:06Z",
+  "scope": {
+    "season": 1,
+    "worldId": "WORLD_POSTWAR_GCU_OPENING_20261029_V1",
+    "seedId": "SEED_POSTWAR_GCU_OPENING_20261029_V1",
+    "seedFingerprint": "sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a"
+  },
+  "rule": {
+    "id": "ADR-21_SEASON_1_SIMULATION_FILE_CONVERSION",
+    "path": "docs/architecture/decisions/ADR-21.md",
+    "sha256": "7765a96175b80dd734b2d771d93a6332a36044314717449d148941e728e4908e",
+    "commit": "b2a05c951245d815ee7f3611ac52c50480585e88",
+    "validThrough": "SEASON_1_END"
+  },
+  "source": {
+    "packageVersion": "BALANCED_2026_09_28_V1",
+    "sourceCommit": "4831f00cb0006141f19d28a1e8b51dd0dbabbefd",
+    "registerCommit": "f6159767e75df1d0d579acc58f5a68a91370feec",
+    "registerManifestSha256": "dddb1085a53bf0879f3db883153e51324cbc90f209820a70b788a8ded5aae2f6",
+    "registerDataSha256": "16dc2c038340fe959727758d2ecca8add768aff7e9d937d8293b2bee480a61ad",
+    "sourceChecksumsSha256": "88dd44478f97d2e8893a4f11b3aaf96e256bdb13248aca0d08f097fabe10d315",
+    "tables": {
+      "countries": {
+        "path": "artifacts/world-balanced-candidate-v1/data/countries.json",
+        "sha256": "5d493e93dfab1425731191ba7491cce47949d176e4769b33fdca48d2d31dba89"
+      },
+      "entities": {
+        "path": "artifacts/world-balanced-candidate-v1/data/entities.json",
+        "sha256": "d53e64a28110ea3615d42be03fc740a2fe72b55e6aeb5d4a584f5d2c117a6593"
+      },
+      "facilities": {
+        "path": "artifacts/world-balanced-candidate-v1/data/facilities.json",
+        "sha256": "049e39330646048b95636d3a075fc1423ee62762999184a2326df161a198b485"
+      },
+      "deposits": {
+        "path": "artifacts/world-balanced-candidate-v1/data/deposits.json",
+        "sha256": "62076847d10529da672de8a97607dd98387be459cf6fd617c24d33f29875f516"
+      },
+      "license-proposals": {
+        "path": "artifacts/world-balanced-candidate-v1/data/license-proposals.json",
+        "sha256": "f9a09308b8fcf10f58bc8484beab78b005fa9ee06e02a895fcd81f885597f323"
+      },
+      "water-allocations": {
+        "path": "artifacts/world-balanced-candidate-v1/data/water-allocations.json",
+        "sha256": "53b4d7cd0425f6a0789cad2e1bcd0800420a5010f38307e895742df1c0567841"
+      },
+      "power": {
+        "path": "artifacts/world-balanced-candidate-v1/data/power.json",
+        "sha256": "81e910b36558260e0372f6b00474147e431ed502387b78bfdcc0d8dd2f26713e"
+      },
+      "employment": {
+        "path": "artifacts/world-balanced-candidate-v1/data/employment.json",
+        "sha256": "f5e5f79d9d0453f291c05840ee468fa71b7e021e29a79766cc75530a1986155f"
+      },
+      "population-services": {
+        "path": "artifacts/world-balanced-candidate-v1/data/population-services.json",
+        "sha256": "86e828a421346aecaa31c95a7805289a022c80df93399545aeea39f6ce361615"
+      }
+    }
+  },
+  "openingLineage": {
+    "parentSeedFingerprint": "sha256:cfc55796562b44bd616f33082cbbafd9dbd43d58733a24ac550339cbc8376274",
+    "originalFilesSha256": {
+      "parent/source-package/incoming-manifest.json": "6f0cc4fe3dfb8a2484a3e01a55b26db91c2bdf6097d1684900222fbaf97a4213",
+      "parent/final-seed.json": "ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f",
+      "child/candidate-seed.json": "835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f",
+      "child/receipts.json": "7d37e721da1021b290d8a1464e4fec096046efe623c2a5d12ee719a28fba5ae6"
+    },
+    "officialLoaderEvidence": "https://github.com/samuelq800/econmind-os-world-simulation/actions/runs/47340285850/job/145066060662",
+    "officialLoaderEvidenceScope": "EXACT_ARCHIVED_SEED_AND_70_RECEIPTS"
+  },
+  "output": {
+    "path": "season1-production-simulation.jsonl",
+    "sha256": "8c2e002caeab7a59c866e653f29be039bbbd78e2b6f9911658db82c9c39c86ee",
+    "bytes": 2255861,
+    "records": 490
+  },
+  "validation": {
+    "status": "PASS",
+    "countryCount": 70,
+    "categoriesPerCountry": 7,
+    "categoryCounts": {
+      "countryAllocationAndSeats": 70,
+      "facilityOperations": 70,
+      "mineralExtraction": 70,
+      "waterRights": 70,
+      "gridAndPower": 70,
+      "employmentAndWages": 70,
+      "publicServiceAssets": 70
+    },
+    "sourceRecordCount": 2652,
+    "historicalPendingPreserved": 490,
+    "failures": []
+  },
+  "release": {
+    "status": "AWAITING_PROTECTED_RELEASE_REVIEW",
+    "targetBinding": null,
+    "approvalReference": null,
+    "importReceipt": null,
+    "independentReadback": null
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@econmind/world-api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node ../../scripts/run-development-service.mjs api",
+    "start": "node ../../scripts/run-development-service.mjs api start",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --pretty false"
+  },
+  "dependencies": {
+    "@econmind/core": "workspace:*",
+    "@econmind/world-worker": "workspace:*",
+    "pg": "8.16.3"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

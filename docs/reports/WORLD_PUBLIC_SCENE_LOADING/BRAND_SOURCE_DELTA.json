@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "BRAND_REVIEWED_SOURCE_DELTA_V1",
+  "nature": "DISPLAY_ONLY_SOURCE_DERIVATION_NOT_SOURCE_ARCHIVE_REPLACEMENT",
+  "baseCommit": "c809a0e2b5ddb54ac577faada9c19f729e4e6a53",
+  "historicalRecordPins": {
+    "docs/reports/brand-shell-20261010/SOURCE.json": "6f18b13680d943d9de02d6d232de5f267629a7791d150a333e208a3ae21872c3",
+    "docs/reports/country-context-20261010/SOURCE.json": "356cf7aabd1e5cd47bfbc60b6b0457c4edbda1c03e0b2f18807841b35b2c0855"
+  },
+  "reason": "Use existing responsive WebP derivatives in the public overview country scene. Preserve the original source URL, archives, geographic rendering and release boundaries.",
+  "rows": [
+    {
+      "sourceRecord": "docs/reports/brand-shell-20261010/SOURCE.json",
+      "path": "apps/world-web/package.json",
+      "before": {
+        "bytes": 828,
+        "sha256": "08df80946a5a66d4e13f768b17aae9da96ff9541054238f409dc235e287e7d6e"
+      },
+      "after": {
+        "bytes": 935,
+        "sha256": "d3d5fa116af1ebd1fda076cc9ec1133579788848dfca2d24a10e72ba403291d0"
+      }
+    },
+    {
+      "sourceRecord": "docs/reports/brand-shell-20261010/SOURCE.json",
+      "path": "apps/world-web/src/world-preview/PublicWorldMap.tsx",
+      "before": {
+        "bytes": 21442,
+        "sha256": "0f84538a738221eef18fd9a280bd970b3520a08cf8d88224c3d4bb0b5d19bdc6"
+      },
+      "after": {
+        "bytes": 24100,
+        "sha256": "3e74eb32aed5bd3675f860356f97e854be1143710928b8653ef8cf0e8d13c369"
+      }
+    },
+    {
+      "sourceRecord": "docs/reports/brand-shell-20261010/SOURCE.json",
+      "path": "apps/world-web/src/world-preview/PublicWorldPreview.tsx",
+      "before": {
+        "bytes": 22218,
+        "sha256": "5a32dead331d43edaaaed0ceaff14d475ddcec49e35792e5276390f5439b3d56"
+      },
+      "after": {
+        "bytes": 23979,
+        "sha256": "71ed51599d34baa23cc427385023a72c393ccb117c899790c3ed9636455d956f"
+      }
+    },
+    {
+      "sourceRecord": "docs/reports/country-context-20261010/SOURCE.json",
+      "path": "apps/world-web/src/map-explorer/WorldExplorer.tsx",
+      "before": {
+        "bytes": 65217,
+        "sha256": "fb6dfba339ab80f4f6196fd59babb36e371164dbea99d9e41878ae2a48a2d68b"
+      },
+      "after": {
+        "bytes": 60343,
+        "sha256": "9777535c28aaeed924966fd73e736980baf9b60ae717045e567daefa101979b8"
+      }
+    },
+    {
+      "sourceRecord": "docs/reports/brand-shell-20261010/SOURCE.json",
+      "path": "apps/world-web/src/world-preview/public-world-preview.css",
+      "before": {
+        "bytes": 20344,
+        "sha256": "1909192284df3cc9cfcc035bf5955776dbc45f4cc77b7d4b8f5ca1d55cfe72f6"
+      },
+      "after": {
+        "bytes": 20611,
+        "sha256": "62dbe4146b3d0a18fa4e1d9c3ef369379397d6800ece03b4db1e2fa5cd0a2df7"
+      }
+    },
+    {
+      "sourceRecord": "docs/reports/country-context-20261010/SOURCE.json",
+      "path": "apps/world-web/public/country-home-surroundings.js",
+      "before": {
+        "bytes": 37307,
+        "sha256": "700c707c7d1a8eabe85504d9ac3592d9c33f65e6049f6bc183c6a2dc990eb60a"
+      },
+      "after": {
+        "bytes": 38333,
+        "sha256": "711f9aa0b0cfd3865b52c4e328357d6412a4cb164bbcaf92c32e857197db4859"
+      }
+    }
+  ],
+  "previousDeltaRecordSha256": "8aa2c7063ba9dd34e15ea48c8ef669e13983454e4869ce444c049700c36d17da"
+}

@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "selectionId": "ECONMIND_S1_AUTHORITATIVE_UI_20260928T134420Z",
+  "siteEntry": "apps/world-web/index.html",
+  "previousCommit": "c423f955bad4888d0e2f5772bdb60ddf94a599d2",
+  "previousEntry": {
+    "bytes": 710,
+    "sha256": "a0ac00ea03b0b16b7a922fe6a88d863b8444875e06dd96c2b6adcf50f8c3b85c"
+  },
+  "navigationCommit": "c0b13dc5a28ba94cb552bc895e5419118712d09f",
+  "publishedEntry": {
+    "bytes": 1735,
+    "sha256": "e8aaa2db0b08e4bf958886ab8e96d79dc5cd8cf9fb3b8cad101bdf6ee60c6962"
+  },
+  "stylesheet": {
+    "path": "apps/world-web/src/world-preview/public-player-links.css",
+    "bytes": 803,
+    "sha256": "a9983e800fa935f8c2edd92223fd3ac23bf4c9a5fb195f36751e82069abe197d"
+  },
+  "restorePreviousEntry": [
+    {
+      "change": "Mount the public navigation stylesheet",
+      "startByte": 322,
+      "endByteExclusive": 402,
+      "previousText": ""
+    },
+    {
+      "change": "Render the two canonical player links",
+      "startByte": 472,
+      "endByteExclusive": 962,
+      "previousText": ""
+    },
+    {
+      "change": "Use the verified My Team fallback when JavaScript is unavailable",
+      "startByte": 988,
+      "endByteExclusive": 1216,
+      "previousText": "    <noscript>\n      查看地图需要启用 JavaScript。仍可直接进入\n      <a href=\"./season1-immersive/?role=finance&amp;country=01#country\"\n        >Season 1 国家操作页面</a\n      >。\n    </noscript>\n"
+    },
+    {
+      "change": "Follow the existing display language preference",
+      "startByte": 1216,
+      "endByteExclusive": 1661,
+      "previousText": ""
+    }
+  ]
+}

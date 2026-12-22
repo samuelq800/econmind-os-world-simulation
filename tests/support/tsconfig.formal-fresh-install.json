@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.h9-recovery.json",
+  "include": [
+    "./formal-fresh-install-native.ts",
+    "./postwar-native-reference-db.ts",
+    "../world-core/postwar-formal-fresh-install-native.test.ts"
+  ]
+}

@@ -1,0 +1,449 @@
+/* EconMind OS visual contract, scoped to the two World entry points.
+ * Source: samuelq800/econmind-os @ 7b4db3b8cbdb1db86288a1172896ac9bb8febaa4.
+ * Extraction ranges and blob identities: docs/reports/world-shared-visual/SOURCE.json.
+ * Paint and typography only: map geometry, scrolling and economic behavior stay owned by World.
+ */
+html:has(#root),
+html:has(body.season1-lobby) {
+  --em-canvas: #06141b;
+  --em-surface: #0c222a;
+  --em-surface-subtle: #102b34;
+  --em-surface-strong: #173b42;
+  --em-ink: #f3f8f6;
+  --em-ink-muted: #b0c5c9;
+  --em-ink-faint: #8daab0;
+  --em-line: #27545c;
+  --em-line-strong: #3a7378;
+  --em-accent: #72ead8;
+  --em-accent-strong: #a2fff0;
+  --em-accent-soft: #163e3e;
+  --em-gold: #f4ce95;
+  --em-on-accent: #05242a;
+  --em-shadow: 0 14px 42px rgba(0, 3, 12, 0.22);
+  --em-font: Arial, Helvetica, sans-serif;
+  --em-heading-font: Georgia, 'Times New Roman', serif;
+  --em-warning: #f0b866;
+  --em-error: #ed8c88;
+  --em-info: #81b2eb;
+}
+
+body .world-explorer,
+body .world-landing,
+body.season1-lobby .country-game,
+body.season1-lobby .journey-scene {
+  font-family: var(--em-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The loading/legacy landing shares the OS canvas, not a separate theme. */
+body .world-landing {
+  background: var(--em-canvas);
+  color: var(--em-ink);
+}
+body .world-landing__panel {
+  background: var(--em-surface);
+  border-color: var(--em-line);
+  box-shadow: var(--em-shadow);
+}
+body .world-landing h1 {
+  font-family: var(--em-heading-font);
+  font-weight: 400;
+}
+body .world-landing__eyebrow {
+  color: var(--em-gold);
+}
+body :is(.world-landing__copy, .world-landing__boundary) {
+  color: var(--em-ink-muted);
+  border-color: var(--em-line);
+}
+body .world-landing__action {
+  background: var(--em-accent);
+  color: var(--em-on-accent);
+}
+body .world-landing__action:hover {
+  background: var(--em-accent-strong);
+}
+body .world-landing__atlas-links a {
+  color: var(--em-accent);
+}
+body .world-landing :focus-visible,
+body .official-source-connection :focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 4px;
+}
+
+body .world-explorer {
+  color: var(--em-ink);
+  background-color: var(--em-canvas);
+}
+body
+  .world-explorer
+  :is(.explorer-topbar, .explorer-sidebar, .explorer-country-drawer) {
+  background-color: var(--em-surface);
+  border-color: var(--em-line);
+}
+body
+  .world-explorer
+  :is(.explorer-brand, .explorer-heading h1, .sidebar-title h2) {
+  font-family: var(--em-heading-font);
+  color: var(--em-gold);
+}
+body .world-explorer :is(.old-atlas, .explorer-topbar button) {
+  color: var(--em-ink-muted);
+}
+body
+  .world-explorer
+  :is(
+    .explorer-controls button,
+    .explorer-layer-controls select,
+    .explorer-country-drawer input
+  ) {
+  background-color: var(--em-surface-subtle);
+  border-color: var(--em-line-strong);
+  color: var(--em-ink);
+}
+body .world-explorer .explorer-primary {
+  background-color: var(--em-accent);
+  color: var(--em-on-accent);
+}
+body
+  .world-explorer
+  :is(.explorer-primary:hover, .explorer-country-drawer section button:hover) {
+  background-color: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+}
+
+/* National map controls retain the source's light contract for readability over art. */
+body.season1-lobby .country-game {
+  --em-light-surface: #f0f4f1;
+  --em-light-subtle: #d8e5e1;
+  --em-light-ink: #102d32;
+  --em-light-muted: #48686d;
+  --em-light-line: #c5dad6;
+  --em-light-accent: #087060;
+  --em-light-gold: #84612b;
+  color: var(--em-light-ink);
+}
+body.season1-lobby .country-game :is(h1, h2, h3) {
+  font-family: var(--em-heading-font);
+}
+/* These fitted HUD/readout panels keep the selected UI's type metrics. */
+body.season1-lobby .country-game :is(.national-hud, .national-play) {
+  font-family: var(--ornate-serif);
+}
+body.season1-lobby .country-game .national-play h2 {
+  font-family: inherit;
+}
+/* Narrow country pages flow around the scene: retain their source type metrics
+ * so the scene, site anchors and readout stay at exactly the same coordinates.
+ */
+@media (max-width: 1000px) {
+  body.season1-lobby .country-game,
+  body.season1-lobby .country-game :is(h1, h2, h3) {
+    font-family: var(--ornate-serif);
+  }
+}
+body.season1-lobby
+  .country-game
+  :is(
+    .national-identity,
+    .national-atlas,
+    .national-resources,
+    .national-card,
+    .national-drawer,
+    .national-site-list button
+  ) {
+  background: var(--em-light-surface);
+  border-color: var(--em-light-line);
+  color: var(--em-light-ink);
+  box-shadow: var(--em-shadow);
+}
+body.season1-lobby
+  .country-game
+  :is(.national-card p, .national-resources small) {
+  color: var(--em-light-muted);
+}
+body.season1-lobby
+  .country-game
+  :is(.national-card > small, .national-identity small) {
+  color: var(--em-light-gold);
+}
+
+/* National controls: same source light surfaces and mint actions as OS.
+ * The role picker has inline paint from the archived UI; override paint only.
+ */
+body.season1-lobby .country-game [data-country-role-switch] {
+  background: var(--em-light-surface) !important;
+  border-color: var(--em-light-line) !important;
+  color: var(--em-light-ink) !important;
+  font-family: var(--em-font) !important;
+}
+body.season1-lobby .country-game .national-identity label {
+  color: var(--em-light-muted);
+}
+body.season1-lobby
+  .country-game
+  :is(.national-tokens button, .national-slider button) {
+  background: var(--em-accent-soft);
+  border-color: var(--em-accent);
+  color: var(--em-accent-strong);
+  box-shadow: var(--em-shadow);
+}
+body.season1-lobby .country-game .national-tokens button:hover {
+  background: var(--em-surface-strong);
+}
+body.season1-lobby .country-game .national-building :is(span, strong) {
+  background: var(--em-light-surface);
+  border-color: var(--em-light-line);
+  color: var(--em-light-ink);
+  box-shadow: var(--em-shadow);
+}
+body.season1-lobby .country-game .national-destination {
+  background: var(--em-surface-subtle);
+  border-color: var(--em-line-strong);
+  color: var(--em-ink);
+  box-shadow: var(--em-shadow);
+}
+body.season1-lobby
+  .country-game
+  :is(.national-destination > span, .national-mission > small) {
+  color: var(--em-gold);
+}
+body.season1-lobby .country-game .national-mission {
+  border-color: var(--em-gold);
+  color: var(--em-ink);
+}
+body.season1-lobby .country-game .national-mission p,
+body.season1-lobby .country-game .national-mission > span {
+  color: var(--em-ink-muted);
+}
+body.season1-lobby .country-game .national-site-pins button {
+  background: var(--em-surface-subtle);
+  border-color: var(--em-line-strong);
+  color: var(--em-ink);
+}
+body.season1-lobby .country-game .national-site-pins button.selected {
+  background: var(--em-accent);
+  border-color: var(--em-accent-strong);
+  color: var(--em-on-accent);
+}
+body.season1-lobby .country-game :is(.national-drawer-head, .national-record) {
+  border-color: var(--em-light-line);
+}
+body.season1-lobby
+  .country-game
+  :is(
+    .national-drawer-note,
+    .national-record small,
+    .national-site-list small
+  ) {
+  color: var(--em-light-muted);
+}
+body.season1-lobby .country-game .national-drawer-head button {
+  background: var(--em-light-accent);
+  color: var(--em-light-surface);
+}
+body.season1-lobby .country-game .national-site-list button:hover {
+  background: var(--em-light-subtle);
+  border-color: var(--em-light-accent);
+}
+body.season1-lobby .country-game dialog.national-drawer {
+  background: var(--em-light-surface);
+  color: var(--em-light-ink);
+  border-color: var(--em-light-line);
+}
+body.season1-lobby .country-game dialog::backdrop {
+  background: rgb(0 3 12 / 60%);
+}
+body.season1-lobby .country-game .national-drawer [role='status'] {
+  color: var(--em-light-gold);
+}
+body.season1-lobby .country-game .national-time :is(small, strong),
+body.season1-lobby .country-game .national-world-status :is(strong, small) {
+  color: var(--em-gold);
+}
+body.season1-lobby
+  .country-game
+  :is(.national-time, .national-play, .national-world-status) {
+  background: var(--em-surface);
+  border-color: var(--em-line-strong);
+  color: var(--em-ink);
+  box-shadow: var(--em-shadow);
+}
+body.season1-lobby
+  .country-game
+  :is(
+    .national-time span,
+    .national-reading small,
+    .national-lesson,
+    .national-save-status
+  ) {
+  color: var(--em-ink-muted);
+}
+body.season1-lobby .country-game .national-play-heading {
+  color: var(--em-gold);
+}
+body.season1-lobby
+  .country-game
+  :is(.national-confirm, .national-tokens button.allocated) {
+  background: var(--em-accent);
+  border-color: var(--em-accent-strong);
+  color: var(--em-on-accent);
+  box-shadow: var(--em-shadow);
+}
+body.season1-lobby
+  .country-game
+  :is(.national-confirm:hover, .national-tokens button.allocated:hover) {
+  background: var(--em-accent-strong);
+}
+body.season1-lobby
+  .country-game
+  :is(.national-play-heading button, .national-tools button) {
+  background-color: var(--em-surface-subtle);
+  border-color: var(--em-line-strong);
+  color: var(--em-ink);
+}
+
+body.season1-lobby .journey-scene {
+  --ink: var(--em-ink);
+  --muted: var(--em-ink-muted);
+  --brass: var(--em-accent);
+}
+body.season1-lobby
+  .journey-scene
+  :is(
+    .journey-header,
+    .office-navigation,
+    .journey-choice,
+    .office-modules button
+  ) {
+  background: var(--em-surface);
+  border-color: var(--em-line);
+  color: var(--em-ink);
+}
+body.season1-lobby
+  .journey-scene
+  :is(.journey-eyebrow, .choice-ordinal, .office-navigation small) {
+  color: var(--em-gold);
+}
+body.season1-lobby
+  .journey-scene
+  :is(
+    .office-modules small,
+    .office-modules i,
+    .journey-status,
+    .journey-intro > p
+  ) {
+  color: var(--em-ink-muted);
+}
+body.season1-lobby .journey-scene .office-navigation button {
+  color: var(--em-ink-muted);
+  border-color: var(--em-line);
+}
+body.season1-lobby
+  .journey-scene
+  :is(
+    .office-navigation button.selected,
+    .office-navigation button:hover,
+    .office-modules button:hover
+  ) {
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+  border-color: var(--em-line-strong);
+}
+body.season1-lobby .journey-scene .journey-button {
+  background: var(--em-accent);
+  color: var(--em-on-accent) !important;
+  border-color: var(--em-accent-strong);
+  box-shadow: var(--em-shadow);
+}
+body.season1-lobby .journey-scene .journey-button.secondary {
+  background: var(--em-surface-subtle);
+  color: var(--em-ink) !important;
+  border-color: var(--em-line-strong);
+}
+body.season1-lobby
+  .journey-scene
+  :is(.journey-choice, .decision-object, .office-modules button) {
+  border-color: var(--em-line-strong);
+  box-shadow: var(--em-shadow);
+}
+body.season1-lobby .journey-scene :is(h1, h2) {
+  font-family: var(--em-heading-font);
+}
+body.season1-lobby
+  :is(.journey-scene, .country-game)
+  :is(input, select, textarea) {
+  accent-color: var(--em-accent);
+}
+
+/* Existing editors and result tables inherit source surface semantics.
+ * This cannot open a guarded module or alter a validation/receipt message.
+ */
+body.season1-lobby :is(.editor, .field) {
+  background: #f0f4f1;
+  border-color: #c5dad6;
+  color: #102d32;
+  font-family: var(--em-font);
+}
+body.season1-lobby .field input:not([type='range']):not([type='checkbox']),
+body.season1-lobby .field select,
+body.season1-lobby .field textarea {
+  background: #fff;
+  border-color: #9ebeb8;
+  color: #102d32;
+}
+body.season1-lobby .field :is(.source, summary) {
+  color: #48686d;
+}
+body.season1-lobby .editor-tabs button {
+  background: #d8e5e1;
+  color: #102d32;
+}
+body.season1-lobby .editor-tabs button.active {
+  background: #087060;
+  color: #fff;
+}
+body.season1-lobby :is(.editor, .national-drawer) :is(th, td) {
+  border-color: #c5dad6;
+}
+body.season1-lobby #toast {
+  background: var(--em-surface);
+  border-color: var(--em-line-strong);
+  color: var(--em-ink);
+  box-shadow: var(--em-shadow);
+}
+
+/* Include selects, ranges and the keyboard-operable map viewport. */
+body .world-explorer :focus-visible,
+body.season1-lobby :focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 4px;
+}
+body.season1-lobby
+  .country-game
+  :is(
+    .national-identity,
+    .national-atlas,
+    .national-resources,
+    .national-card,
+    .national-drawer
+  )
+  :focus-visible,
+body.season1-lobby
+  .country-game
+  :is(.national-atlas, .national-card):focus-visible {
+  outline-color: var(--em-light-accent);
+}
+body .world-explorer ::selection,
+body.season1-lobby ::selection {
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+}
+@media (prefers-reduced-motion: reduce) {
+  body .world-explorer *,
+  body.season1-lobby * {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}

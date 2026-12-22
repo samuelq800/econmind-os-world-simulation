@@ -1,0 +1,133 @@
+name: V09 PostgreSQL candidate
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/world-core-v09
+      - codex/v09-recovery-preparation
+      - codex/v10-1-implementation
+      - codex/v09-v10-composite
+  pull_request:
+    paths:
+      - .github/workflows/**
+      - docs/governance/forward-corrections/**
+      - database/migrations/**
+      - package.json
+      - pnpm-lock.yaml
+      - scripts/v09-postgres-test-environment.mjs
+      - tools/verify-forward-correction-review.mjs
+      - tests/world-core/world-writer-lease-postgres.test.ts
+      - tests/world-core/v09-atomic-recovery-postgres.test.ts
+      - tests/world-core/v10.4-local-acceptance.test.ts
+
+permissions:
+  contents: read
+
+jobs:
+  real-postgres-v09-1:
+    name: Disposable PostgreSQL V09/V10 evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: econmind_v09
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd "pg_isready -U postgres -d econmind_v09"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 5432:5432
+    env:
+      ECONMIND_ENV: ci
+      V09_TEST_DATABASE_FINGERPRINT: world-v2-v09-test-ci
+      V09_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/econmind_v09
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm migration:validate
+      - name: Run marked disposable fault evidence
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          V09_DISPOSABLE_EVIDENCE_CONFIRMATION: EXECUTE_DISPOSABLE_V09_POSTGRES_EVIDENCE
+          V09_DISPOSABLE_EVIDENCE_OUTPUT: ${{ runner.temp }}/v09-disposable-evidence.json
+        run: pnpm test:v09:disposable-evidence
+      - run: pnpm test:v09:postgres
+      - run: pnpm --filter @econmind/core build
+      - run: pnpm --filter @econmind/world-worker build
+      - run: pnpm exec vitest run tests/world-core/v09-commit-authorization-cutoff.test.ts
+      - run: pnpm exec vitest run tests/world-core/v09-atomic-recovery-postgres.test.ts
+      - run: pnpm test:v10.4:postgres
+      - run: pnpm exec vitest run tests/world-core/v09-world-recovery-preparation.test.ts
+      - name: Upload marked disposable evidence
+        if: always() && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: v09-disposable-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/v09-disposable-evidence.json
+          if-no-files-found: error
+
+  official-pnpm-check:
+    name: Isolated official pnpm check
+    runs-on: macos-latest
+    # Full serial check plus startup regression exceeds 60m on hosted macOS.
+    # Match official-and-native-postgres; retain every check and test limit.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify allowlisted non-sensitive check diagnostics
+        run: node --test tests/test-summarize-official-check-log.mjs
+      - name: Regress startup and bounded prefix checks on this runner
+        run: |
+          pnpm run pretest
+          pnpm exec vitest run tests/foundation/bootstrap-http-probe.test.ts tests/foundation/process-ownership-watch.test.ts tests/foundation/bootstrap-lifecycle.test.ts tests/foundation/public-runtime-lifecycle.test.ts tests/world-core/postwar-bounded-prefix-pages.test.ts
+      - name: Run unmodified official pnpm check
+        # Never upload raw checks, even for V09-only, Office-only or unknown diffs.
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          exec 2>/dev/null
+          scratch=
+          finish() {
+            rc=$?
+            trap - EXIT INT TERM
+            if (( rc != 0 )) && [[ -n "$scratch" && -f "$scratch/output.log" ]]; then
+              node scripts/summarize-official-check-log.mjs "$scratch/output.log" || :
+            fi
+            if [[ -n "$scratch" ]] && ! rm -rf -- "$scratch" && (( rc == 0 )); then rc=1; fi
+            printf 'stage=official-pnpm-check exit=%d\n' "$rc"
+            exit "$rc"
+          }
+          trap finish EXIT
+          scratch=$(mktemp -d "${RUNNER_TEMP:?}/official-pnpm-check.XXXXXXXX")
+          unset GITHUB_STEP_SUMMARY GITHUB_OUTPUT GITHUB_ENV GITHUB_PATH GITHUB_STATE
+          pnpm check > "$scratch/output.log" 2>&1 &
+          child=$!
+          trap 'kill -TERM "$child" || :; exit 130' INT
+          trap 'kill -TERM "$child" || :; exit 143' TERM
+          wait "$child"
+          trap - INT TERM
