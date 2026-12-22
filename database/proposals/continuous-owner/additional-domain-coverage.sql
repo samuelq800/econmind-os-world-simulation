@@ -108,7 +108,7 @@ begin
   or to_regprocedure('world_v2.read_continuous_additional_due_source(text,text,bigint,text)') is null
   or to_regprocedure('world_v2.read_postwar_industry_wage_publication(text,text,text,text)') is null
   or owner_proc is null
-  or not exists(select 1 from pg_proc p where p.oid=owner_proc::oid and p.prosecdef and p.proowner='world_v2_industry_source_owner'::regrole)
+  or not exists(select 1 from pg_proc p where p.oid=owner_proc::oid and p.prosecdef and p.proowner=to_regrole('world_v2_industry_source_owner'))
   or not has_function_privilege('postgres',owner_proc::oid,'EXECUTE')
   or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x where p.oid=owner_proc::oid and x.grantee=0)
   or not exists(select 1 from pg_trigger g where g.tgrelid=to_regclass('world_v2.command_receipt') and g.tgname='capture_continuous_immediate_schedule'

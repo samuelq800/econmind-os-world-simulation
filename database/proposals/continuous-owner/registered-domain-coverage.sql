@@ -63,7 +63,7 @@ begin
   or has_schema_privilege(t.worker_oid,'world_v2','CREATE') or has_schema_privilege(b.publisher_oid,'world_v2','CREATE')
   then return false;end if;
  grant_proc:=to_regprocedure('world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text)');
- if grant_proc is null or not exists(select 1 from pg_proc where oid=grant_proc::oid and prosecdef and proowner='world_v2_industry_source_owner'::regrole)
+ if grant_proc is null or not exists(select 1 from pg_proc where oid=grant_proc::oid and prosecdef and proowner=to_regrole('world_v2_industry_source_owner'))
   or b.publisher_sql_sha256<>encode(sha256(convert_to(pg_get_functiondef(grant_proc::oid),'UTF8')),'hex')
   or not has_function_privilege(pub_role,grant_proc::oid,'EXECUTE')
   or has_function_privilege(t.worker_oid,grant_proc::oid,'EXECUTE')
@@ -79,7 +79,7 @@ begin
  into source_count,actual_scope from private.season1_continuous_industry_work_scope where world_id=p_world;
  if source_count<>b.count_sources or actual_scope is distinct from b.source_scope_sha256 then return false;end if;
  owner_proc:=to_regprocedure('world_v2.read_continuous_industry_source_digest(text,text,text,text)');
- if owner_proc is null or not exists(select 1 from pg_proc p where p.oid=owner_proc::oid and p.prosecdef and p.proowner='world_v2_industry_source_owner'::regrole)
+ if owner_proc is null or not exists(select 1 from pg_proc p where p.oid=owner_proc::oid and p.prosecdef and p.proowner=to_regrole('world_v2_industry_source_owner'))
   or not has_function_privilege('postgres',owner_proc::oid,'EXECUTE') or has_function_privilege(t.worker_oid,owner_proc::oid,'EXECUTE')
   or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x where p.oid=owner_proc::oid and x.grantee=0)
   or to_regclass('world_v2.postwar_source_revocation_fence') is null then return false;end if;
