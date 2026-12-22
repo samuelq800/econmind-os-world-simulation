@@ -1,9 +1,0 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "types": ["node"],
-    "lib": ["ES2024", "DOM"],
-    "skipLibCheck": false
-  },
-  "include": ["../world-core/official-opening-candidate-composition.test.ts"]
-}

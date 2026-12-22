@@ -1,9 +1,0 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
-    "types": ["node"]
-  },
-  "include": ["../../scripts/production-posting-release-policy.mjs"]
-}
