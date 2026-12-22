@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { parseWorldWriterLease, type WorldWriterLease } from '@econmind/core';
 import type { RegisteredResidentHost } from './registered-resident-entry.js';
 import type { RegisteredPreopenLease } from './registered-resident-consumer.js';
+import { bindContinuousRunningLease } from './registered-continuous-lease-postgres.js';
 
 type Control = RegisteredResidentHost['control'];
 type Options = Pick<
@@ -53,6 +54,7 @@ export async function connectPreopenPostgres(options: Options) {
   const sessions = [writer, fact, state];
   let closing: Promise<void> | undefined;
   let stopped = false;
+  let runningBound=false;
   let writing = false;
   let confirmed: WorldWriterLease | null = null;
   let confirmedUntil = 0;
@@ -199,7 +201,8 @@ export async function connectPreopenPostgres(options: Options) {
         JSON.stringify(f.lease) !== JSON.stringify(s.lease)
       )
         throw Error('PREOPEN_RECOVERY_REQUIRED');
-      const remaining = Date.parse(f.lease.expiresAtReal) - Date.parse(s.observedAtReal);
+      const remaining =
+        Date.parse(f.lease.expiresAtReal) - Date.parse(s.observedAtReal);
       if (!(remaining > 0)) throw Error('PREOPEN_RECOVERY_REQUIRED');
       confirmed = f.lease;
       confirmedUntil = performance.now() + Math.min(checkInMs, remaining);
@@ -239,7 +242,22 @@ export async function connectPreopenPostgres(options: Options) {
         };
       }),
     );
-    return { writerSession, control, preopenLease, isReady: () => !stopped && confirmed !== null && performance.now() < confirmedUntil };
+    return {
+      writerSession,
+      control,
+      preopenLease,
+      /** In-process trusted caller only: bind the same three opened clients.
+       * The actual continuous ticket must pin this original writer identity. */
+      async bindRunningLease(continuousRegistrationRef:string){
+        if(stopped||runningBound||continuousRegistrationRef===registrationRef)
+          throw Error('PREOPEN_CONTINUOUS_BINDING_CONFLICT');
+        runningBound=true;
+        try{return await bindContinuousRunningLease({writer,fact,state,worldId,workerId,registrationRef:continuousRegistrationRef,preopenWriterSession:writerSession});}
+        catch(e){await drain();throw e;}
+      },
+      isReady: () =>
+        !stopped && confirmed !== null && performance.now() < confirmedUntil,
+    };
   } catch (error) {
     await drain();
     throw error;
