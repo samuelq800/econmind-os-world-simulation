@@ -9,39 +9,50 @@ import assert from "node:assert/strict";
 const w = new URL(".", import.meta.url);
 const read = (p) => readFileSync(new URL(p, w), "utf8");
 const sha = (s) => createHash("sha256").update(s).digest("hex");
+const externalFixture = process.env.ECONMIND_PROJECTION_TEST_DOCKER === "1";
 const bin = process.env.ECONMIND_PROJECTION_TEST_PG_BIN;
-assert(bin && isAbsolute(bin), "explicit local PG17 binary directory required");
-assert.match(
-  execFileSync(join(bin, "postgres"), ["--version"], { encoding: "utf8" }),
-  /\b17\./u,
-);
-const dir = mkdtempSync(join(tmpdir(), "econmind-projection-test-only-"));
-const data = join(dir, "data");
 const port = Number(process.env.ECONMIND_PROJECTION_TEST_PG_PORT ?? 58436);
 assert(Number.isSafeInteger(port) && port >= 1024 && port <= 65535);
+const dir = externalFixture
+  ? null
+  : mkdtempSync(join(tmpdir(), "econmind-projection-test-only-"));
+const data = dir ? join(dir, "data") : null;
 const exec = (name, args) =>
   execFileSync(join(bin, name), args, { encoding: "utf8", timeout: 90000 });
-exec("initdb", [
-  "-D",
-  data,
-  "-A",
-  "trust",
-  "--no-locale",
-  "-E",
-  "UTF8",
-  "-U",
-  "supabase_admin",
-]);
-exec("pg_ctl", [
-  "-D",
-  data,
-  "-l",
-  join(dir, "postgres.log"),
-  "-o",
-  `-p ${port} -h 127.0.0.1 -k '' -c shared_buffers=64MB -c max_connections=15`,
-  "-w",
-  "start",
-]);
+if (externalFixture) {
+  assert.equal(port, 58436);
+  assert.equal(bin, undefined);
+} else {
+  assert(
+    bin && isAbsolute(bin),
+    "explicit local PG17 binary directory required",
+  );
+  assert.match(
+    execFileSync(join(bin, "postgres"), ["--version"], { encoding: "utf8" }),
+    /\b17\./u,
+  );
+  exec("initdb", [
+    "-D",
+    data,
+    "-A",
+    "trust",
+    "--no-locale",
+    "-E",
+    "UTF8",
+    "-U",
+    "supabase_admin",
+  ]);
+  exec("pg_ctl", [
+    "-D",
+    data,
+    "-l",
+    join(dir, "postgres.log"),
+    "-o",
+    `-p ${port} -h 127.0.0.1 -k '' -c shared_buffers=64MB -c max_connections=15`,
+    "-w",
+    "start",
+  ]);
+}
 const bootstrap = new pg.Client({
   host: "127.0.0.1",
   port,
@@ -521,14 +532,26 @@ async function snapshot() {
 }
 try {
   await bootstrap.connect();
+  if (externalFixture) {
+    const result = (
+      await bootstrap.query(
+        "select current_setting('cluster_name') cluster,host(inet_server_addr()) host,version() v,current_user u",
+      )
+    ).rows[0];
+    assert.equal(result.cluster, "econmind_projection_disposable");
+    assert.equal(result.host, "127.0.0.1");
+    assert.equal(result.u, "supabase_admin");
+    assert.match(result.v, /PostgreSQL 17\./);
+  }
   await bootstrap.query(
     "create role postgres login superuser createrole bypassrls noinherit;alter database postgres owner to postgres",
   );
   await client.connect();
-  assert.equal(
-    resolve((await q("show data_directory")).rows[0].data_directory),
-    resolve(data),
-  );
+  if (!externalFixture)
+    assert.equal(
+      resolve((await q("show data_directory")).rows[0].data_directory),
+      resolve(data),
+    );
   await setup();
   await q("begin");
   await seed("INLINE");
@@ -741,5 +764,6 @@ try {
 } finally {
   await client.end().catch(() => {});
   await bootstrap.end().catch(() => {});
-  exec("pg_ctl", ["-D", data, "-m", "fast", "-w", "stop"]);
+  if (!externalFixture)
+    exec("pg_ctl", ["-D", data, "-m", "fast", "-w", "stop"]);
 }

@@ -26,16 +26,19 @@ jobs:
         with:
           node-version: 24.20.0
       - run: pnpm install --frozen-lockfile
-      - name: Locate or install PostgreSQL 17
+      - name: Native non-superuser projection and immutable owner graph
         shell: bash
         run: |
           set -euo pipefail
-          if [[ ! -x /usr/lib/postgresql/17/bin/postgres ]]; then
-            sudo apt-get update -q
-            sudo apt-get install -y -q postgresql-17
-          fi
-          /usr/lib/postgresql/17/bin/postgres --version
-      - name: Native non-superuser projection and immutable owner graph
-        env:
-          ECONMIND_PROJECTION_TEST_PG_BIN: /usr/lib/postgresql/17/bin
-        run: node tests/support/chunked-opening-office-projection-native.mjs
+          container=projection-owner-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_USER=supabase_admin -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=trust --auth-local=trust --no-locale' postgres:17 \
+            -c cluster_name=econmind_projection_disposable \
+            -c listen_addresses=127.0.0.1 -p 58436
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 58436 -U supabase_admin >/dev/null; then break; fi
+            sleep 1
+          done
+          ECONMIND_PROJECTION_TEST_DOCKER=1 ECONMIND_PROJECTION_TEST_PG_PORT=58436 node tests/support/chunked-opening-office-projection-native.mjs
