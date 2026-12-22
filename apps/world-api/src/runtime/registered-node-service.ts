@@ -1,10 +1,12 @@
 import { loadPostwarIndustryRuntimeSourceContext } from '@econmind/world-worker/postwar-industry-runtime-source';
 /** Fixed deployment assembly. Credentials are platform environment bindings;
  * the configuration file contains only reviewed identities and immutable pins. */
+import { restoreSimulationSchedulerState } from '@econmind/core';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
+import { readSeason1AdminLaunchConfiguration } from '../integration/season1-admin-launch-route.js';
 import { readSeason1NodeRoutes } from '../integration/season1-registered-navigation.js';
 import {
   createPostwarSocialRuntimeConnection,
@@ -50,6 +52,9 @@ export async function startConfiguredRegisteredNodeService(input: {
   if (input.environment.ECONMIND_ENV !== c.environment)
     throw Error('NODE_EXACT_ENVIRONMENT_REQUIRED');
   const season1 = readSeason1NodeRoutes(input.environment);
+  const season1AdminLaunch = readSeason1AdminLaunchConfiguration(
+    input.environment,
+  );
   const urls = registeredNodeDatabaseUrls(input.environment, {
     industryPublisher: c.install?.industry === true,
   });
@@ -169,6 +174,7 @@ export async function startConfiguredRegisteredNodeService(input: {
       workerId: c.workerId,
       registrationRef: c.executionRegistrationRef,
     });
+    const clockSource = source.database;
     const actorResolver = createPostgresWorldActorResolver({
       pool: pools.read,
       worldId: seed.worldId,
@@ -254,11 +260,47 @@ export async function startConfiguredRegisteredNodeService(input: {
     proofExposedToOwner = rentSource !== undefined;
     node = await startRegisteredPostwarOfficeNodeBootstrap({
       binding,
+      ...(season1AdminLaunch
+        ? {
+            season1ClockReadback: async () =>
+              clockSource.transaction(async (tx) => {
+                const found = await tx.query<{
+                  scheduler_bytes: string;
+                  scheduler_sha256: string;
+                  anchor_real: string;
+                  receipt_id: string;
+                  receipt_sha256: string;
+                }>('select * from world_v2.read_season1_runtime_clock($1,$2)', [
+                  seed.worldId,
+                  c.executionRegistrationRef,
+                ]);
+                if (found.rows.length === 0) return null;
+                if (found.rows.length !== 1)
+                  throw Error('SEASON1_CLOCK_RECEIPT_CARDINALITY');
+                const row = found.rows[0]!;
+                if (
+                  createHash('sha256')
+                    .update(row.scheduler_bytes)
+                    .digest('hex') !== row.scheduler_sha256 ||
+                  restoreSimulationSchedulerState(row.scheduler_bytes)
+                    .seasonStatus !== 'RUNNING' ||
+                  !/^[a-f0-9]{64}$/u.test(row.receipt_sha256)
+                )
+                  throw Error('SEASON1_CLOCK_ORIGINAL_INVALID');
+                return {
+                  id: row.receipt_id,
+                  sha256: row.receipt_sha256,
+                  committedAt: row.anchor_real,
+                };
+              }),
+          }
+        : {}),
       ...(input.commandRecoveryRequired
         ? { commandRecoveryRequired: input.commandRecoveryRequired }
         : {}),
       api: {
         ...season1,
+        ...(season1AdminLaunch ? { season1AdminLaunch } : {}),
         environment: c.environment,
         host: '0.0.0.0',
         port: c.port,
