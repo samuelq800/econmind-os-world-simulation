@@ -77,6 +77,7 @@ export async function createPinnedRegisteredWorker(
       };
       return new Proxy(client,{
         get(target,key){
+          if(key==='then')return undefined; // Promise resolution is not a client method.
           if(key==='release')return release;
           if(key==='query')return (...args:unknown[])=>{
             if(returned||retired)throw Error('CONTINUOUS_PINNED_WORKER_BORROW_RETIRED');
@@ -101,8 +102,8 @@ export async function createPinnedRegisteredWorker(
     }
     function close():Promise<void>{
       if(!closing){
-        retired=true;
-        closing=(async()=>{await tail;releasePhysical();await physical.end();})();
+        // Stop new borrows, but let the active transaction commit/rollback.
+        closing=(async()=>{await tail;retired=true;releasePhysical();await physical.end();})();
       }
       return closing;
     }
