@@ -51,9 +51,10 @@ create function private.continuous_industry_due_source(text,jsonb) returns jsonb
  await db.query("insert into private.season1_runtime_clock_head values($1,'START_1',1,'2026-01-01T00:00:00Z',1000,$2,$3,$4)",[world,raw,sha(raw),'e'.repeat(64)]);
  await db.query("insert into world_v2.social_operating_match_publisher values($1,'COUNTRY_01','GRANT_1','REG_1','SOCIAL_JOB_MATCH_RULE_V1')",[world]);
  const plan=async (id,sim) => {
-   await db.query("insert into world_v2.command_submission values($1,$2,$3,'CORE_SOCIAL_EMPLOYMENT_SERVICE_PLAN_V1','SOCIAL','COUNTRY_01','{\"dueDayIndex\":\"0\"}',$4,$2)",[world,id,fp,sim]);
+   const planFp=id==='PLAN_B'?fp:'sha256:'+sha(id);
+   await db.query("insert into world_v2.command_submission values($1,$2,$3,'CORE_SOCIAL_EMPLOYMENT_SERVICE_PLAN_V1','SOCIAL','COUNTRY_01','{\"dueDayIndex\":\"0\"}',$4,$2)",[world,id,planFp,sim]);
    await db.query("insert into world_v2.authoritative_event(world_id,event_id,world_version,causation_command_id,event_type,sim_time) values($1,$2,1,$3,'SOCIAL_EMPLOYMENT_SERVICE_PLANNED_V1',$4)",[world,id+'_EVENT',id,sim]);
-   return db.query("insert into world_v2.command_receipt values($1,$2,$3,'COMMITTED',1,$4::jsonb)",[world,id,fp,JSON.stringify([id+'_EVENT'])]);
+   return db.query("insert into world_v2.command_receipt values($1,$2,$3,'COMMITTED',1,$4::jsonb)",[world,id,planFp,JSON.stringify([id+'_EVENT'])]);
  };
  const register=async (rev,fact) => (await first("select world_v2.register_next_continuous_industry_schedule($1,'REG_FIXTURE',$2,$3) r",[world,rev,fact])).r;
  await assert.rejects(plan('PLAN_LATE',999),/CONTINUOUS_IMMEDIATE_SCHEDULE_LATE_OR_ORIGINAL_MISSING/);
