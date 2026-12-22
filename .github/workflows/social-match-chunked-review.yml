@@ -1,0 +1,64 @@
+name: Social match CHUNKED source review (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/social-match-chunked-review.yml'
+      - 'database/proposals/social-operating-match-publisher.sql'
+      - 'database/proposals/helpers/render-social-match-registration-chunked.mjs'
+      - 'config/postwar-genesis/social-match-day-zero-chunked-pins.v1.json'
+      - 'tests/support/derive-social-match-chunked.mjs'
+      - 'database/proposals/postwar-finance-social-source-publication.sql'
+      - 'database/proposals/postwar-finance-social-chunked-opening-header.sql'
+      - 'database/proposals/helpers/render-postwar-finance-social-chunked.mjs'
+      - 'database/proposals/postwar-social-startup-seed-header.sql'
+      - 'database/proposals/social-operating-custody.sql'
+      - 'database/proposals/helpers/render-postwar-social-startup-chunked.mjs'
+      - 'tests/support/derive-finance-social-chunked-publications.mjs'
+      - 'tests/support/social-match-chunked-pg17.mjs'
+permissions:
+  contents: read
+jobs:
+  native-social-match:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @econmind/core build
+      - name: Verify actual A release and all 70 pinned country originals
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 'https://github.com/samuelq800/econmind-os-world-simulation/releases/download/archive-season1-opening-20261204/EconMind-World-Season1-Opening-20261204.zip' -o "$RUNNER_TEMP/finance-social-opening.zip"
+          echo "2101f72431484957742d087070dd434b8c78c09ff994e723ca7e61e6ec52ad72  $RUNNER_TEMP/finance-social-opening.zip" | sha256sum -c
+          unzip -p "$RUNNER_TEMP/finance-social-opening.zip" child/candidate-seed.json > "$RUNNER_TEMP/finance-social-child.json"
+          FIN_SOC_FIXTURE_CHILD_SEED="$RUNNER_TEMP/finance-social-child.json" FIN_SOC_FIXTURE_COUNTRY_FILE="$RUNNER_TEMP/finance-social-countries.json" NODE_OPTIONS=--max-old-space-size=3072 node tests/support/derive-finance-social-chunked-publications.mjs
+          SOCIAL_MATCH_FIXTURE_SEED="$RUNNER_TEMP/finance-social-child.json" NODE_OPTIONS=--max-old-space-size=3072 node tests/support/derive-social-match-chunked.mjs
+      - name: Native original Social day-zero match registrar
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=social-match-chunked-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres \
+            -e POSTGRES_PASSWORD=disposable-finance-social-fixture \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_social_match_chunked_disposable \
+            -c listen_addresses=127.0.0.1 -p 55500
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55500 -U supabase_admin; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55500 FIN_SOC_FIXTURE_COUNTRY_FILE="$RUNNER_TEMP/finance-social-countries.json" node tests/support/social-match-chunked-pg17.mjs

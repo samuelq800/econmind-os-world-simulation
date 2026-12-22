@@ -1,0 +1,58 @@
+name: Chunked legacy Finance policy strict review (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/chunked-legacy-finance-policy-strict.yml'
+      - 'database/proposals/helpers/render-legacy-chunked-adapters.mjs'
+      - 'database/proposals/helpers/derive-opening-compact-indexes.mjs'
+      - 'database/proposals/chunked-source-consumer/legacy-index-readers.sql'
+      - 'database/proposals/chunked-source-consumer/legacy-publication-guard.sql'
+      - 'database/proposals/finance-budget-custody.sql'
+      - 'tests/support/legacy-finance-policy-strict-pg17.mjs'
+permissions:
+  contents: read
+jobs:
+  native-strict-finance-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile
+      - name: Verify exact original opening data and previous adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 'https://github.com/samuelq800/econmind-os-world-simulation/releases/download/archive-season1-opening-20261204/EconMind-World-Season1-Opening-20261204.zip' -o "$RUNNER_TEMP/strict-policy-opening.zip"
+          echo "2101f72431484957742d087070dd434b8c78c09ff994e723ca7e61e6ec52ad72  $RUNNER_TEMP/strict-policy-opening.zip" | sha256sum -c
+          unzip -p "$RUNNER_TEMP/strict-policy-opening.zip" child/candidate-seed.json > "$RUNNER_TEMP/strict-policy-child.json"
+          echo "835f9ec096746e3bc8f8cd1a7235fc7a2af0daee06d4ceeedff1fdff99d0262f  $RUNNER_TEMP/strict-policy-child.json" | sha256sum -c
+          curl --fail --silent --show-error --location --retry 3 'https://raw.githubusercontent.com/samuelq800/econmind-os-world-simulation/d23653fac3d194543deed0c75a3042d4314ca752/database/proposals/helpers/render-legacy-chunked-adapters.mjs' -o "$RUNNER_TEMP/original-legacy-renderer.mjs"
+          echo "2ba46886f790e33ed85ed6df066526811902801b32e11685f87a6c065a3b434e  $RUNNER_TEMP/original-legacy-renderer.mjs" | sha256sum -c
+      - name: Reproduce old NULL policy and prove actual compact source strict forward correction
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=legacy-finance-policy-strict-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres \
+            -e POSTGRES_PASSWORD=fixture-only-policy-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_legacy_finance_policy_strict_disposable \
+            -c listen_addresses=127.0.0.1 -p 55506
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55506 -U supabase_admin; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55506 FIXTURE_ORIGINAL_RENDERER="$RUNNER_TEMP/original-legacy-renderer.mjs" FIXTURE_CHILD_SEED="$RUNNER_TEMP/strict-policy-child.json" NODE_OPTIONS=--max-old-space-size=3072 node tests/support/legacy-finance-policy-strict-pg17.mjs
