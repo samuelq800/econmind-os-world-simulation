@@ -10,6 +10,9 @@ on:
       - 'tests/support/continuous-schedule-compaction-pglite.mjs'
       - 'tests/support/continuous-direct-worker-role-pg17.mjs'
       - 'tests/support/continuous-pinned-worker-pg17.mjs'
+      - 'tests/support/registered-preopen-pg17.cjs'
+      - 'database/proposals/continuous-owner/preopen-bridge.sql'
+      - 'database/proposals/preopen-owner/registered-preopen.sql'
       - 'apps/world-api/src/runtime/registered-pinned-worker.ts'
       - 'apps/world-api/src/runtime/registered-node-service.ts'
       - 'apps/world-worker/src/persistence/postwar-social-position-runtime.ts'
@@ -57,3 +60,24 @@ jobs:
           FIXTURE_PORT=55483 node tests/support/continuous-schedule-compaction-pglite.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-direct-worker-role-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-pinned-worker-pg17.mjs
+      - name: Real protected owner bridge splice on isolated PostgreSQL 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 'https://github.com/samuelq800/econmind-os-world-simulation/releases/download/archive-season1-opening-20261204/EconMind-World-Season1-490-Production-Import.zip' -o "$RUNNER_TEMP/preopen-release.zip"
+          echo "8487d82da2ac02099e6e4c7d639bb9bce2d8e1d42b61a96afdd1dd3764aaefed  $RUNNER_TEMP/preopen-release.zip" | sha256sum -c
+          unzip -p "$RUNNER_TEMP/preopen-release.zip" season1-production-simulation.jsonl > "$RUNNER_TEMP/preopen-fixture.jsonl"
+          echo "8c2e002caeab7a59c866e653f29be039bbbd78e2b6f9911658db82c9c39c86ee  $RUNNER_TEMP/preopen-fixture.jsonl" | sha256sum -c
+          container=continuous-preopen-bridge-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres \
+            -e POSTGRES_PASSWORD=isolated-fixture-password-lease-only \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_preopen_disposable_fixture \
+            -c listen_addresses=127.0.0.1 -p 55484
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55484 -U supabase_admin; then break; fi
+            sleep 1
+          done
+          CONTINUOUS_PREOPEN_BRIDGE_TEST=1 PREOPEN_FIXTURE_JSONL="$RUNNER_TEMP/preopen-fixture.jsonl" FIXTURE_PORT=55484 node tests/support/registered-preopen-pg17.cjs
