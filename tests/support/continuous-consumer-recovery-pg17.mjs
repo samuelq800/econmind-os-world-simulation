@@ -50,7 +50,9 @@ try{
  values($1,$2,'TEST','TEST','{}',$3,$3,'00000000-0000-0000-0000-000000000001','ACTOR_TEST','COUNTRY_01',0,'CORR_TEST',clock_timestamp())`,[world,id,fp]);
    await admin.query("insert into world_v2.command_queue(world_id,command_id,authority_kind,available_at_sim_time) values($1,$2,'VERSIONED_AUTOMATIC',0)",[world,id]);
  };
+ const claim=async(id)=>admin.query("update world_v2.command_queue set queue_state='CLAIMED',claimed_by='FIXTURE',claimed_at_real=clock_timestamp(),attempt_count=1 where world_id=$1 and command_id=$2",[world,id]);
  const rejected=async(id)=> {
+   await claim(id);
    await admin.query("insert into world_v2.command_receipt(world_id,command_id,schema_version,command_fingerprint,outcome,reason_code,sim_time,recorded_at_real) values($1,$2,'command-receipt-v2',$3,'REJECTED','TEST_DENIAL',0,clock_timestamp())",[world,id,fp]);
    await admin.query("update world_v2.command_queue set queue_state='FINALIZED',finalized_at_real=clock_timestamp() where world_id=$1 and command_id=$2",[world,id]);
  };
@@ -67,6 +69,7 @@ try{
  await add('CMD_COMMITTED');
  const committed=guard.wrap({async consumeOnce(){
    calls++;
+   await claim('CMD_COMMITTED');
    await admin.query("insert into world_v2.authoritative_event(world_id,event_id,event_sequence,world_version,causation_command_id,correlation_id,event_type,schema_version,canonical_payload,payload_sha256,event_fingerprint,sim_time,recorded_at_real) values($1,'EVENT_TEST',1,1,'CMD_COMMITTED','CORR_TEST','TEST','TEST','{}',$2,$2,0,clock_timestamp())",[world,fp]);
    await admin.query("insert into world_v2.command_receipt(world_id,command_id,schema_version,command_fingerprint,outcome,transition_id,world_version_before,world_version_after,sim_time,event_ids,recorded_at_real) values($1,'CMD_COMMITTED','command-receipt-v2',$2,'COMMITTED','CMD_COMMITTED',0,1,0,'[\"EVENT_TEST\"]',clock_timestamp())",[world,fp]);
    await admin.query("update world_v2.command_queue set queue_state='FINALIZED',finalized_at_real=clock_timestamp() where world_id=$1 and command_id='CMD_COMMITTED'",[world]);
