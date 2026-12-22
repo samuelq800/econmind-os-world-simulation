@@ -2,8 +2,8 @@
 // verified by continuous-lease-control-pg17; these ports simulate the exact
 // order of a START racing a PREOPEN renewal acknowledgement.
 import assert from 'node:assert/strict';
-import {bindRegisteredContinuousCustodyControl} from '../../apps/world-api/src/runtime/registered-continuous-custody-control.ts';
-import {createRegisteredResident} from '../../apps/world-api/src/runtime/registered-resident-consumer.ts';
+import {bindRegisteredContinuousCustodyControl} from '../../apps/world-api/dist/runtime/registered-continuous-custody-control.js';
+import {createRegisteredResident} from '../../apps/world-api/dist/runtime/registered-resident-consumer.js';
 const worldId='WORLD_FIXTURE',workerId='WORKER_FIXTURE',preRef='PREOPEN_REF',registrationRef='CONTINUOUS_REF';
 const start='START_'+'A'.repeat(64);
 const base='2026-12-22T00:00:00.000Z',now='2026-12-22T00:00:00.100Z',later='2026-12-22T00:00:00.200Z';
