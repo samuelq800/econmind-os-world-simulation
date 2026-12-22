@@ -40,7 +40,7 @@ const canonicalSql = (
 try {
   await db.exec(`create schema world_v2;create role anon;create role authenticated;create role service_role;create role world_v2_industry_source_owner nologin;create role world_v2_industry_source_publisher nologin;create role world_v2_industry_source_reader nologin;grant usage on schema world_v2 to world_v2_industry_source_owner,world_v2_industry_source_publisher,world_v2_industry_source_reader;
  create table world_v2.opening_seed(world_id text primary key,seed_id text,seed_fingerprint text,payload_storage text,canonical_payload text);
- create table world_v2.opening_seed_payload_manifest(world_id text primary key,canonical_sha256 text);
+ create table world_v2.opening_seed_payload_manifest(world_id text primary key,canonical_sha256 text,seed_fingerprint text,native_run_id bigint,authorization_manifest_sha256 text,release_manifest_sha256 text);
  create table world_v2.opening_seed_payload_chunk(world_id text,ordinal int,content bytea);
  create table world_v2.runtime_opening_admission(world_id text,seed_id text,seed_fingerprint text,admission_ref text,model_version text,replay_binding text,admitted_at_real timestamptz);
  create table world_v2.runtime_admission_publication_permit(authorization_id text,authorization_sha256 text,world_id text,seed_id text,seed_fingerprint text,model_version text,replay_binding text,valid_from timestamptz,valid_until timestamptz);
@@ -52,13 +52,19 @@ try {
     seed,
     fingerprint,
   ]);
-  await q('insert into world_v2.opening_seed_payload_manifest values($1,$2)', [
-    world,
-    canonical,
-  ]);
+  await q(
+    'insert into world_v2.opening_seed_payload_manifest values($1,$2,$3,1,$4,$5)',
+    [
+      world,
+      canonical,
+      fingerprint,
+      sha('source-auth-fixture'),
+      sha('source-release-fixture'),
+    ],
+  );
   await db.exec(files);
   const rows = Array.from({ length: 70 }, (_, i) => {
-    const country = 'C_FIXTURE_' + String(i + 1).padStart(2, '0');
+    const country = 'COUNTRY_' + String(i + 1).padStart(2, '0');
     const payload = JSON.stringify({
       countryId: country,
       sourceCountryId: country,
@@ -76,6 +82,9 @@ try {
     seed,
     fingerprint,
     canonical,
+    1,
+    sha('source-auth-fixture'),
+    sha('source-release-fixture'),
     'OP_SOURCE_FIXTURE',
     'OP_HASH_FIXTURE',
     'FIN_SOURCE_FIXTURE',
@@ -92,6 +101,9 @@ try {
     'seed_id',
     'seed_fingerprint',
     'canonical_sha256',
+    'source_native_run_id',
+    'source_authorization_manifest_sha256',
+    'source_release_manifest_sha256',
     'operating_source_id',
     'operating_source_hash',
     'financial_source_id',
@@ -104,7 +116,7 @@ try {
     'expected_rows',
   ];
   const manifest = Object.fromEntries(
-    keys.map((k, i) => [k, i === 13 ? JSON.parse(values[i]) : values[i]]),
+    keys.map((k, i) => [k, i === 16 ? JSON.parse(values[i]) : values[i]]),
   );
   const manifestText = JSON.stringify(
     Object.fromEntries(
@@ -119,9 +131,39 @@ try {
     values.map((_, i) => '$' + (i + 1)).join(',') +
     ')';
   const tampered = [...values];
-  tampered[12] = sha('tamper');
+  tampered[15] = sha('tamper');
   await assert.rejects(
     () => q(insert, tampered),
+    /INDUSTRY_COMPACT_MANIFEST_MISMATCH/,
+  );
+  // Rehashing a wrong roster or wrong native A receipt is still rejected.
+  const rehash = (fields) => {
+    const obj = Object.fromEntries(
+      keys.map((k, i) => [k, i === 16 ? JSON.parse(fields[i]) : fields[i]]),
+    );
+    fields[17] = sha(
+      JSON.stringify(
+        Object.fromEntries(
+          Object.keys(obj)
+            .sort()
+            .map((k) => [k, obj[k]]),
+        ),
+      ),
+    );
+    return fields;
+  };
+  const wrongRoster = [...values];
+  const replacementRows = JSON.parse(wrongRoster[16]);
+  replacementRows[0][0] = 'WRONG_FIXTURE';
+  wrongRoster[16] = JSON.stringify(replacementRows);
+  await assert.rejects(
+    () => q(insert, rehash(wrongRoster)),
+    /INDUSTRY_COMPACT_MANIFEST_MISMATCH/,
+  );
+  const wrongRun = [...values];
+  wrongRun[4] = 2;
+  await assert.rejects(
+    () => q(insert, rehash(wrongRun)),
     /INDUSTRY_COMPACT_MANIFEST_MISMATCH/,
   );
   await q(insert, values);
@@ -160,6 +202,52 @@ try {
       (await read(row[0])).rows[0].r.country,
       JSON.parse(row[1]),
     );
+  // Privileged tamper simulations in this disposable fixture only: readback
+  // must fail closed even if a corrupted catalog somehow survives an installer.
+  await q(
+    "update world_v2.opening_seed_payload_manifest set seed_fingerprint='TAMPER_FIXTURE'",
+  );
+  await assert.rejects(
+    () => read(rows[0][0]),
+    /INDUSTRY_COMPACT_SOURCE_NOT_BOUND/,
+  );
+  await q(
+    'update world_v2.opening_seed_payload_manifest set seed_fingerprint=$1',
+    [fingerprint],
+  );
+  await db.exec(
+    'alter table world_v2.industry_compact_opening_manifest disable trigger user',
+  );
+  await q(
+    'update world_v2.industry_compact_opening_manifest set manifest_sha256=$1',
+    [sha('read-time-tamper')],
+  );
+  await assert.rejects(
+    () => read(rows[0][0]),
+    /INDUSTRY_COMPACT_SOURCE_NOT_BOUND/,
+  );
+  await q(
+    'update world_v2.industry_compact_opening_manifest set manifest_sha256=$1',
+    [values.at(-1)],
+  );
+  await db.exec(
+    'alter table world_v2.industry_compact_opening_manifest enable trigger user',
+  );
+  await db.exec(
+    'alter table world_v2.industry_compact_opening_country disable trigger user',
+  );
+  await q(
+    'update world_v2.industry_compact_opening_country set capsule_text=$1,capsule_sha256=$2 where country_id=$3',
+    [invalid, sha(invalid), rows[0][0]],
+  );
+  await assert.rejects(() => read(rows[1][0]), /INDUSTRY_COMPACT_INCOMPLETE/);
+  await q(
+    'update world_v2.industry_compact_opening_country set capsule_text=$1,capsule_sha256=$2 where country_id=$3',
+    [rows[0][1], rows[0][2], rows[0][0]],
+  );
+  await db.exec(
+    'alter table world_v2.industry_compact_opening_country enable trigger user',
+  );
   await assert.rejects(
     () => read('WRONG_FIXTURE'),
     /INDUSTRY_COMPACT_COUNTRY_NOT_BOUND/,

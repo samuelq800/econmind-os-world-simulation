@@ -10,6 +10,9 @@ CREATE TABLE world_v2.industry_compact_opening_manifest (
  world_id text PRIMARY KEY REFERENCES world_v2.opening_seed_payload_manifest(world_id),
  seed_id text NOT NULL, seed_fingerprint text NOT NULL,
  canonical_sha256 text NOT NULL CHECK(canonical_sha256~'^[a-f0-9]{64}$'),
+ source_native_run_id bigint NOT NULL CHECK(source_native_run_id>0),
+ source_authorization_manifest_sha256 text NOT NULL CHECK(source_authorization_manifest_sha256~'^[a-f0-9]{64}$'),
+ source_release_manifest_sha256 text NOT NULL CHECK(source_release_manifest_sha256~'^[a-f0-9]{64}$'),
  operating_source_id text NOT NULL,operating_source_hash text NOT NULL,
  financial_source_id text NOT NULL,financial_source_hash text NOT NULL,
  physical_owner_original_sha256 text NOT NULL CHECK(physical_owner_original_sha256~'^[a-f0-9]{64}$'),
@@ -30,9 +33,9 @@ CREATE FUNCTION world_v2.guard_industry_compact_opening_manifest() RETURNS trigg
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $guard$
 BEGIN
  IF NEW.manifest_sha256 IS DISTINCT FROM encode(sha256(convert_to(world_v2.canonical_json(to_jsonb(NEW)-'manifest_sha256'),'UTF8')),'hex')
- OR NOT EXISTS(SELECT 1 FROM world_v2.opening_seed_payload_manifest m WHERE m.world_id=NEW.world_id AND m.canonical_sha256=NEW.canonical_sha256)
+ OR NOT EXISTS(SELECT 1 FROM world_v2.opening_seed_payload_manifest m WHERE m.world_id=NEW.world_id AND m.seed_fingerprint=NEW.seed_fingerprint AND m.canonical_sha256=NEW.canonical_sha256 AND m.native_run_id=NEW.source_native_run_id AND m.authorization_manifest_sha256=NEW.source_authorization_manifest_sha256 AND m.release_manifest_sha256=NEW.source_release_manifest_sha256)
  OR NOT EXISTS(SELECT 1 FROM world_v2.opening_seed s WHERE s.world_id=NEW.world_id AND s.seed_id=NEW.seed_id AND s.seed_fingerprint=NEW.seed_fingerprint AND s.payload_storage='CHUNKED' AND s.canonical_payload IS NULL)
- OR (SELECT count(DISTINCT x->>0) FROM jsonb_array_elements(NEW.expected_rows)x)<>70
+ OR (SELECT jsonb_agg(x->>0 ORDER BY ord) FROM jsonb_array_elements(NEW.expected_rows) WITH ORDINALITY t(x,ord)) IS DISTINCT FROM (SELECT jsonb_agg('COUNTRY_'||lpad(i::text,2,'0') ORDER BY i) FROM generate_series(1,70)i)
  OR EXISTS(SELECT 1 FROM jsonb_array_elements(NEW.expected_rows)x WHERE jsonb_typeof(x) IS DISTINCT FROM 'array' OR jsonb_array_length(x)<>2 OR coalesce(x->>0,'')='' OR coalesce(x->>1,'')!~'^[a-f0-9]{64}$')
  THEN RAISE EXCEPTION 'INDUSTRY_COMPACT_MANIFEST_MISMATCH' USING ERRCODE='23514';END IF;
  RETURN NEW;
@@ -69,15 +72,17 @@ DO $guard$ DECLARE t text; BEGIN
 END $guard$;
 CREATE FUNCTION world_v2.read_industry_compact_opening_country(p_world text,p_country text,p_seed_id text,p_seed_fingerprint text,p_admission_ref text)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $guard$
-DECLARE m world_v2.industry_compact_opening_manifest; c world_v2.industry_compact_opening_country; n integer;
+DECLARE m world_v2.industry_compact_opening_manifest; c world_v2.industry_compact_opening_country; n integer; actual_rows jsonb; bad_rows integer;
 BEGIN
  SELECT * INTO m FROM world_v2.industry_compact_opening_manifest x WHERE x.world_id=p_world AND x.seed_id=p_seed_id AND x.seed_fingerprint=p_seed_fingerprint;
- IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM world_v2.opening_seed_payload_manifest s WHERE s.world_id=p_world AND s.canonical_sha256=m.canonical_sha256)
+ IF NOT FOUND OR m.manifest_sha256 IS DISTINCT FROM encode(sha256(convert_to(world_v2.canonical_json(to_jsonb(m)-'manifest_sha256'),'UTF8')),'hex')
+ OR (SELECT jsonb_agg(x->>0 ORDER BY ord) FROM jsonb_array_elements(m.expected_rows) WITH ORDINALITY t(x,ord)) IS DISTINCT FROM (SELECT jsonb_agg('COUNTRY_'||lpad(i::text,2,'0') ORDER BY i) FROM generate_series(1,70)i)
+ OR NOT EXISTS(SELECT 1 FROM world_v2.opening_seed_payload_manifest s WHERE s.world_id=p_world AND s.seed_fingerprint=p_seed_fingerprint AND s.canonical_sha256=m.canonical_sha256 AND s.native_run_id=m.source_native_run_id AND s.authorization_manifest_sha256=m.source_authorization_manifest_sha256 AND s.release_manifest_sha256=m.source_release_manifest_sha256)
  OR NOT EXISTS(SELECT 1 FROM world_v2.opening_seed s WHERE s.world_id=p_world AND s.seed_id=p_seed_id AND s.seed_fingerprint=p_seed_fingerprint AND s.payload_storage='CHUNKED' AND s.canonical_payload IS NULL)
  THEN RAISE EXCEPTION 'INDUSTRY_COMPACT_SOURCE_NOT_BOUND' USING ERRCODE='55000';END IF;
  IF NOT EXISTS(SELECT 1 FROM world_v2.runtime_opening_admission a JOIN world_v2.runtime_admission_publication_permit p ON 'ADMISSION_'||upper(p.authorization_sha256)=a.admission_ref AND p.world_id=a.world_id AND p.seed_id=a.seed_id AND p.seed_fingerprint=a.seed_fingerprint AND p.model_version=a.model_version AND p.replay_binding=a.replay_binding AND a.admitted_at_real>=p.valid_from AND a.admitted_at_real<p.valid_until WHERE a.world_id=p_world AND a.seed_id=p_seed_id AND a.seed_fingerprint=p_seed_fingerprint AND a.admission_ref=p_admission_ref AND NOT EXISTS(SELECT 1 FROM world_v2.runtime_admission_publication_revocation r WHERE r.authorization_id=p.authorization_id)) THEN RAISE EXCEPTION 'INDUSTRY_COMPACT_ADMISSION_MISSING_OR_REVOKED' USING ERRCODE='55000';END IF;
- SELECT count(*) INTO n FROM world_v2.industry_compact_opening_country x WHERE x.world_id=p_world;
- IF n<>70 THEN RAISE EXCEPTION 'INDUSTRY_COMPACT_INCOMPLETE' USING ERRCODE='55000';END IF;
+ SELECT count(*),jsonb_agg(jsonb_build_array(x.country_id,x.capsule_sha256) ORDER BY x.country_id COLLATE "C"),count(*) FILTER(WHERE x.capsule_sha256 IS DISTINCT FROM encode(sha256(convert_to(x.capsule_text,'UTF8')),'hex')) INTO n,actual_rows,bad_rows FROM world_v2.industry_compact_opening_country x WHERE x.world_id=p_world;
+ IF n<>70 OR actual_rows IS DISTINCT FROM m.expected_rows OR bad_rows<>0 THEN RAISE EXCEPTION 'INDUSTRY_COMPACT_INCOMPLETE' USING ERRCODE='55000';END IF;
  SELECT * INTO c FROM world_v2.industry_compact_opening_country x WHERE x.world_id=p_world AND x.country_id=p_country;
  IF NOT FOUND OR c.capsule_sha256<>encode(sha256(convert_to(c.capsule_text,'UTF8')),'hex') OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(m.expected_rows)x WHERE x=jsonb_build_array(p_country,c.capsule_sha256))
  THEN RAISE EXCEPTION 'INDUSTRY_COMPACT_COUNTRY_NOT_BOUND' USING ERRCODE='55000';END IF;
