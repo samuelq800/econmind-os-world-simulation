@@ -3,65 +3,167 @@
  * transaction, after existing lock, exact old stage identity/OID, target,
  * catalog and empty-baseline guards. No credentials or live project pins. */
 import { createHash } from 'node:crypto';
-const sha=x=>createHash('sha256').update(x).digest('hex');
-const HEX=/^[a-f0-9]{64}$/u,COMMIT=/^[a-f0-9]{40}$/u;
-const need=(v,m)=>{if(!v)throw Error('CHUNKED_RECOVERY_'+m);};
-const q=s=>"'"+String(s).replaceAll("'","''")+"'";
-const int=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
-const doc=x=>q(JSON.stringify(x))+'::jsonb';
-export function renderChunkedRecovery({pack,manifest,native,ddl,derivatives}) {
-  need(manifest.representation==='CHUNKED'&&HEX.test(manifest.oldStageManifestSha256)&&
-    HEX.test(manifest.canonicalSeedSha256)&&HEX.test(manifest.replaySha256)&&
-    HEX.test(manifest.dataSha256)&&HEX.test(manifest.targetSha256)&&HEX.test(manifest.releaseManifestSha256)&&
-    COMMIT.test(manifest.reviewedCommit)&&HEX.test(native.authorizationManifestSha256)&&
-    int(native.runId,1,Number.MAX_SAFE_INTEGER)&&int(native.reviewerId,1,Number.MAX_SAFE_INTEGER)&&
-    typeof manifest.expiresAt==='string'&&Number.isFinite(Date.parse(manifest.expiresAt))&&
-    new Date(manifest.expiresAt).toISOString()===manifest.expiresAt&&Date.parse(manifest.expiresAt)>Date.now(),'MANIFEST');
-  const table='world_v2.season1_dual_admin_stage_'+manifest.oldStageManifestSha256.slice(0,24);
-  for(const name of ['chunkSchema','compactSchema','inventoryPreactivationGuard','legacyPublicationGuard']) {
-    need(typeof ddl[name]==='string'&&HEX.test(manifest.ddlSha256[name])&&sha(ddl[name])===manifest.ddlSha256[name],'DDL_HASH');
+const sha = (x) => createHash('sha256').update(x).digest('hex');
+const HEX = /^[a-f0-9]{64}$/u,
+  COMMIT = /^[a-f0-9]{40}$/u;
+const need = (v, m) => {
+  if (!v) throw Error('CHUNKED_RECOVERY_' + m);
+};
+const q = (s) => "'" + String(s).replaceAll("'", "''") + "'";
+const int = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
+const doc = (x) => q(JSON.stringify(x)) + '::jsonb';
+export function renderChunkedRecovery({
+  pack,
+  manifest,
+  native,
+  ddl,
+  derivatives,
+}) {
+  need(
+    manifest.representation === 'CHUNKED' &&
+      HEX.test(manifest.oldStageManifestSha256) &&
+      HEX.test(manifest.canonicalSeedSha256) &&
+      HEX.test(manifest.replaySha256) &&
+      HEX.test(manifest.dataSha256) &&
+      HEX.test(manifest.targetSha256) &&
+      HEX.test(manifest.releaseManifestSha256) &&
+      COMMIT.test(manifest.reviewedCommit) &&
+      HEX.test(native.authorizationManifestSha256) &&
+      int(native.runId, 1, Number.MAX_SAFE_INTEGER) &&
+      int(native.reviewerId, 1, Number.MAX_SAFE_INTEGER) &&
+      typeof manifest.expiresAt === 'string' &&
+      Number.isFinite(Date.parse(manifest.expiresAt)) &&
+      new Date(manifest.expiresAt).toISOString() === manifest.expiresAt &&
+      Date.parse(manifest.expiresAt) > Date.now(),
+    'MANIFEST',
+  );
+  const table =
+    'world_v2.season1_dual_admin_stage_' +
+    manifest.oldStageManifestSha256.slice(0, 24);
+  for (const name of [
+    'chunkSchema',
+    'compactSchema',
+    'inventoryPreactivationGuard',
+    'legacyPublicationGuard',
+  ]) {
+    need(
+      typeof ddl[name] === 'string' &&
+        HEX.test(manifest.ddlSha256[name]) &&
+        sha(ddl[name]) === manifest.ddlSha256[name],
+      'DDL_HASH',
+    );
   }
   // Existing protected package verifier already proves official raw artifact
   // hash, canonical source fingerprint and exact data keys. Recheck the
   // byte-level quantities used to derive this chunk representation.
-  const seed=Buffer.from(pack.seed,'utf8'),jsonl=Buffer.from(pack.jsonl,'utf8');
-  const identity=JSON.parse(pack.seed);
-  need(identity.worldId===manifest.worldId&&identity.seedId===manifest.seedId&&
-    sha(seed)===manifest.canonicalSeedSha256&&
-    'sha256:'+createHash('sha256').update('SHA-256\n').update(seed).digest('hex')===manifest.seedFingerprint&&
-    sha(pack.replay)===manifest.replaySha256&&sha(jsonl)===manifest.dataSha256&&
-    seed.length===manifest.canonicalBytes&&jsonl.length===manifest.jsonlBytes&&
-    int(manifest.chunkBytes,1,2*1024*1024)&&int(manifest.sourceRecordCount,1,10000)&&
-    pack.jsonl.endsWith('\n')&&pack.jsonl.slice(0,-1).split('\n').length===manifest.sourceRecordCount,'PACKAGE');
-  const expected=[], seedExpected=[];
-  for(const [kind,bytes] of [['seed',seed],['jsonl',jsonl]]) {
-    for(let i=0,ord=0;i<bytes.length;i+=manifest.chunkBytes,ord++){
-      const part=bytes.subarray(i,i+manifest.chunkBytes),p=[ord,part.length,sha(part)];
+  const seed = Buffer.from(pack.seed, 'utf8'),
+    jsonl = Buffer.from(pack.jsonl, 'utf8');
+  const identity = JSON.parse(pack.seed);
+  need(
+    identity.worldId === manifest.worldId &&
+      identity.seedId === manifest.seedId &&
+      sha(seed) === manifest.canonicalSeedSha256 &&
+      'sha256:' +
+        createHash('sha256').update('SHA-256\n').update(seed).digest('hex') ===
+        manifest.seedFingerprint &&
+      sha(pack.replay) === manifest.replaySha256 &&
+      sha(jsonl) === manifest.dataSha256 &&
+      seed.length === manifest.canonicalBytes &&
+      jsonl.length === manifest.jsonlBytes &&
+      int(manifest.chunkBytes, 1, 2 * 1024 * 1024) &&
+      int(manifest.sourceRecordCount, 1, 10000) &&
+      pack.jsonl.endsWith('\n') &&
+      pack.jsonl.slice(0, -1).split('\n').length === manifest.sourceRecordCount,
+    'PACKAGE',
+  );
+  const expected = [],
+    seedExpected = [];
+  for (const [kind, bytes] of [
+    ['seed', seed],
+    ['jsonl', jsonl],
+  ]) {
+    for (
+      let i = 0, ord = 0;
+      i < bytes.length;
+      i += manifest.chunkBytes, ord++
+    ) {
+      const part = bytes.subarray(i, i + manifest.chunkBytes),
+        p = [ord, part.length, sha(part)];
       expected.push(`(${q(kind)},${ord},${part.length},${q(p[2])})`);
-      if(kind==='seed')seedExpected.push(p);
+      if (kind === 'seed') seedExpected.push(p);
     }
   }
-  need(seedExpected.length===manifest.seedChunkCount&&expected.length===manifest.totalStageChunkCount&&
-    int(seedExpected.length,1,128),'CHUNKS');
-  const derive=[
-    ['INVENTORY_BATCH_IDS','inventory',p=>p.batchIds.map(x=>[x]),'opening_inventory_batch_index','batch_id',"(j.value)->>0"],
-    ['SOCIAL_REGISTRATION','social',p=>p.countryIds.map(x=>[x,p.sourceId,p.sourcePayloadHash]),'opening_social_registration_index','country_id,source_id,source_payload_hash',"(j.value)->>0,(j.value)->>1,(j.value)->>2"],
-    ['FINANCE_COUNTRY_IDENTITY','finance',p=>p.countries.map(x=>[x.countryId,x.governmentEntityId,x.currency]),'opening_finance_identity_index','country_id,government_entity_id,currency',"(j.value)->>0,(j.value)->>1,(j.value)->>2"]
+  need(
+    seedExpected.length === manifest.seedChunkCount &&
+      expected.length === manifest.totalStageChunkCount &&
+      int(seedExpected.length, 1, 128),
+    'CHUNKS',
+  );
+  const derive = [
+    [
+      'INVENTORY_BATCH_IDS',
+      'inventory',
+      (p) => p.batchIds.map((x) => [x]),
+      'opening_inventory_batch_index',
+      'batch_id',
+      '(j.value)->>0',
+    ],
+    [
+      'SOCIAL_REGISTRATION',
+      'social',
+      (p) => p.countryIds.map((x) => [x, p.sourceId, p.sourcePayloadHash]),
+      'opening_social_registration_index',
+      'country_id,source_id,source_payload_hash',
+      '(j.value)->>0,(j.value)->>1,(j.value)->>2',
+    ],
+    [
+      'FINANCE_COUNTRY_IDENTITY',
+      'finance',
+      (p) =>
+        p.countries.map((x) => [x.countryId, x.governmentEntityId, x.currency]),
+      'opening_finance_identity_index',
+      'country_id,government_entity_id,currency',
+      '(j.value)->>0,(j.value)->>1,(j.value)->>2',
+    ],
   ];
-  const derivativeSql=[], derivativeChecks=[];
-  for(const [kind,name,extract,rel,fields,projection] of derive){
-    const raw=derivatives[name],p=JSON.parse(raw), rows=extract(p),pin=manifest.derivativePins[kind];
-    need(typeof raw==='string'&&Buffer.byteLength(raw)<=2*1024*1024&&HEX.test(pin.sha256)&&sha(raw)===pin.sha256&&rows.length===pin.count&&
-      p.worldId===manifest.worldId&&p.seedId===manifest.seedId&&p.canonicalSha256===manifest.canonicalSeedSha256&&p.replaySha256===manifest.replaySha256&&
-      new Set(rows.map(x=>JSON.stringify(x))).size===rows.length&&rows.every(x=>x.every(v=>typeof v==='string'&&v.length>0)),'DERIVATIVE_PIN');
+  const derivativeSql = [],
+    derivativeChecks = [];
+  for (const [kind, name, extract, rel, fields, projection] of derive) {
+    const raw = derivatives[name],
+      p = JSON.parse(raw),
+      rows = extract(p),
+      pin = manifest.derivativePins[kind];
+    need(
+      typeof raw === 'string' &&
+        Buffer.byteLength(raw) <= 2 * 1024 * 1024 &&
+        HEX.test(pin.sha256) &&
+        sha(raw) === pin.sha256 &&
+        rows.length === pin.count &&
+        p.worldId === manifest.worldId &&
+        p.seedId === manifest.seedId &&
+        p.canonicalSha256 === manifest.canonicalSeedSha256 &&
+        p.replaySha256 === manifest.replaySha256 &&
+        new Set(rows.map((x) => JSON.stringify(x))).size === rows.length &&
+        rows.every((x) =>
+          x.every((v) => typeof v === 'string' && v.length > 0),
+        ),
+      'DERIVATIVE_PIN',
+    );
     derivativeSql.push(`insert into world_v2.opening_seed_derivative_manifest(world_id,kind,canonical_sha256,derivative_sha256,record_count,derivative_payload,expected_rows)
       values(${q(manifest.worldId)},${q(kind)},${q(manifest.canonicalSeedSha256)},${q(pin.sha256)},${pin.count},${q(raw)},${doc(rows)});
       insert into world_v2.${rel}(world_id,${fields}) select ${q(manifest.worldId)},${projection}
       from world_v2.opening_seed_derivative_manifest d cross join lateral jsonb_array_elements(d.expected_rows) j(value)
       where d.world_id=${q(manifest.worldId)} and d.kind=${q(kind)};`);
-    derivativeChecks.push(`(select count(*) from world_v2.${rel} where world_id=${q(manifest.worldId)})<>${pin.count}`);
+    derivativeChecks.push(
+      `(select count(*) from world_v2.${rel} where world_id=${q(manifest.worldId)})<>${pin.count}`,
+    );
   }
-  const w=q(manifest.worldId),sid=q(manifest.seedId),fp=q(manifest.seedFingerprint),auth=q(native.authorizationManifestSha256),release=q(manifest.releaseManifestSha256),batch=q('DUALADMIN_'+native.authorizationManifestSha256.toUpperCase());
+  const w = q(manifest.worldId),
+    sid = q(manifest.seedId),
+    fp = q(manifest.seedFingerprint),
+    auth = q(native.authorizationManifestSha256),
+    release = q(manifest.releaseManifestSha256),
+    batch = q('DUALADMIN_' + native.authorizationManifestSha256.toUpperCase());
   return `
 set local standard_conforming_strings=on;
 do $fixed_chunks$ begin

@@ -477,7 +477,8 @@ export function createPostgresServerReadBindingSnapshotReader(input: {
         typeof seed.world_id !== 'string' ||
         typeof seed.seed_fingerprint !== 'string' ||
         typeof seed.replay_binding !== 'string'
-      ) return null;
+      )
+        return null;
       try {
         const canonical_payload = await resolveOpeningSeedCanonicalPayload(
           executor,

@@ -231,8 +231,14 @@ export class WorldOpeningSeedStore {
           executor,
           {
             worldId: databaseText(row.world_id, 'Opening seed World ID'),
-            seedFingerprint: databaseText(row.seed_fingerprint, 'Opening seed fingerprint'),
-            replayBinding: databaseText(row.replay_binding, 'Opening replay binding'),
+            seedFingerprint: databaseText(
+              row.seed_fingerprint,
+              'Opening seed fingerprint',
+            ),
+            replayBinding: databaseText(
+              row.replay_binding,
+              'Opening replay binding',
+            ),
           },
           row.canonical_payload,
         );

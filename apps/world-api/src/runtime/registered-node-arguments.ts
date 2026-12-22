@@ -6,6 +6,7 @@ import { launchDecisionTime } from './registered-node-launch-check.js';
 export type RegisteredNodeAction =
   | Readonly<{ kind: 'HTTP' }>
   | Readonly<{ kind: 'PREOPEN_HTTP' }>
+  | Readonly<{ kind: 'PREOPEN_RESIDENT' }>
   | Readonly<{ kind: 'CONSUME_RESIDENT' }>
   | Readonly<{ kind: 'ISOLATED_RENT_RECOVERY' }>
   | Readonly<{ kind: 'PUBLISH_LAUNCH_CHECK' }>
@@ -40,6 +41,8 @@ export function parseRegisteredNodeArguments(
   if (args.length === 1) return { configurationPath, action: { kind: 'HTTP' } };
   if (args.length === 2 && args[1] === '--preopen-http')
     return { configurationPath, action: { kind: 'PREOPEN_HTTP' } };
+  if (args.length === 2 && args[1] === '--preopen-resident')
+    return { configurationPath, action: { kind: 'PREOPEN_RESIDENT' } };
   if (args.length === 2 && args[1] === '--consume-resident')
     return { configurationPath, action: { kind: 'CONSUME_RESIDENT' } };
   if (args.length === 2 && args[1] === '--publish-launch-check')
