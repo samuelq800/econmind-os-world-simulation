@@ -34,6 +34,12 @@ async function main() {
   const { configurationPath, action } = parseRegisteredNodeArguments(
     process.argv.slice(2),
   );
+  if (action.kind === 'PREOPEN_RESIDENT') {
+    const { runConfiguredPreopenService } =
+      await import('./runtime/registered-preopen-service.js');
+    await runConfiguredPreopenService(configurationPath, process.env, consumerStop.signal);
+    return;
+  }
   if (action.kind === 'CONSUME_RESIDENT') {
     const { runConfiguredRegisteredResident } =
       await import('./runtime/registered-resident-entry.js');
