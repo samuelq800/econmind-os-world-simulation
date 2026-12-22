@@ -36,6 +36,10 @@ export async function bindRegisteredContinuousCustodyControl(input:{
  async function runningRead(o:NativeControlObservation){
   const f=await running.refresh();
   if(o.mode!=='RUNNING'||!o.startReceiptId||f.startReceiptId!==o.startReceiptId)throw Error('CONTINUOUS_CUSTODY_START_RECEIPT_MISMATCH');
+  if(mode!=='RUNNING'){
+   const prior=original.lease.status(o.observedAtReal).lastConfirmedLease;
+   if(!prior||f.ordinal!=='1'||!same(f.lease,prior))throw Error('CONTINUOUS_CUSTODY_ATOMIC_LEASE_HANDOFF_REQUIRED');
+  }
   mode='RUNNING';rawObservation=undefined;latest=o;
   return Object.freeze({...o,checkInMs:Math.min(o.checkInMs,Date.parse(f.lease.expiresAtReal)-Date.parse(f.observedAtReal))});
  }
@@ -110,5 +114,5 @@ export async function bindRegisteredContinuousCustodyControl(input:{
    }catch(e){halted=true;throw e;}
   },
  };
- return Object.freeze({control,preopenLease,isReady:()=>!halted&&(mode==='RUNNING'?running.lease.status(new Date().toISOString()).ready:input.preopen.isReady())});
+ return Object.freeze({control,preopenLease,isReady:()=>!halted&&(mode==='RUNNING'?running.lease.status(latest!.observedAtReal).ready:input.preopen.isReady())});
 }
