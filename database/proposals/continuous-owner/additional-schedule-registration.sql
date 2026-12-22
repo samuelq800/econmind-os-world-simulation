@@ -120,6 +120,12 @@ begin
   return private.continuous_social_match_publication_link(p_world,p_event,p_key);
  elsif p_event->>'eventType'='INDUSTRY_OPERATING_WAGE_DUE_V1' then
   return private.continuous_industry_wage_publication_link(p_world,p_event,p_key);
+ elsif p_event->>'eventType'='BENEFICIAL_HOUSING_RENT_DUE_V1' then
+  -- Genuine continuous rent publisher supplies this exact immutable link.
+  -- The old TEST_ONLY publication is never accepted as an alternative.
+  if to_regprocedure('private.continuous_beneficial_rent_publication_link(text,text,jsonb,text)') is null then return null;end if;
+  execute 'select private.continuous_beneficial_rent_publication_link($1,$2,$3,$4)' into src using p_world,p_registration,p_event,p_key;
+  return src;
  end if;
  src:=private.continuous_industry_due_source(p_world,p_event);
  if src is null then return null;end if;
