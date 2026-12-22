@@ -140,16 +140,19 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
       ).rows;
     const graphBaseline = await ownerGraph();
     assert.deepEqual(
-      graphBaseline.map(({ rolname, ...row }) => row),
-      Array(2).fill({
-        grantor: 'supabase_admin',
-        admin_option: true,
-        inherit_option: false,
-        set_option: false,
-        can_set: false,
-        can_inherit: false,
-        schema_create: false,
-      }),
+      graphBaseline,
+      ['world_v2_admission_owner', 'world_v2_finance_budget_source_owner'].map(
+        (rolname) => ({
+          rolname,
+          grantor: 'supabase_admin',
+          admin_option: true,
+          inherit_option: false,
+          set_option: false,
+          can_set: false,
+          can_inherit: false,
+          schema_create: false,
+        }),
+      ),
     );
     const tableAcl = async () =>
       (
@@ -158,8 +161,11 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
       ).rows;
     const aclBaseline = await tableAcl();
     assert.deepEqual(
-      aclBaseline.map(({ n, ...row }) => row),
-      Array(2).fill({ sel: true, upd: false }),
+      aclBaseline,
+      [
+        'world_v2.finance_budget_capacity_original',
+        'world_v2.runtime_admission_publication_permit',
+      ].map((n) => ({ n, sel: true, upd: false })),
     );
     for (const table of aclBaseline)
       await assert.rejects(
