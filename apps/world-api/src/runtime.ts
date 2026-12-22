@@ -13,6 +13,14 @@ import {
   createSeason1MyTeamRoute,
   SEASON1_MY_TEAM_PATH,
 } from './integration/season1-my-team-route.js';
+import {
+  createSeason1AdminLaunchRoute,
+  readSeason1AdminLaunchConfiguration,
+  SEASON1_ADMIN_STATUS,
+  SEASON1_ADMIN_START,
+  type Season1AdminLaunchConfiguration,
+  type Season1StartReceipt,
+} from './integration/season1-admin-launch-route.js';
 import { SEASON1_CONFIRMED_COUNTRY_PATH } from './integration/season1-confirmed-country-route.js';
 import {
   createRegisteredSeason1CountryRoute,
@@ -64,6 +72,7 @@ const supportedEnvironments = new Set(['local', 'ci', 'staging', 'production']);
 const supportedHosts = new Set(['127.0.0.1', 'localhost', '::1', '0.0.0.0']);
 
 export interface ApiRuntimeConfig extends Season1NodeRoutes {
+  readonly season1AdminLaunch?: Season1AdminLaunchConfiguration;
   readonly officialCountryDatabase?: OfficialCountryDatabaseConfiguration;
   readonly officialAllData?: true;
   readonly officialPublicCorsOrigins?: readonly string[];
@@ -109,6 +118,7 @@ export function readApiRuntimeConfig(
     throw new Error(`Unsupported ECONMIND_ENV: ${environmentName}`);
   }
   const season1 = readSeason1NodeRoutes(environment);
+  const season1AdminLaunch = readSeason1AdminLaunchConfiguration(environment);
   const officialCountryDatabase = readOfficialCountryDatabaseConfiguration(
     environment,
     environmentName,
@@ -132,6 +142,7 @@ export function readApiRuntimeConfig(
   }
   return {
     ...season1,
+    ...(season1AdminLaunch ? { season1AdminLaunch } : {}),
     ...(officialCountryDatabase === undefined
       ? {}
       : { officialCountryDatabase }),
@@ -177,6 +188,7 @@ function createApiServer(
   industryUtilityPlanningReader?: Readonly<PostwarIndustryUtilityPlanningReader>,
   socialServiceCreationPlanningReader?: Readonly<PostwarSocialServiceCreationPlanningReader>,
   commandRecoveryRequired?: () => boolean,
+  season1ClockReadback?: () => Promise<Season1StartReceipt | null>,
 ) {
   let ready = false;
   let databaseReady = officialCountryPool === undefined;
@@ -387,7 +399,27 @@ function createApiServer(
         requestFetch,
       )
     : undefined;
+  const adminLaunch = createSeason1AdminLaunchRoute(
+    config.season1AdminLaunch,
+    requestFetch,
+    () => ready && databaseReady && config.environment === 'production',
+    season1ClockReadback,
+  );
   const server = createServer((request, response) => {
+    const adminPath = request.url?.split('?', 1)[0];
+    if (
+      adminPath === SEASON1_ADMIN_STATUS ||
+      adminPath === SEASON1_ADMIN_START
+    ) {
+      void adminLaunch(request, response).catch(() => {
+        if (!response.headersSent && !response.destroyed)
+          sendJson(request, response, 503, {
+            ok: false,
+            error: { code: 'SEASON1_RUNTIME_UNAVAILABLE' },
+          });
+      });
+      return;
+    }
     if (officeReadRoute?.matches(request)) {
       void officeReadRoute.handle(request, response).catch(() => {
         if (!response.headersSent && !response.destroyed)
@@ -604,6 +636,7 @@ export async function startApiRuntime(
   config: ApiRuntimeConfig = readApiRuntimeConfig(),
   dependencies: {
     readonly season1Fetch?: typeof fetch;
+    readonly season1ClockReadback?: () => Promise<Season1StartReceipt | null>;
     readonly commandRecoveryRequired?: () => boolean;
     readonly officialCountryPool?: ManagedOfficialCountryPool;
     readonly postwarFinanceConnection?: PostwarFinanceConnection;
@@ -670,6 +703,7 @@ export async function startApiRuntime(
       shared?.industryUtilityPlanningReader,
       shared?.socialServiceCreationPlanningReader,
       dependencies.commandRecoveryRequired,
+      dependencies.season1ClockReadback,
     );
   } catch (error) {
     return failStartupAfterCleanup(error, [
