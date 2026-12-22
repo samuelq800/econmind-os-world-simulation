@@ -1,0 +1,40 @@
+name: Chunked opening compatibility review (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/chunked-opening-review.yml'
+      - 'database/proposals/chunked-opening-*.sql'
+      - 'database/proposals/helpers/render-chunked-recovery.mjs'
+      - 'apps/world-worker/src/persistence/read-chunked-opening-seed.ts'
+      - 'apps/world-worker/src/persistence/opening-seed-store.ts'
+      - 'apps/world-worker/package.json'
+      - 'apps/world-api/src/integration/postgres-server-read-binding.ts'
+      - 'tests/support/chunked-opening-*.test.mjs'
+permissions:
+  contents: read
+jobs:
+  isolated-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - name: Synthetic chunk reader and recovery renderer tests (no DB)
+        run: node --test tests/support/chunked-opening-seed-reader.test.mjs tests/support/chunked-opening-recovery-renderer.test.mjs
+      - name: Install reviewed workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Core, worker and API typecheck
+        run: |
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api typecheck
