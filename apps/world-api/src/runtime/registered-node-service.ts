@@ -18,6 +18,7 @@ import {
 } from '@econmind/world-worker/finance-budget-runtime';
 import {
   createRegisteredWorldExecutionClock,
+  createRegisteredContinuousWorldExecutionClock,
   assertProductionFinanceExecutionCurrent,
   createServerCommandHostBinding,
 } from '@econmind/world-worker/runtime-command-host';
@@ -32,6 +33,7 @@ import {
 } from './registered-node-launch-check.js';
 import { startRegisteredPostwarOfficeNodeBootstrap } from './registered-postwar-office-node-bootstrap.js';
 import { ownedPool } from './postwar-office-node-bootstrap.js';
+import { isPinnedRegisteredWorker, type PinnedRegisteredWorker } from './registered-pinned-worker.js';
 import {
   parseRegisteredNodeConfiguration,
   registeredNodeDatabaseUrls,
@@ -46,6 +48,8 @@ export async function startConfiguredRegisteredNodeService(input: {
   readonly configurationPath: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly commandRecoveryRequired?: () => boolean;
+  // Trusted in-process binding only. Configuration/CLI cannot confer it.
+  readonly continuousWorker?: PinnedRegisteredWorker;
 }) {
   const configurationText = await readFile(input.configurationPath, 'utf8');
   const c = parseRegisteredNodeConfiguration(configurationText);
@@ -55,6 +59,8 @@ export async function startConfiguredRegisteredNodeService(input: {
   const season1AdminLaunch = readSeason1AdminLaunchConfiguration(
     input.environment,
   );
+  if(input.continuousWorker&&(!isPinnedRegisteredWorker(input.continuousWorker)||input.continuousWorker.proof.role!==c.roles.worker||!season1AdminLaunch))
+    throw Error('REGISTERED_CONTINUOUS_DIRECT_WORKER_BINDING_REQUIRED');
   const urls = registeredNodeDatabaseUrls(input.environment, {
     industryPublisher: c.install?.industry === true,
   });
@@ -151,11 +157,13 @@ export async function startConfiguredRegisteredNodeService(input: {
         'utf8',
       ),
     ]);
+    const pinnedWorker=input.continuousWorker?ownedPool(input.continuousWorker.pool):undefined;
+    if(pinnedWorker)createdPools.push(pinnedWorker);
     const pools = {
       read: pool(urls.read),
       intake: pool(urls.intake),
       source: pool(urls.source),
-      worker: pool(urls.worker),
+      worker: pinnedWorker??pool(urls.worker),
       publication: pool(urls.publication),
       industryPublication: urls.industryPublication
         ? pool(urls.industryPublication)
@@ -168,7 +176,8 @@ export async function startConfiguredRegisteredNodeService(input: {
       workerRole: c.roles.worker,
       openingAdoption,
     });
-    const clock = createRegisteredWorldExecutionClock({
+    const createClock=pinnedWorker?createRegisteredContinuousWorldExecutionClock:createRegisteredWorldExecutionClock;
+    const clock = createClock({
       database: source.database,
       worldId: seed.worldId,
       workerId: c.workerId,
