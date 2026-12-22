@@ -17,6 +17,9 @@ interface PlayerSeatSelection {
   countryId: string;
   countryDisplayId: string;
   officeId: string;
+  offerFxReceipt?: (
+    read: () => Promise<'COMMITTED' | 'REJECTED' | null>,
+  ) => void;
 }
 
 function waitForOffice(
@@ -143,7 +146,9 @@ export function createSameOriginPlayerSeat(
         return (
           configured &&
           (await formal.bindCurrentView()) &&
-          (await office.openCurrentPage())
+          (await office.openCurrentPage(
+            officeId === 'FINANCE' ? selection.offerFxReceipt : undefined,
+          ))
         );
       } catch {
         return false;
