@@ -5,6 +5,7 @@ import { isAbsolute } from 'node:path';
 import {
   createRegisteredResident,
   type RegisteredResidentInput,
+  type RegisteredPreopenLease,
 } from './registered-resident-consumer.js';
 
 type Resident = ReturnType<typeof createRegisteredResident>;
@@ -22,6 +23,8 @@ type QueueCheck = RegisteredResidentInput['advanceAndStage'];
 export interface RegisteredResidentHost {
   readonly configurationPath: string;
   readonly control: Omit<RegisteredResidentInput, 'advanceAndStage'>;
+  /** Optional trusted renewal port. No CLI, configuration or v1 fallback. */
+  readonly preopenLease?: RegisteredPreopenLease;
   /** Inspect committed scheduler state only. No staging, advancement or
    * settlement here. Unknown order, a gap or unbound due work stays held. */
   checkQueue(...args: Parameters<QueueCheck>): ReturnType<QueueCheck>;
@@ -56,11 +59,14 @@ export async function runConfiguredRegisteredResident(
   started = true;
   if (signal.aborted) return;
   const { control } = host;
-  const resident = createRegisteredResident({
-    ...control,
-    advanceAndStage: (observation, lease) =>
-      host.checkQueue(observation, lease),
-  });
+  const resident = createRegisteredResident(
+    {
+      ...control,
+      advanceAndStage: (observation, lease) =>
+        host.checkQueue(observation, lease),
+    },
+    host.preopenLease,
+  );
   const service = await host.open({
     signal,
     commandRecoveryRequired: () =>
