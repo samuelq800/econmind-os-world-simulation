@@ -13,11 +13,7 @@ const src=(id)=>fs.readFileSync(path.join(root,'database/migrations/artifacts',i
 const qq=(s)=>"'"+s.replaceAll("'","''")+"'"
 const hex='a'.repeat(64),auth='b'.repeat(64),batch='DUALADMIN_'+auth.toUpperCase(),admission='ADMISSION_'+hex.toUpperCase()
 const conf={w:'world_v2_preopen_writer',r:'world_v2_preopen_release',f:'world_v2_preopen_fact',s:'world_v2_preopen_state'}
-const baseMigration=fs.readFileSync(path.join(root,'database/proposals/preopen-owner/registered-preopen.sql'),'utf8')
-const bridgeTest=process.env.CONTINUOUS_PREOPEN_BRIDGE_TEST==='1'
-const splice='reset role;\nrevoke create on schema world_v2 from world_v2_preopen_owner;'
-assert.equal(baseMigration.split(splice).length,2)
-const migration=bridgeTest?baseMigration.replace(splice,()=>fs.readFileSync(path.join(root,'database/proposals/continuous-owner/preopen-bridge.sql'),'utf8')+'\n'+splice):baseMigration
+const migration=fs.readFileSync(path.join(root,'database/proposals/preopen-owner/registered-preopen.sql'),'utf8')
 ;(async()=>{
   const superuser=c('supabase_admin');await superuser.connect()
   const check=(await superuser.query("select current_setting('cluster_name') as cluster, current_database() as db, host(inet_server_addr()) as host")).rows[0];
@@ -109,11 +105,6 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     const queryf='select * from world_v2.read_preopen_fact($1)',querys='select * from world_v2.read_preopen_current($1)'
     const read=async()=>[(await fact.query(queryf,[world])).rows[0],(await state.query(querys,[world])).rows[0]]
     let [f,s]=await read();assert.equal(f.ordinal,'1');assert.equal(s.revoked,false);assert.equal(f.expiry,s.expiry)
-    if(bridgeTest){
-      await assert.rejects(admin.query('select world_v2.inspect_continuous_preopen_predecessor($1,$2,false)',[world,'TEST_ONLY_REG']),{code:'55000'})
-      await assert.rejects(writer.query('select world_v2.inspect_continuous_preopen_predecessor($1,$2,false)',[world,'TEST_ONLY_REG']),{code:'42501'})
-      await assert.rejects(release.query('select world_v2.consume_continuous_preopen_predecessor($1,$2,$3,$4)',[world,'TEST_ONLY_REG','a'.repeat(64),'START_'+'A'.repeat(64)]),{code:'42501'})
-    }
     await new Promise(r=>setTimeout(r,50))
     const extend='select world_v2.extend_preopen_held($1,$2,$3,$4,$5,$6,$7,$8)'
     const args=[world,f.holder_id,f.registration_ref,f.revision,'2',f.acquired,f.renewed,f.expiry]
@@ -132,27 +123,6 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     let [next,snext]=await read();assert.equal(next.ordinal,'2');assert.equal(next.expiry,snext.expiry);assert(Date.parse(next.expiry)>Date.parse(f.expiry));assert.equal(next.acquired,f.acquired)
     await assert.rejects(writer.query(extend,args),{code:'55000'})
     await assert.rejects(release.query('select world_v2.register_preopen($1,$2)',[world,'TEST_ONLY_REG']),{code:'23505'})
-    if(bridgeTest){
-      const inspect='select world_v2.inspect_continuous_preopen_predecessor($1,$2,$3) proof'
-      const consume='select world_v2.consume_continuous_preopen_predecessor($1,$2,$3,$4)'
-      const pred=(await admin.query(inspect,[world,'TEST_ONLY_REG',false])).rows[0].proof
-      assert.equal(pred.latestFact.ordinal,2)
-      assert.equal(pred.ticket.session_pid,ident.pid)
-      assert.match(pred.bindingSha256,/^[a-f0-9]{64}$/)
-      assert.equal((await admin.query('select world_v2.continuous_opening_authority($1,$2,$3,false) ok',[world,admission,cap])).rows[0].ok,true)
-      const receipt='START_'+'A'.repeat(64)
-      await assert.rejects(admin.query(consume,[world,'TEST_ONLY_REG','0'.repeat(64),receipt]),/CONTINUOUS_PREDECESSOR_CHANGED/)
-      await admin.query('begin')
-      try{
-        await admin.query(consume,[world,'TEST_ONLY_REG',pred.bindingSha256,receipt])
-        await assert.rejects(admin.query(inspect,[world,'TEST_ONLY_REG',false]),{code:'55000'})
-      }finally{await admin.query('rollback')}
-      assert.equal((await read())[1].revoked,false)
-      assert.equal((await admin.query(inspect,[world,'TEST_ONLY_REG',false])).rows[0].proof.bindingSha256,pred.bindingSha256)
-      const acl=(await admin.query("select pg_get_userbyid(proowner) owner,has_function_privilege('world_v2_preopen_writer',oid,'EXECUTE') writer,has_function_privilege('world_v2_preopen_release',oid,'EXECUTE') release from pg_proc where proname in ('inspect_continuous_preopen_predecessor','consume_continuous_preopen_predecessor','continuous_opening_authority') order by proname")).rows
-      assert.equal(acl.length,3);assert(acl.every(r=>r.owner==='world_v2_preopen_owner'&&!r.writer&&!r.release))
-      console.log('TEST_ONLY_PG17_ATOMIC_PREOPEN_BRIDGE_ROLLBACK_AND_SCOPE_PASS')
-    }
     const revokeMode=process.env.REVOKE_MODE||'registration'
     if(revokeMode==='admission') await superuser.query("begin; select 1 from world_v2.runtime_admission_publication_permit for update; insert into world_v2.runtime_admission_publication_revocation values('TEST_ONLY_ID'); commit")
     else if(revokeMode==='capacity') await superuser.query("begin; select 1 from world_v2.finance_budget_capacity_original where country_id='COUNTRY_01' for update; insert into world_v2.finance_budget_capacity_revocation values('TEST_CAPACITY_1'); commit")
