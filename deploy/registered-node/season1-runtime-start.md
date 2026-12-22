@@ -160,7 +160,7 @@ no grant, no automatic callsite switch or production operation.
    the actual approved build/run artifacts; no synthetic receipt belongs here.
 4. The real due adapter's owner validates its current exact scope via
    `world_v2.assert_continuous_due_consumer_ownership(world, registration,
-   due_adapter_sha256, lock)`. The function must actually verify the registered
+due_adapter_sha256, lock)`. The function must actually verify the registered
    stable-key producer/sole business consumer and durable receipt/recovery state.
    **That economic owner verifier has not been implemented; absent it, HOLD.**
 5. The release explicitly grants only the exact non-elevated continuous worker

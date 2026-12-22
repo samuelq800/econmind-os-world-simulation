@@ -407,7 +407,11 @@ function createApiServer(
   const adminLaunch = createSeason1AdminLaunchRoute(
     config.season1AdminLaunch,
     requestFetch,
-    () => ready && databaseReady && (preopenReady?.() ?? true) && config.environment === 'production',
+    () =>
+      ready &&
+      databaseReady &&
+      (preopenReady?.() ?? true) &&
+      config.environment === 'production',
     season1ClockReadback,
   );
   const server = createServer((request, response) => {
