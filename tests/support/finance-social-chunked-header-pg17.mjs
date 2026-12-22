@@ -1,0 +1,367 @@
+// Actual existing bounded publishers, only isolated PG17 synthetic admissions.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import pg from 'pg';
+import { renderPostwarFinanceSocialChunked } from '../../database/proposals/helpers/render-postwar-finance-social-chunked.mjs';
+const host = '127.0.0.1',
+  port = Number(process.env.FIXTURE_PORT),
+  password = 'disposable-finance-social-fixture';
+assert(Number.isSafeInteger(port) && port > 0 && port <= 65535);
+const hash = (x) => createHash('sha256').update(x).digest('hex');
+const docs = JSON.parse(
+  fs.readFileSync(process.env.FIN_SOC_FIXTURE_COUNTRY_FILE, 'utf8'),
+);
+assert.equal(docs.length, 70);
+const manifest = JSON.parse(
+  fs.readFileSync(
+    new URL(
+      '../../config/postwar-genesis/finance-social-source-manifest.beneficial-child.v1.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+);
+for (const q of docs)
+  assert.equal(
+    hash(q.derivedText),
+    manifest.countries.find((c) => c.countryId === q.countryId).derivedSha256,
+  );
+const world = manifest.worldId,
+  seed = manifest.seedId,
+  fp = manifest.seedFingerprint,
+  digest = manifest.canonicalSeedSha256;
+const replay =
+  '{"domainRegistryVersion":"world-v2-registry-1","engineVersion":"world-v2-engine-foundation-1","eventSchemaVersion":"event-v1","modelVersion":"world-v2-foundation-1","numericPolicyVersion":"world-decimal-exact-or-reject-1","reducerRegistryVersion":"v07-reducer-registry-1","replaySchemaVersion":"replay-v1","worldSchemaVersion":"world-v2-schema-1"}';
+const replaySha = hash(replay);
+assert.equal(
+  replaySha,
+  'bf881d8b9a0b0be24366148b669ebe08674154a229a1415be5d7b4ae1b7576cc',
+);
+const sessions = [];
+async function open(user) {
+  const c = new pg.Client({
+    host,
+    port,
+    user,
+    password,
+    database: 'postgres',
+    statement_timeout: 15000,
+  });
+  await c.connect();
+  sessions.push(c);
+  return c;
+}
+const root = await open('supabase_admin');
+try {
+  const check = (
+    await root.query(
+      "select current_setting('cluster_name') cluster,host(inet_server_addr()) host,version() version",
+    )
+  ).rows[0];
+  assert.equal(check.cluster, 'econmind_finance_social_chunked_disposable');
+  assert.equal(check.host, host);
+  assert.match(check.version, /PostgreSQL 17\./);
+  await root.query(`create role postgres login noinherit createrole createdb bypassrls password 'disposable-finance-social-fixture';grant create on database postgres to postgres;
+ create role anon;create role authenticated;create role service_role;
+ create role world_v2_finance_budget_source_owner nologin;create role world_v2_finance_budget_source_publisher nologin;create role world_v2_finance_budget_source_reader nologin;
+ create role world_v2_social_source_owner nologin;create role world_v2_social_source_publisher nologin;create role world_v2_social_source_reader nologin;
+ grant world_v2_finance_budget_source_owner,world_v2_social_source_owner to postgres with admin option;
+ grant world_v2_finance_budget_source_owner,world_v2_social_source_owner to postgres with inherit true;
+ create role fixture_finance_publisher login password 'disposable-finance-social-fixture';create role fixture_social_publisher login password 'disposable-finance-social-fixture';create role fixture_finance_reader login password 'disposable-finance-social-fixture';create role fixture_rogue login password 'disposable-finance-social-fixture';
+ grant world_v2_finance_budget_source_publisher to fixture_finance_publisher;grant world_v2_social_source_publisher to fixture_social_publisher;grant world_v2_finance_budget_source_reader to fixture_finance_reader;`);
+  const admin = await open('postgres');
+  await admin.query(`create schema world_v2;
+ grant usage,create on schema world_v2 to world_v2_finance_budget_source_owner,world_v2_social_source_owner;
+ grant usage on schema world_v2 to world_v2_finance_budget_source_publisher,world_v2_finance_budget_source_reader,world_v2_social_source_publisher,world_v2_social_source_reader,fixture_rogue;
+ create table world_v2.world_head(world_id text primary key,world_version bigint,event_sequence bigint);
+ create table world_v2.opening_seed(world_id text primary key,seed_id text,seed_fingerprint text,payload_storage text,canonical_payload text,replay_binding text,opening_world_version bigint,unique(world_id,seed_fingerprint));
+ create table world_v2.opening_seed_payload_manifest(world_id text,seed_fingerprint text,canonical_sha256 text,replay_sha256 text,canonical_bytes bigint,chunk_count int,authorization_manifest_sha256 text,release_manifest_sha256 text,native_run_id bigint);
+ create table world_v2.opening_seed_simulation_source(world_id text,seed_fingerprint text,authorization_manifest_sha256 text,release_manifest_sha256 text,native_run_id bigint);
+ create table world_v2.runtime_opening_admission(world_id text primary key,admission_ref text unique,seed_id text,seed_fingerprint text,model_version text,replay_binding text,admitted_at_real timestamptz);
+ create table world_v2.runtime_admission_publication_permit(authorization_id text primary key,authorization_sha256 text,world_id text,seed_id text,seed_fingerprint text,model_version text,replay_binding text,source_bundle_sha256 text,valid_from timestamptz,valid_until timestamptz);
+ create table world_v2.runtime_admission_publication_revocation(authorization_id text);
+ create function world_v2.reject_authoritative_history_mutation() returns trigger language plpgsql as $$begin raise exception 'immutable fixture' using errcode='55000';end$$;
+ create trigger opening_seed_is_immutable before update or delete on world_v2.opening_seed for each row execute function world_v2.reject_authoritative_history_mutation();
+ create trigger opening_simulation_immutable before update or delete on world_v2.opening_seed_simulation_source for each row execute function world_v2.reject_authoritative_history_mutation();
+ create trigger opening_simulation_no_truncate before truncate on world_v2.opening_seed_simulation_source for each statement execute function world_v2.reject_authoritative_history_mutation();
+ create trigger opening_seed_payload_manifest_no_truncate before truncate on world_v2.opening_seed_payload_manifest for each statement execute function world_v2.reject_authoritative_history_mutation();
+ create trigger opening_seed_payload_manifest_immutable before update or delete on world_v2.opening_seed_payload_manifest for each row execute function world_v2.reject_authoritative_history_mutation();
+ alter table world_v2.opening_seed_payload_manifest enable row level security;
+ alter table world_v2.opening_seed_payload_manifest force row level security;
+ revoke all on world_v2.opening_seed_payload_manifest from public,anon,authenticated,service_role;
+ grant select on world_v2.world_head,world_v2.opening_seed,world_v2.runtime_opening_admission,world_v2.runtime_admission_publication_permit,world_v2.runtime_admission_publication_revocation to world_v2_finance_budget_source_owner;
+ grant update(world_version) on world_v2.world_head to world_v2_finance_budget_source_owner;
+ grant update(authorization_id) on world_v2.runtime_admission_publication_permit to world_v2_finance_budget_source_owner;`);
+  // Exact table definitions from the existing source proposals, isolated owner.
+  const capacitySql = fs.readFileSync(
+    new URL(
+      '../../database/proposals/finance-budget-capacity-source.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const mixedSql = fs.readFileSync(
+    new URL(
+      '../../database/proposals/finance-budget-mixed-source.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const socialSql = fs.readFileSync(
+    new URL(
+      '../../database/proposals/social-operating-custody.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  function definitions(source, first, end) {
+    const a = source.indexOf(first),
+      b = source.indexOf(end, a);
+    assert(a >= 0 && b > a);
+    return source.slice(a, b);
+  }
+  await admin.query(
+    definitions(
+      capacitySql,
+      'create table world_v2.finance_budget_capacity_original(',
+      'alter table world_v2.finance_budget_capacity_original',
+    ),
+  );
+  await admin.query(
+    definitions(
+      mixedSql,
+      'create table world_v2.finance_budget_mixed_social_original(',
+      'alter table world_v2.finance_budget_mixed_social_original',
+    ),
+  );
+  await admin.query(
+    definitions(
+      socialSql,
+      'create table world_v2.social_operating_source_registration(',
+      'alter table world_v2.social_operating_source_registration',
+    ),
+  );
+  for (const [table, owner] of [
+    [
+      'finance_budget_capacity_original',
+      'world_v2_finance_budget_source_owner',
+    ],
+    [
+      'finance_budget_capacity_revocation',
+      'world_v2_finance_budget_source_owner',
+    ],
+    [
+      'finance_budget_mixed_social_original',
+      'world_v2_finance_budget_source_owner',
+    ],
+    ['social_operating_source_registration', 'world_v2_social_source_owner'],
+    ['social_operating_source_revocation', 'world_v2_social_source_owner'],
+  ]) {
+    await admin.query(
+      `alter table world_v2.${table} owner to ${owner};revoke all on world_v2.${table} from public;`,
+    );
+  }
+  const canonicalSql = fs
+    .readFileSync(
+      new URL(
+        '../../database/migrations/artifacts/0009_world_v2_posting_payload_integrity.sql',
+        import.meta.url,
+      ),
+      'utf8',
+    )
+    .split('create or replace function world_v2.authoritative_sha256')[0];
+  await admin.query(canonicalSql);
+  const a = '1'.repeat(64),
+    rel = '2'.repeat(64),
+    pn = '3'.repeat(64),
+    bundle = '4'.repeat(64);
+  const permit = 'ADMISSION_' + pn.toUpperCase();
+  await admin.query('insert into world_v2.world_head values($1,0,0)', [world]);
+  await admin.query(
+    "insert into world_v2.opening_seed values($1,$2,$3,'CHUNKED',null,$4,0)",
+    [world, seed, fp, replay],
+  );
+  await admin.query(
+    'insert into world_v2.opening_seed_simulation_source values($1,$2,$3,$4,10)',
+    [world, fp, a, rel],
+  );
+  await admin.query(
+    "insert into world_v2.runtime_opening_admission values($1,$2,$3,$4,'world-v2-foundation-1',$5,clock_timestamp())",
+    [world, permit, seed, fp, replay],
+  );
+  await admin.query(
+    "insert into world_v2.runtime_admission_publication_permit values('TEST_AUTH',$1,$2,$3,$4,'world-v2-foundation-1',$5,$6,clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour')",
+    [pn, world, seed, fp, replay, bundle],
+  );
+  const source = fs.readFileSync(
+      new URL(
+        '../../database/proposals/postwar-finance-social-source-publication.sql',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+    helper = fs.readFileSync(
+      new URL(
+        '../../database/proposals/postwar-finance-social-chunked-opening-header.sql',
+        import.meta.url,
+      ),
+      'utf8',
+    );
+  const finance = await open('fixture_finance_publisher'),
+    social = await open('fixture_social_publisher'),
+    reader = await open('fixture_finance_reader'),
+    rogue = await open('fixture_rogue');
+  const pFinance =
+      'select * from world_v2.publish_postwar_finance_source_bounded($1)',
+    pSocial =
+      'select * from world_v2.publish_postwar_social_source_bounded($1)';
+  // Exact original source: this test ONLY demonstrates NULL three-valued
+  // logic, without making a real source or committing any publication.
+  await admin.query(source);
+  await social.query('begin');
+  assert.equal(
+    (await social.query(pSocial, [docs[0].derivedText])).rows.length,
+    1,
+  );
+  await social.query('rollback');
+  console.log('TEST_ONLY_ORIGINAL_NULL_RAW_SHA_BYPASS_REPRODUCED');
+  // Replace only this owned disposable fixture's three original functions.
+  await admin.query(
+    'drop function world_v2.publish_postwar_social_source_bounded(text);drop function world_v2.publish_postwar_finance_source_bounded(text);drop function world_v2.verify_postwar_finance_social_publication(text,text)',
+  );
+  await admin.query(renderPostwarFinanceSocialChunked(source, helper));
+  await admin.query(
+    'revoke create on schema world_v2 from world_v2_finance_budget_source_owner,world_v2_social_source_owner',
+  );
+  await root.query(
+    'grant world_v2_finance_budget_source_owner,world_v2_social_source_owner to postgres with inherit false',
+  );
+  // Missing manifest cannot produce a legitimate source.
+  await assert.rejects(social.query(pSocial, [docs[0].derivedText]));
+  await admin.query(
+    'insert into world_v2.opening_seed_payload_manifest values($1,$2,$3,$4,125315740,60,$5,$6,10)',
+    [world, fp, digest, replaySha, a, rel],
+  );
+  const tampered = {
+    ...JSON.parse(docs[0].derivedText),
+    canonicalSeedSha256: '0'.repeat(64),
+  };
+  await assert.rejects(finance.query(pFinance, [JSON.stringify(tampered)]), {
+    code: '23514',
+  });
+  const fRows = [],
+    sRows = [];
+  for (const doc of docs) {
+    const f = (await finance.query(pFinance, [doc.derivedText])).rows,
+      sr = (await social.query(pSocial, [doc.derivedText])).rows;
+    assert.equal(f.length, 1);
+    assert.equal(sr.length, 1);
+    fRows.push(f[0]);
+    sRows.push(sr[0]);
+  }
+  assert.equal(new Set(fRows.map((x) => x.source_ref)).size, 70);
+  assert.equal(new Set(sRows.map((x) => x.source_ref)).size, 70);
+  assert.deepEqual(
+    (await finance.query(pFinance, [docs[0].derivedText])).rows,
+    [fRows[0]],
+  );
+  assert.deepEqual((await social.query(pSocial, [docs[0].derivedText])).rows, [
+    sRows[0],
+  ]);
+  await admin.query('set role world_v2_finance_budget_source_owner');
+  const fRead = (
+    await admin.query(
+      'select * from world_v2.finance_budget_capacity_original order by country_id',
+    )
+  ).rows;
+  const mixed = (
+    await admin.query(
+      'select * from world_v2.finance_budget_mixed_social_original order by country_id',
+    )
+  ).rows;
+  assert.equal(fRead.length, 70);
+  assert.equal(mixed.length, 70);
+  for (let i = 0; i < 70; i++) {
+    assert.equal(hash(fRead[i].source_text), fRows[i].source_sha256);
+    assert.equal(
+      fRead[i].source_ref ?? fRead[i].capacity_ref,
+      fRows[i].source_ref,
+    );
+    assert.equal(hash(mixed[i].source_text), mixed[i].source_sha256);
+    assert.equal(hash(mixed[i].scope_document), mixed[i].scope_sha256);
+    assert.deepEqual(
+      JSON.parse(mixed[i].scope_document),
+      JSON.parse(docs[i].derivedText).scope,
+    );
+    const expected = {
+      ...JSON.parse(docs[i].derivedText).capacity,
+      admissionRef: permit,
+    };
+    assert.deepEqual(JSON.parse(fRead[i].source_text), expected);
+  }
+  await assert.rejects(
+    admin.query('select * from world_v2.opening_seed_payload_manifest'),
+    { code: '42501' },
+  );
+  await admin.query('reset role;set role world_v2_social_source_owner');
+  const sr = (
+    await admin.query(
+      'select * from world_v2.social_operating_source_registration order by country_id',
+    )
+  ).rows;
+  assert.equal(sr.length, 70);
+  for (let i = 0; i < 70; i++)
+    assert.equal(sr[i].registration_ref, sRows[i].source_ref);
+  await assert.rejects(
+    admin.query('select * from world_v2.opening_seed_payload_manifest'),
+    { code: '42501' },
+  );
+  await admin.query('reset role');
+  await assert.rejects(finance.query(pSocial, [docs[0].derivedText]), {
+    code: '42501',
+  });
+  await assert.rejects(social.query(pFinance, [docs[0].derivedText]), {
+    code: '42501',
+  });
+  await assert.rejects(reader.query(pFinance, [docs[0].derivedText]), {
+    code: '42501',
+  });
+  await assert.rejects(rogue.query(pFinance, [docs[0].derivedText]), {
+    code: '42501',
+  });
+  for (const c of [finance, social, reader, rogue]) {
+    await assert.rejects(
+      c.query(
+        'select world_v2.finance_social_exact_chunked_opening_sha($1,$2)',
+        [world, fp],
+      ),
+      { code: '42501' },
+    );
+    await assert.rejects(
+      c.query('select * from world_v2.opening_seed_payload_manifest'),
+      { code: '42501' },
+    );
+  }
+  await admin.query(
+    'alter table world_v2.opening_seed_payload_manifest disable trigger opening_seed_payload_manifest_immutable',
+  );
+  await admin.query(
+    'update world_v2.opening_seed_payload_manifest set canonical_sha256=$1',
+    ['0'.repeat(64)],
+  );
+  await admin.query(
+    'alter table world_v2.opening_seed_payload_manifest enable trigger opening_seed_payload_manifest_immutable',
+  );
+  await assert.rejects(finance.query(pFinance, [docs[0].derivedText]), {
+    code: '23514',
+  });
+  await assert.rejects(social.query(pSocial, [docs[0].derivedText]), {
+    code: '23514',
+  });
+  console.log(
+    'TEST_ONLY_PG17_REAL_FINANCE_SOCIAL_70_CAPACITY_MIXED_REGISTRATION_EXACT_ACL_NULL_BYPASS_REPAIR_PASS',
+  );
+} finally {
+  await Promise.allSettled(sessions.map((c) => c.end()));
+}
