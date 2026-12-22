@@ -32,6 +32,8 @@ type Additional = Pick<Parameters<typeof createRegisteredAdditionalDuePublisher>
 export async function bindContinuousResidentWithIndustry(input:{
   readonly configurationPath:string;
   readonly control:RegisteredResidentHost['control'];
+  /** The genuine PREOPEN writer/readers remain bound until atomic start transfer. */
+  readonly preopenLease:NonNullable<RegisteredResidentHost['preopenLease']>;
   readonly open:RegisteredResidentHost['open'];
   readonly database:Database;
   readonly expectedReleaseSha256:string;
@@ -41,7 +43,9 @@ export async function bindContinuousResidentWithIndustry(input:{
 }){
   const c=input.control;
   if(!Number.isSafeInteger(c.idleMaxMs)||c.idleMaxMs<1||c.idleMaxMs>5000||
-    c.idleMinMs<1||c.idleMinMs>c.idleMaxMs||!Number.isSafeInteger(input.checkInMs)||
+    c.idleMinMs<1||c.idleMinMs>c.idleMaxMs||!input.preopenLease||
+    typeof input.preopenLease.readLatestFact!=='function'||typeof input.preopenLease.readCurrent!=='function'||
+    typeof input.preopenLease.extendHeld!=='function'||!Number.isSafeInteger(input.checkInMs)||
     input.checkInMs<1||input.checkInMs>5000||c.worldId!==input.industry.socialConnection.worldId||
     c.workerId!==input.industry.socialConnection.workerId)
     throw Error('CONTINUOUS_RESIDENT_EXACT_BOUNDED_SCOPE_REQUIRED');
@@ -73,6 +77,7 @@ export async function bindContinuousResidentWithIndustry(input:{
     const clock=createRegisteredContinuousClockPort({...scope,workerId:c.workerId,fencingToken:c.fencingToken,checkInMs:input.checkInMs,stageDue,registerSchedule});
     bindRegisteredResidentHost({
       configurationPath:input.configurationPath,
+      preopenLease:input.preopenLease,
       control:Object.freeze({...c,
         async observe(){
           // This pulse is not readiness itself: missing source/lease/domain
