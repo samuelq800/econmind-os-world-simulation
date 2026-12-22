@@ -73,7 +73,10 @@ export interface RegisteredResidentInput {
     ): Readonly<{ ready: boolean; lastConfirmedLease: Lease | null }>;
     renew(at: string): Promise<Lease>;
     /** Native writer chooses fresh DB time, with independent fact/state readback. */
-    renewCommitted?(at:string,predecessor:Lease):Promise<Readonly<{lease:Lease;observedAtReal:string}>>;
+    renewCommitted?(
+      at: string,
+      predecessor: Lease,
+    ): Promise<Readonly<{ lease: Lease; observedAtReal: string }>>;
     drain(): Promise<void>;
   };
   /** Must read the current, non-revoked registration and the durable recovery
@@ -423,27 +426,45 @@ export function createRegisteredResident(
             confirmed.expiresAtReal !== prior.lease.expiresAtReal)
         )
           throw Error('REGISTERED_RESIDENT_STALE_OBSERVATION');
-        let renewalObservedAt=now;
-        let renewalStarted=started;
+        let renewalObservedAt = now;
+        let renewalStarted = started;
         if (renewNow) {
           until = 0;
-          renewalStarted=performance.now();
-          let renewed:Lease;
-          if(lease.renewCommitted){
-            const proof=await lease.renewCommitted(current.observedAtReal,confirmed);
-            renewalObservedAt=instant(proof.observedAtReal);
-            renewed=validateLease(proof.lease,renewalObservedAt);
-            if(renewalObservedAt<now||renewalObservedAt>=instant(confirmed.expiresAtReal)||
-             instant(renewed.renewedAtReal)<now||renewed.renewedAtReal<=confirmed.renewedAtReal||
-             instant(renewed.renewedAtReal)>=instant(confirmed.expiresAtReal)||
-             performance.now()>=Math.min(deadline,started+(instant(confirmed.expiresAtReal)-now)))
+          renewalStarted = performance.now();
+          let renewed: Lease;
+          if (lease.renewCommitted) {
+            const proof = await lease.renewCommitted(
+              current.observedAtReal,
+              confirmed,
+            );
+            renewalObservedAt = instant(proof.observedAtReal);
+            renewed = validateLease(proof.lease, renewalObservedAt);
+            if (
+              renewalObservedAt < now ||
+              renewalObservedAt >= instant(confirmed.expiresAtReal) ||
+              instant(renewed.renewedAtReal) < now ||
+              renewed.renewedAtReal <= confirmed.renewedAtReal ||
+              instant(renewed.renewedAtReal) >=
+                instant(confirmed.expiresAtReal) ||
+              performance.now() >=
+                Math.min(
+                  deadline,
+                  started + (instant(confirmed.expiresAtReal) - now),
+                )
+            )
               throw Error('REGISTERED_RESIDENT_NATIVE_RENEWAL_UNCONFIRMED');
-          }else{
-            renewed=validateLease(await lease.renew(current.observedAtReal),now);
-            if(renewed.renewedAtReal!==current.observedAtReal)throw Error('REGISTERED_RESIDENT_RENEWAL_MISMATCH');
+          } else {
+            renewed = validateLease(
+              await lease.renew(current.observedAtReal),
+              now,
+            );
+            if (renewed.renewedAtReal !== current.observedAtReal)
+              throw Error('REGISTERED_RESIDENT_RENEWAL_MISMATCH');
           }
-          if (renewed.acquiredAtReal !== confirmed.acquiredAtReal ||
-              renewed.expiresAtReal <= confirmed.expiresAtReal)
+          if (
+            renewed.acquiredAtReal !== confirmed.acquiredAtReal ||
+            renewed.expiresAtReal <= confirmed.expiresAtReal
+          )
             throw Error('REGISTERED_RESIDENT_RENEWAL_MISMATCH');
           confirmed = renewed;
         }
@@ -451,7 +472,11 @@ export function createRegisteredResident(
         const leaseWindow = instant(confirmed.expiresAtReal) - now - margin;
         if (leaseWindow <= 0)
           throw Error('REGISTERED_RESIDENT_RENEWAL_WINDOW_INVALID');
-        const refreshAt = Math.min(started + leaseWindow,renewalStarted+(instant(confirmed.expiresAtReal)-renewalObservedAt-margin));
+        const refreshAt = Math.min(
+          started + leaseWindow,
+          renewalStarted +
+            (instant(confirmed.expiresAtReal) - renewalObservedAt - margin),
+        );
         deadline = Math.min(deadline, refreshAt + margin);
         until = Math.min(until, refreshAt);
         const beforeQueue = performance.now();

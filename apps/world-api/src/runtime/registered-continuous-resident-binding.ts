@@ -90,7 +90,11 @@ export async function bindContinuousResidentWithIndustry(input: {
     registrationRef: c.registrationRef,
     database: input.database,
   };
-  const actualControl=createRegisteredContinuousControlRead({...scope,workerId:c.workerId,preopenRegistrationRef:input.preopenRegistrationRef});
+  const actualControl = createRegisteredContinuousControlRead({
+    ...scope,
+    workerId: c.workerId,
+    preopenRegistrationRef: input.preopenRegistrationRef,
+  });
   const recovery = createRegisteredConsumerRecovery(scope);
   const pulse = createRegisteredContinuousHostPulse({
     ...scope,
@@ -155,13 +159,25 @@ export async function bindContinuousResidentWithIndustry(input: {
           // proof is denied in the actual database. No catch/retry fallback.
           await pulse();
           const leased = await c.observe();
-          const observation=await actualControl();
-          if(leased.worldId!==observation.worldId||leased.workerId!==observation.workerId||leased.registrationRef!==observation.registrationRef||
-             leased.mode!==observation.mode||leased.revision!==observation.revision||leased.intake!==observation.intake)
-             throw Error('CONTINUOUS_RESIDENT_CONTROL_LEASE_EPOCH_MISMATCH');
+          const observation = await actualControl();
+          if (
+            leased.worldId !== observation.worldId ||
+            leased.workerId !== observation.workerId ||
+            leased.registrationRef !== observation.registrationRef ||
+            leased.mode !== observation.mode ||
+            leased.revision !== observation.revision ||
+            leased.intake !== observation.intake
+          )
+            throw Error('CONTINUOUS_RESIDENT_CONTROL_LEASE_EPOCH_MISMATCH');
           const checked = await recovery.read();
-          return Object.freeze({...observation,checkInMs:Math.min(leased.checkInMs,observation.checkInMs),
-            recovery:observation.recovery==='CLEAR'&&leased.recovery==='CLEAR'?checked:'REQUIRED'});
+          return Object.freeze({
+            ...observation,
+            checkInMs: Math.min(leased.checkInMs, observation.checkInMs),
+            recovery:
+              observation.recovery === 'CLEAR' && leased.recovery === 'CLEAR'
+                ? checked
+                : 'REQUIRED',
+          });
         },
       }),
       checkQueue: clock.advanceAndStage,
