@@ -65,7 +65,17 @@ function run(r = issue(), s = root()) {
     },
   );
 }
-const db=new PGlite();
+const fixturePort=process.env.FIXTURE_PORT;
+const db=fixturePort?await (async()=>{
+ const port=Number(fixturePort);
+ assert.ok(Number.isSafeInteger(port)&&port>0&&port<=65535);
+ const {default:pg}=await import('pg');
+ const client=new pg.Client({host:'127.0.0.1',port,database:'postgres',user:'postgres',password:'fixture-only-password',statement_timeout:10000});
+ await client.connect();
+ const c=(await client.query("select current_setting('cluster_name') n,host(inet_server_addr()) host,version() v")).rows[0];
+ assert.equal(c.n,'econmind_rent_disposable');assert.equal(c.host,'127.0.0.1');assert.match(c.v,/PostgreSQL 17\./);
+ return {exec:(sql)=>client.query(sql),query:(sql,args)=>client.query(sql,args),close:()=>client.end()};
+})():new PGlite();
 try {
  await db.exec(`
 create schema world_v2;
@@ -104,7 +114,7 @@ create function world_v2.reject_authoritative_history_mutation() returns trigger
   const checked=(await db.query("select has_table_privilege($1,'world_v2.opening_beneficial_rent_manifest','SELECT') allowed,has_function_privilege($1,'world_v2.opening_beneficial_rent_compact_complete(text,text)','EXECUTE') execute_allowed",[role])).rows[0];
   assert.deepEqual(checked,{allowed:false,execute_allowed:false});
  }
- console.log('TEST_ONLY_PGLITE_RENT_COMPACT_SCOPE_EXACT_TUPLES_COMPLETENESS_AND_IMMUTABILITY_PASS');
+ console.log(fixturePort?'TEST_ONLY_PG17_RENT_COMPACT_SCOPE_EXACT_TUPLES_COMPLETENESS_AND_IMMUTABILITY_PASS':'TEST_ONLY_PGLITE_RENT_COMPACT_SCOPE_EXACT_TUPLES_COMPLETENESS_AND_IMMUTABILITY_PASS');
 } finally {
  await db.close();
 }
