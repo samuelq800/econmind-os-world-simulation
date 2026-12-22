@@ -247,6 +247,7 @@ export async function connectPreopenPostgres(options: Options) {
         };
       }),
     );
+    if(!writerSession)throw Error('PREOPEN_WRITER_IDENTITY_REQUIRED');
     return {
       writerSession,
       control,
