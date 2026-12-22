@@ -12,6 +12,8 @@ on:
       - 'database/proposals/helpers/select-beneficial-rent-due-frontier.mjs'
       - 'packages/core/src/finance/beneficial-housing-rent.ts'
       - 'packages/core/src/index.ts'
+      - 'database/proposals/continuous-owner/beneficial-rent-due-source-reader.sql'
+      - 'apps/world-api/src/runtime/registered-continuous-beneficial-rent-publisher.ts'
       - 'tests/support/beneficial-rent-compact-*.mjs'
 permissions:
   contents: read
@@ -35,11 +37,12 @@ jobs:
       - name: Genuine Core rent paid counts with actual financial movement
         run: |
           pnpm --filter @econmind/core build
-          node --test tests/support/beneficial-rent-compact-core-counts.mjs
+          node --test tests/support/beneficial-rent-compact-core-counts.mjs tests/support/beneficial-rent-compact-continuous-publisher.mjs
       - name: Synthetic derivation and isolated database checks
         run: |
           node --test tests/support/beneficial-rent-compact-index.mjs tests/support/beneficial-rent-compact-due-frontier.mjs
           node tests/support/beneficial-rent-compact-source-pglite.mjs
+          node tests/support/beneficial-rent-compact-continuous-reader-pglite.mjs
           node tests/support/beneficial-rent-compact-bundle-pglite.mjs
           node tests/support/beneficial-rent-compact-registration-pglite.mjs
           node tests/support/beneficial-rent-compact-paid-frontier-pglite.mjs
@@ -107,3 +110,19 @@ jobs:
             sleep 1
           done
           FIXTURE_PORT=55486 node tests/support/beneficial-rent-compact-registration-pglite.mjs
+      - name: Native PostgreSQL 17 registered rent due source
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=rent-reader-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_rent_reader_disposable \
+            -c listen_addresses=127.0.0.1 -p 55487
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55487 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55487 node tests/support/beneficial-rent-compact-continuous-reader-pglite.mjs
