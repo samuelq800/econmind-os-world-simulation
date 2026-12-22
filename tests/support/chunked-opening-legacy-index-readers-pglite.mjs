@@ -134,6 +134,61 @@ try {
   );
   await assert.rejects(soc(), /EXACT_INDEX_REQUIRED/);
   await db.exec("reset role");
+  await db.exec(
+    "alter table world_v2.opening_seed add column canonical_payload text;create table world_v2.opening_inventory_batch_index(world_id text,batch_id text);insert into world_v2.opening_inventory_batch_index values('WORLD_FIXTURE','BATCH_01'),('WORLD_FIXTURE','BATCH_02');insert into world_v2.opening_seed values('WORLD_INLINE','INLINE_FP','INLINE','{\"inventoryEntries\":[{\"account\":{\"batchId\":\"INLINE_01\"}}]}');",
+  );
+  const invPayload = JSON.stringify({
+    worldId: "WORLD_FIXTURE",
+    canonicalSha256: "PIN",
+    batchIds: ["BATCH_01", "BATCH_02"],
+  });
+  await db.query(
+    "insert into world_v2.opening_seed_derivative_manifest values('WORLD_FIXTURE','INVENTORY_BATCH_IDS','PIN',$1,2,$2,$3::jsonb)",
+    [
+      digest(invPayload),
+      invPayload,
+      JSON.stringify([["BATCH_01"], ["BATCH_02"]]),
+    ],
+  );
+  await db.exec(
+    await readFile(
+      new URL(
+        "../../database/proposals/chunked-source-consumer/inventory-index-reader.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  const inv = (w, b) =>
+    db.query(
+      "select world_v2.opening_inventory_batch_exists_v2($1,$2) present",
+      [w, b],
+    );
+  assert.equal((await inv("WORLD_FIXTURE", "BATCH_01")).rows[0].present, true);
+  assert.equal(
+    (await inv("WORLD_FIXTURE", "NEW_BATCH")).rows[0].present,
+    false,
+  );
+  assert.equal((await inv("WORLD_INLINE", "INLINE_01")).rows[0].present, true);
+  assert.equal((await inv("WORLD_INLINE", "NEW_BATCH")).rows[0].present, false);
+  await db.exec("set role anon");
+  await assert.rejects(inv("WORLD_FIXTURE", "BATCH_01"), /permission denied/);
+  await db.exec("reset role");
+  await db.exec(
+    "update world_v2.opening_inventory_batch_index set batch_id='FORGED' where batch_id='BATCH_02'",
+  );
+  await assert.rejects(
+    inv("WORLD_FIXTURE", "NEW_BATCH"),
+    /EXACT_INDEX_REQUIRED/,
+  );
+  await db.exec(
+    "update world_v2.opening_inventory_batch_index set batch_id='BATCH_02' where batch_id='FORGED';delete from world_v2.opening_inventory_batch_index where batch_id='BATCH_02'",
+  );
+  await assert.rejects(
+    inv("WORLD_FIXTURE", "NEW_BATCH"),
+    /EXACT_INDEX_REQUIRED/,
+  );
+  console.log("TEST_ONLY_LEGACY_INVENTORY_INVOKER_EXACT_INDEX_NO_GRANT_PASS");
   console.log(
     "TEST_ONLY_" +
       (port ? "PG17" : "PGLITE") +

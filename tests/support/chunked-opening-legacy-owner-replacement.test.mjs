@@ -74,3 +74,41 @@ test("all three original function definitions receive exactly two guarded owner 
     /SOURCE_DIGEST/,
   );
 });
+
+test("inventory original invoker chain remains invoker and guards unreviewed writers", async () => {
+  const { renderLegacyInventoryReplacement } =
+    await import("../../database/proposals/helpers/render-legacy-inventory-replacement.mjs");
+  const inv = await readFile(
+    new URL(
+      "../../database/migrations/artifacts/0023_world_v2_production_consumption_posting.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const at = inv.indexOf(
+    "create function world_v2.validate_inventory_production_payload(",
+  );
+  const m = inv.indexOf("$$", at),
+    e = inv.indexOf("$$;", m + 2),
+    body = inv.slice(m + 2, e);
+  const v = renderLegacyInventoryReplacement({
+    body,
+    reviewedOriginalBodySha256: sha(body),
+    postingBodySha256: "a".repeat(64),
+    triggerBodySha256: "b".repeat(64),
+  });
+  assert.match(v, /LEGACY_INVENTORY_UNREVIEWED_WRITER/);
+  assert.match(v, /opening_inventory_batch_exists_v2/);
+  assert.match(v, /new_p.proacl IS DISTINCT FROM old_p.proacl/);
+  assert.doesNotMatch(v, /GRANT EXECUTE|SECURITY DEFINER|DROP TRIGGER/i);
+  assert.throws(
+    () =>
+      renderLegacyInventoryReplacement({
+        body,
+        reviewedOriginalBodySha256: sha(body),
+        postingBodySha256: "bad",
+        triggerBodySha256: "b".repeat(64),
+      }),
+    /EXACT_SOURCE_REQUIRED/,
+  );
+});
