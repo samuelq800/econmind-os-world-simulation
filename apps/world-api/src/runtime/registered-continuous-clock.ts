@@ -140,11 +140,13 @@ export function createRegisteredContinuousDueStage(input: {
   readonly registrationRef: string;
   readonly database: Database;
   readonly checkInMs: number;
+  readonly publishDomainDue?: (head:Head)=>Promise<void>;
 }) {
   if (![input.worldId,input.registrationRef].every(x=>ref.test(x)) ||
       !Number.isSafeInteger(input.checkInMs)||input.checkInMs<1||input.checkInMs>5000)
     throw Error('CONTINUOUS_DUE_SCOPE_REQUIRED');
   return async ({head,due}: {head:Head;due:ReturnType<typeof pendingDueSimulationEventsInOrder>}):Promise<StageResult>=>{
+    if(due.length&&input.publishDomainDue)await input.publishDomainDue(head);
     const r=await input.database.query<{d:unknown}>(
       'select world_v2.process_continuous_due_head($1,$2,$3,$4) d',
       [input.worldId,input.registrationRef,head.revision,head.factSha256],
@@ -206,4 +208,37 @@ export function createRegisteredContinuousHostPulse(input:{
       return Object.freeze({...p});
     }catch(e){halted=true;throw e;}finally{inFlight=false;}
   };
+}
+
+/** Actual first-day industry publisher wiring, deliberately limited to a
+ * persisted scheduler event bound to an already COMMITTED run. The existing
+ * domain publisher uses its separately scoped source/publisher sessions and
+ * stable canonical command ID. A failed call halts the enclosing clock port.
+ * This is not generic due coverage or activation authorization. */
+export async function createRegisteredContinuousIndustryDuePublisher(input:{
+  readonly worldId:string;
+  readonly registrationRef:string;
+  readonly database:Database;
+  readonly publisher:Parameters<typeof import('@econmind/world-worker/runtime-command-host').createPostwarIndustryWorkPublisher>[0];
+}){
+  const {createPostwarIndustryWorkPublisher}=await import('@econmind/world-worker/runtime-command-host');
+  if(![input.worldId,input.registrationRef].every(x=>ref.test(x))||input.publisher.socialConnection.worldId!==input.worldId)
+    throw Error('CONTINUOUS_INDUSTRY_DUE_SCOPE_REQUIRED');
+  const publisher=createPostwarIndustryWorkPublisher(input.publisher);
+  return Object.freeze({
+    async publish(head:Head){
+      const r=await input.database.query<{s:unknown}>(
+        'select world_v2.read_continuous_industry_due_source($1,$2,$3,$4) s',
+        [input.worldId,input.registrationRef,head.revision,head.factSha256]);
+      if(r.rows.length!==1)throw Error('CONTINUOUS_INDUSTRY_SOURCE_CARDINALITY');
+      if(r.rows[0]!.s===null)return;
+      const s=r.rows[0]!.s as {countryId:string;facilityId:string;runId:string;expectedCommandId:string};
+      if(!s||![s.countryId,s.facilityId,s.runId,s.expectedCommandId].every(x=>typeof x==='string'&&ref.test(x)))
+        throw Error('CONTINUOUS_INDUSTRY_SOURCE_INVALID');
+      const p=await publisher.publishDue({countryId:s.countryId,facilityId:s.facilityId,runId:s.runId});
+      if(p.command.worldId!==input.worldId||p.command.commandId!==s.expectedCommandId)
+        throw Error('CONTINUOUS_INDUSTRY_PUBLISHER_MISMATCH');
+    },
+    close:()=>publisher.close(),
+  });
 }

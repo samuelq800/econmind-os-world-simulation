@@ -218,3 +218,29 @@ uses minimal fixture schema and explicitly synthetic domain publisher/owner;
 real family-specific source enrollment and actual worker integration remain
 missing. No production deployment, ticket, release record, scoped grant,
 activation or start is implied.
+
+### First actual Industry mapping (still not full domain qualification)
+
+`continuous-owner/industry-due-publication-link.sql` is a narrow resolver for
+`INDUSTRY_FIRST_DAY_WORK_DUE_V1`: exact COMMITTED schedule command + actual
+`INDUSTRY_FIRST_DAY_RUN_SCHEDULED_V1` causation, scheduler ID = immutable
+schedule command ID, deadline = original endsAtSimTime, priority = 000, stable
+key derived from the canonical run fingerprint. The trusted continuous Node
+can call the existing `createPostwarIndustryWorkPublisher` (its real separate
+source/publisher roles and Core derivation), then the SQL linker reads the
+existing immutable Industry publication record and verifies its actual
+canonical command. Publication before link is recoverable through the
+publisher's existing deterministic ID and readback; no replacement command
+can be created after unknown outcomes. Queue availability is the actual
+published command sim time, bounded between scheduler due time and current
+clock. The SQL linker itself never inserts a command or queue row.
+
+This is **one family, not complete season scheduling**. Durable registration of
+scheduler entries from newly committed schedules and a genuine complete
+source/sole-consumer proof are not supplied. Rent discovery/publication in
+this repository is explicitly isolated test-only, not a production publisher.
+Other domain families, current production source roles, same scoped worker
+session, real control/lease supervisor plus recovery barrier, actual
+registered Node composition, reviewed restart successor and owner attestation
+remain mandatory. Do not set `assert_continuous_due_consumer_ownership` true
+or issue a host release merely because this one mapping passes a fixture.

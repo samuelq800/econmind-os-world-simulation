@@ -104,7 +104,7 @@ begin
  if (link.start_receipt_id,link.due_key,link.event_original) is distinct from (h->>'startReceiptId',key,e) then raise exception 'DUE_STABLE_INTENT_CONFLICT';end if;
  select * into strict c from world_v2.command_submission x where x.world_id=p_world and x.command_id=link.command_id;
  select * into strict q from world_v2.command_queue x where x.world_id=p_world and x.command_id=link.command_id for update;
- if c.command_fingerprint<>link.command_fingerprint or q.authority_kind<>'VERSIONED_AUTOMATIC' or q.available_at_sim_time::numeric<>(e->>'dueSimTime')::numeric
+ if c.command_fingerprint<>link.command_fingerprint or q.authority_kind<>'VERSIONED_AUTOMATIC' or q.available_at_sim_time::numeric<(e->>'dueSimTime')::numeric or q.available_at_sim_time>sim or q.available_at_sim_time<>c.sim_time
   or q.priority_rank<>(right(e->>'priorityId',3))::int then raise exception 'DUE_COMMAND_SCOPE_INVALID';end if;
  select * into r from world_v2.command_receipt x where x.world_id=p_world and x.command_id=link.command_id;
  if not found then

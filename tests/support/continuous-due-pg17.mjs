@@ -30,10 +30,11 @@ create function world_v2.reject_authoritative_history_mutation() returns trigger
 create table world_v2.world_head(world_id text primary key,world_version bigint,event_sequence bigint);
 create table world_v2.world_writer_lease(world_id text primary key,holder_id text,fencing_token bigint,acquired_at_real timestamptz,renewed_at_real timestamptz,lease_expires_at_real timestamptz);
 grant select,update(world_version) on world_v2.world_head to world_v2_preopen_owner;grant select,update(renewed_at_real,lease_expires_at_real) on world_v2.world_writer_lease to world_v2_preopen_owner;
-create table world_v2.command_submission(world_id text,command_id text,command_fingerprint text,primary key(world_id,command_id),unique(world_id,command_id,command_fingerprint));
-create table world_v2.authoritative_event(world_id text,event_id text,world_version bigint,causation_command_id text,primary key(world_id,event_id));
+create table world_v2.command_submission(world_id text,command_id text,command_fingerprint text,sim_time bigint,command_type text,office_id text,country_id text,canonical_payload text,idempotency_key text,primary key(world_id,command_id),unique(world_id,command_id,command_fingerprint));
+create table world_v2.authoritative_event(world_id text,event_id text,world_version bigint,causation_command_id text,event_type text,primary key(world_id,event_id));
 create table world_v2.command_queue(world_id text,command_id text,authority_kind text,queue_state text,available_at_sim_time bigint,priority_rank int,primary key(world_id,command_id));
-create table world_v2.command_receipt(world_id text,command_id text,command_fingerprint text,outcome text,world_version_after bigint,sim_time bigint,event_ids jsonb,primary key(world_id,command_id));create table world_v2.runtime_read_seat(world_id text);create table world_v2.world_command_execution_registration(world_id text);
+create table world_v2.command_receipt(world_id text,command_id text,command_fingerprint text,outcome text,world_version_after bigint,sim_time bigint,event_ids jsonb,primary key(world_id,command_id));
+create table world_v2.postwar_industry_work_publication(world_id text,schedule_command_id text,command_id text,command_fingerprint text,source_ref text,rule_version text,primary key(world_id,schedule_command_id));create table world_v2.runtime_read_seat(world_id text);create table world_v2.world_command_execution_registration(world_id text);
 create table world_v2.opening_seed_simulation_source(world_id text,seed_fingerprint text,authorization_reference text,rows_jsonl text);
 create table world_v2.runtime_opening_admission(world_id text,admission_ref text,seed_id text,seed_fingerprint text,model_version text,replay_binding text,admitted_at_real timestamptz);
 create table world_v2.runtime_admission_publication_permit(authorization_id text,authorization_sha256 text,world_id text,seed_id text,seed_fingerprint text,model_version text,replay_binding text,valid_from timestamptz,valid_until timestamptz);
@@ -128,28 +129,51 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
  assert.equal((await due(next)).state,'HOLD');
  // Explicit synthetic domain publisher; real family-specific publisher must
  // validate actual economic original, exact due mapping and scoped grants.
- await admin.query("create function world_v2.stage_continuous_due_intent(text,text,text,jsonb,text) returns jsonb language plpgsql as $$begin insert into world_v2.command_submission values($1,'FIXTURE_COMMAND','sha256:'||repeat('a',64));insert into world_v2.command_queue values($1,'FIXTURE_COMMAND','VERSIONED_AUTOMATIC','PENDING',0,100);return jsonb_build_object('dueKey',$3,'commandId','FIXTURE_COMMAND','commandFingerprint','sha256:'||repeat('a',64));end$$");
+ await admin.query("create function world_v2.stage_continuous_due_intent(text,text,text,jsonb,text) returns jsonb language plpgsql as $$begin insert into world_v2.command_submission(world_id,command_id,command_fingerprint,sim_time) values($1,'FIXTURE_COMMAND','sha256:'||repeat('a',64),0);insert into world_v2.command_queue values($1,'FIXTURE_COMMAND','VERSIONED_AUTOMATIC','PENDING',0,100);return jsonb_build_object('dueKey',$3,'commandId','FIXTURE_COMMAND','commandFingerprint','sha256:'||repeat('a',64));end$$");
  assert.equal((await pulse(4)).sequence,'5');
  const stage=await due(next);assert.equal(stage.state,'BACKLOG');assert.deepEqual(await due(next),stage);
  assert.equal(JSON.parse((await head()).schedulerBytes).scheduledEvents[0].status,'PENDING');
  await admin.query("update world_v2.command_queue set queue_state='FINALIZED' where world_id=$1",[world]);
  await admin.query("insert into world_v2.command_receipt values($1,'FIXTURE_COMMAND','sha256:'||repeat('a',64),'COMMITTED',1,0,'[\"FIXTURE_EFFECT\"]')",[world]);
  await assert.rejects(due(next),/DUE_RECEIPT_EVENT_MISMATCH/);
- await admin.query("insert into world_v2.authoritative_event values($1,'FIXTURE_EFFECT',1,'FIXTURE_COMMAND')",[world]);
+ await admin.query("insert into world_v2.authoritative_event(world_id,event_id,world_version,causation_command_id) values($1,'FIXTURE_EFFECT',1,'FIXTURE_COMMAND')",[world]);
  assert.equal((await pulse(5)).sequence,'6');
  const completed=await due(next);assert.equal(completed.completedDueKey,stage.dueKey);assert.equal(JSON.parse(completed.checkpoint.schedulerBytes).scheduledEvents[0].status,'COMPLETED');
  assert.deepEqual(await head(),completed.checkpoint);
  await assert.rejects(due(next),{code:'40001'});
  assert.equal((await due(await head())).state,'CURRENT');
  assert.equal((await admin.query('select count(*)::int n from private.season1_runtime_due_fact')).rows[0].n,1);
+ // First actual family mapping reads immutable publication; no generic
+ // production publisher in fixture. Create isolated schedule + source ledger.
+ await admin.query("drop function world_v2.stage_continuous_due_intent(text,text,text,jsonb,text)");
+ await admin.query(await readFile(new URL('../../database/proposals/continuous-owner/industry-due-publication-link.sql',import.meta.url),'utf8'));
+ const scheduleFp='sha256:'+'b'.repeat(64),workFp='sha256:'+'c'.repeat(64),terms={facilityId:'FACILITY_1',runId:'RUN_1',endsAtSimTime:'0',sourceRef:'SOURCE_1'};
+ await admin.query("insert into world_v2.command_submission values($1,'SCHEDULE_1',$2,0,'CORE_INDUSTRY_RUN_SCHEDULE_V1','INDUSTRY','COUNTRY_00',$3,'SCHEDULE_1')",[world,scheduleFp,JSON.stringify(terms)]);
+ const ik=(await admin.query("select 'INDUSTRY_WORK_'||upper(encode(sha256(convert_to(world_v2.canonical_json(jsonb_build_array($1::text,$2::text,'INDUSTRY_FIRST_DAY_WORK_RULE_V1')),'UTF8')),'hex')) k",[world,scheduleFp])).rows[0].k;
+ const event={eventType:'INDUSTRY_FIRST_DAY_WORK_DUE_V1',priorityId:'ORDER_PRIORITY_000',status:'PENDING',scheduledEventId:'SCHEDULE_1',idempotencyKey:ik,dueSimTime:'0'};
+ const src=async e=>(await admin.query('select private.continuous_industry_due_source($1,$2) s',[world,e])).rows[0].s;
+ assert.equal(await src(event),null);
+ await admin.query("insert into world_v2.command_receipt values($1,'SCHEDULE_1',$2,'COMMITTED',2,0,'[\"SCHEDULE_EFFECT\"]')",[world,scheduleFp]);
+ await admin.query("insert into world_v2.authoritative_event values($1,'SCHEDULE_EFFECT',2,'SCHEDULE_1','INDUSTRY_FIRST_DAY_RUN_SCHEDULED_V1')",[world]);
+ assert.equal(await src({...event,idempotencyKey:'WRONG'}),null);
+ const resolved=await src(event);assert.equal(resolved.expectedCommandId,'COMMAND_'+ik);assert.equal(resolved.facilityId,'FACILITY_1');
+ await admin.query("insert into world_v2.command_submission values($1,$2,$3,0,'CORE_INDUSTRY_FIRST_DAY_WORK_V1',null,'COUNTRY_00',$4,$2)",[world,resolved.expectedCommandId,workFp,JSON.stringify({runId:'RUN_1',scheduleCommandFingerprint:scheduleFp})]);
+ await admin.query("insert into world_v2.postwar_industry_work_publication values($1,'SCHEDULE_1',$2,$3,'SOURCE_1','INDUSTRY_FIRST_DAY_WORK_RULE_V1')",[world,resolved.expectedCommandId,workFp]);
+ const start=(await head()).startReceiptId;
+ const stable=(await admin.query("select encode(sha256(convert_to(jsonb_build_array('season1-due-v1',$1::text,$2::text,$3::jsonb-'status')::text,'UTF8')),'hex') k",[world,start,event])).rows[0].k;
+ // No real runtime receives this direct privilege; only disposable test of owner linker.
+ await admin.query("grant execute on function world_v2.stage_continuous_due_intent(text,text,text,jsonb,text) to business_worker");
+ assert.equal((await pulse(6)).sequence,'7');
+ const linked=(await k.query("select world_v2.stage_continuous_due_intent($1,'CONTINUOUS_REF',$2,$3,$4) s",[world,stable,event,start])).rows[0].s;
+ assert.equal(linked.commandId,resolved.expectedCommandId);assert.equal(linked.commandFingerprint,workFp);
  await admin.query("update private.season1_continuous_host_pulse set observed_at=now()-interval '16 seconds'");
- await assert.rejects(pulse(6),{code:'55000'});
+ await assert.rejects(pulse(7),{code:'55000'});
  await assert.rejects(k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world]),{code:'42501'});
  await admin.query("insert into private.season1_continuous_host_revoke values($1,now(),'FIXTURE_REVOKE')",[world]);
- await assert.rejects(pulse(6),{code:'42501'});
+ await assert.rejects(pulse(7),{code:'42501'});
  await assert.rejects(k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world]),{code:'42501'});
  await admin.query("select world_v2.revoke_continuous_execution($1,'CONTINUOUS_REF','fixture')",[world]);
  await assert.rejects(k.query("select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",[world]),{code:'42501'});
  await assert.rejects(w.query("select world_v2.extend_continuous_held($1,'CONTINUOUS_REF',3,$2)",[world,expiry]),{code:'42501'});
- console.log('PASS: PG17 due staging/actual receipt completion exact once; SCRAM exact roles, missing release/pulse/due owner HOLD, exact PID and CAS, stale pulse HOLD, bridge direct deny, atomic rollback, one start+handoff, live renewal/fact read, cutoff, revocation.');
+ console.log('PASS: PG17 real Industry original/publication link; due staging/actual receipt completion exact once; SCRAM exact roles, missing release/pulse/due owner HOLD, exact PID and CAS, stale pulse HOLD, bridge direct deny, atomic rollback, one start+handoff, live renewal/fact read, cutoff, revocation.');
 }finally{await Promise.allSettled([admin.end(),w?.end(),k?.end(),reader?.end()]);}
