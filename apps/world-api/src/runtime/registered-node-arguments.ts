@@ -5,6 +5,7 @@ import { launchDecisionTime } from './registered-node-launch-check.js';
 
 export type RegisteredNodeAction =
   | Readonly<{ kind: 'HTTP' }>
+  | Readonly<{ kind: 'PREOPEN_HTTP' }>
   | Readonly<{ kind: 'CONSUME_RESIDENT' }>
   | Readonly<{ kind: 'ISOLATED_RENT_RECOVERY' }>
   | Readonly<{ kind: 'PUBLISH_LAUNCH_CHECK' }>
@@ -37,6 +38,8 @@ export function parseRegisteredNodeArguments(
   if (!configurationPath?.startsWith('/'))
     throw Error('ABSOLUTE_NODE_CONFIGURATION_PATH_REQUIRED');
   if (args.length === 1) return { configurationPath, action: { kind: 'HTTP' } };
+  if (args.length === 2 && args[1] === '--preopen-http')
+    return { configurationPath, action: { kind: 'PREOPEN_HTTP' } };
   if (args.length === 2 && args[1] === '--consume-resident')
     return { configurationPath, action: { kind: 'CONSUME_RESIDENT' } };
   if (args.length === 2 && args[1] === '--publish-launch-check')
@@ -97,4 +100,23 @@ export function parseRegisteredNodeArguments(
       },
     };
   throw Error('EXPLICIT_REGISTERED_NODE_ACTION_REQUIRED');
+}
+
+/** PREOPEN is a server-owned closed intake, not authority to register, renew,
+ * consume or launch. Keep the existing definitive-rejection transport gate
+ * enabled for the entire lifetime and require lobby navigation unconfigured. */
+export function registeredPreopenHttpGate(
+  action: RegisteredNodeAction,
+  environment: NodeJS.ProcessEnv,
+): (() => true) | undefined {
+  if (action.kind !== 'PREOPEN_HTTP') return undefined;
+  for (const key of [
+    'WORLD_LOBBY_API_ENABLED',
+    'WORLD_LOBBY_COUNTRY_NAVIGATION_ENABLED',
+  ]) {
+    const value = environment[key];
+    if (value !== undefined && value !== 'false')
+      throw Error('REGISTERED_PREOPEN_LOBBY_MUST_BE_CLOSED');
+  }
+  return () => true;
 }
