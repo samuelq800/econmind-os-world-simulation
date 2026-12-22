@@ -36,6 +36,16 @@ const PROTECTED_CHUNKED_SOURCE_PROPOSALS = Object.freeze([
   'chunked-opening-inventory-preactivation-guard.sql',
   'chunked-opening-legacy-publication-preactivation-guard.sql',
   'chunked-opening-payload-representation.sql',
+  'central-bank-omo-chunked-opening-header.sql',
+  'chunked-opening-office-projection-adapter.template.sql',
+  'postwar-day-one-fx-chunked-source-proof.sql',
+  'postwar-finance-social-chunked-opening-header.sql',
+  'social-prefix-compact-source-bridge.sql',
+]);
+const PROTECTED_CHUNKED_NESTED_PROPOSALS = Object.freeze([
+  'chunked-source-consumer/inventory-index-reader.sql',
+  'chunked-source-consumer/legacy-index-readers.sql',
+  'chunked-source-consumer/legacy-publication-guard.sql',
 ]);
 const EXPECTED_NON_CLOCK_PROPOSALS = Object.freeze([
   'canonical-json-scalar-fast-path.sql',
@@ -432,7 +442,10 @@ describe('unapproved postwar schema delta package boundary', () => {
       );
     }
   });
-  it.each(PROTECTED_CHUNKED_SOURCE_PROPOSALS)(
+  it.each([
+    ...PROTECTED_CHUNKED_SOURCE_PROPOSALS,
+    ...PROTECTED_CHUNKED_NESTED_PROPOSALS,
+  ])(
     'refuses %s bytes and standalone installation in the ordinary packager',
     async (name) => {
       const path = `database/proposals/${name}`;
