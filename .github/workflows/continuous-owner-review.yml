@@ -1,0 +1,63 @@
+name: Continuous owner and due review (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/continuous-owner-review.yml'
+      - 'database/proposals/continuous-owner/**'
+      - 'database/proposals/season1-runtime-clock-*.sql'
+      - 'apps/world-api/src/runtime/registered-continuous-*.ts'
+      - 'apps/world-api/src/runtime/registered-node-service.ts'
+      - 'apps/world-api/src/integration/season1-admin-launch-route.ts'
+      - 'apps/world-worker/src/time/registered-world-execution-state.ts'
+      - 'tests/support/continuous-*-pg17.mjs'
+      - 'tests/support/season1-runtime-clock-continuous-pglite.mjs'
+      - 'tests/world-api/season1-*.test.ts'
+permissions:
+  contents: read
+jobs:
+  isolated-continuous:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - name: Install pinned dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Compile actual Core, Worker and API
+        run: |
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api typecheck
+      - name: Run targeted clock and admin-route tests
+        run: |
+          pnpm exec vitest run tests/world-api/season1-admin-launch-route.test.ts tests/world-api/season1-runtime-clock-start.test.ts
+          node tests/support/season1-runtime-clock-continuous-pglite.mjs
+      - name: Fresh local PostgreSQL 17 owner and due fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          for fixture in continuous-owner-pg17 continuous-due-pg17; do
+            container="continuous-fixture-${fixture}"
+            docker run --rm -d --name "$container" --network host \
+              -e POSTGRES_PASSWORD=fixture-only-password postgres:17 \
+              -c cluster_name=econmind_continuous_disposable \
+              -c listen_addresses=127.0.0.1 -p 55483
+            trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+            for i in $(seq 1 60); do
+              if docker exec "$container" pg_isready -h 127.0.0.1 -p 55483 -U postgres >/dev/null; then break; fi
+              sleep 1
+            done
+            FIXTURE_PORT=55483 node "tests/support/${fixture}.mjs"
+            docker stop "$container" >/dev/null
+            trap - EXIT
+          done
