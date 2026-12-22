@@ -8,6 +8,8 @@ on:
       - "database/proposals/helpers/derive-opening-compact-indexes.mjs"
       - "database/proposals/helpers/render-legacy-chunked-adapters.mjs"
       - "database/proposals/helpers/render-legacy-owner-replacement.mjs"
+      - "database/proposals/helpers/render-legacy-inventory-replacement.mjs"
+      - "tests/support/chunked-opening-legacy-guard-pglite.mjs"
       - "tests/support/chunked-opening-legacy-owner-*.mjs"
       - "tests/support/chunked-opening-compact-derivation.test.mjs"
       - "tests/support/chunked-opening-legacy-adapters.test.mjs"
@@ -67,3 +69,19 @@ jobs:
             sleep 1
           done
           FIXTURE_PORT=55494 node tests/support/chunked-opening-legacy-owner-native.mjs
+      - name: Native PostgreSQL 17 legacy publication source guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=legacy-guard-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_legacy_guard_disposable \
+            -c listen_addresses=127.0.0.1 -p 55495
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55495 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55495 node tests/support/chunked-opening-legacy-guard-pglite.mjs
