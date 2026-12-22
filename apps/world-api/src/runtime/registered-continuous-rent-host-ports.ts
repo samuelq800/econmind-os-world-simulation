@@ -115,7 +115,7 @@ export async function openConfiguredContinuousRentHostPorts(input: {
       throw new AggregateError(
         [e, cleanup],
         'CONTINUOUS_RENT_PUBLISHER_DRAIN_FAILED',
-        { cause: e },
+        { cause: cleanup },
       );
     }
     throw e;
