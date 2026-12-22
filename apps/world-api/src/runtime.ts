@@ -198,7 +198,11 @@ function createApiServer(
     postwarTradeConnection !== undefined ||
     postwarIndustryConnection !== undefined ||
     postwarSocialConnection !== undefined ||
-    postwarTreasuryFxConnection !== undefined
+    postwarTreasuryFxConnection !== undefined ||
+    // A supplied closed-intake gate must cover the Finance-only compatibility
+    // composition too. The structured mux preserves original receipt recovery.
+    (postwarFinanceConnection !== undefined &&
+      commandRecoveryRequired !== undefined)
       ? createPostwarOfficeNodeRoute(
           {
             ...(postwarCentralBankConnection
