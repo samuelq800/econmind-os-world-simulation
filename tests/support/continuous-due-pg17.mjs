@@ -787,8 +787,8 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
  do $$declare n text;begin foreach n in array array['runtime_admission_publication_revocation','postwar_industry_first_day_source_revocation','postwar_industry_original_revocation'] loop
  execute format('create trigger a00_postwar_revocation_fence before insert on world_v2.%I for each row execute function world_v2.advance_postwar_revocation_fence()',n);
  end loop;end$$;
- do $$begin if to_regprocedure('world_v2.read_continuous_industry_due_source(text,text,bigint,text)') is null then
- execute $stub$create function world_v2.read_continuous_industry_due_source(text,text,bigint,text) returns jsonb language sql as $body$select null::jsonb$body$$stub$;end if;end$$;`);
+ do $outer$begin if to_regprocedure('world_v2.read_continuous_industry_due_source(text,text,bigint,text)') is null then
+ execute $stub$create function world_v2.read_continuous_industry_due_source(text,text,bigint,text) returns jsonb language sql as $body$select null::jsonb$body$stub$;end if;end$outer$;`);
   await admin.query('set role world_v2_industry_source_owner');
   await admin.query(await readFile(new URL('../../database/proposals/continuous-owner/industry-source-digest-bridge.sql',import.meta.url),'utf8'));
   await admin.query('reset role; set role world_v2_revocation_fence_owner');

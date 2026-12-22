@@ -35,6 +35,14 @@ const COMPANION_SEASON_PROPOSALS = Object.freeze([
   'season1-fixed-h0-initialization.sql',
   'season1-fixed-h0-enrollment-companion.sql',
 ]);
+// Exact source-import components, never standalone ordinary SQL.
+const PROTECTED_CHUNKED_SOURCE_PROPOSALS = Object.freeze([
+  'chunked-opening-compact-indexes.sql',
+  'chunked-opening-inventory-index-adapter.sql',
+  'chunked-opening-inventory-preactivation-guard.sql',
+  'chunked-opening-legacy-publication-preactivation-guard.sql',
+  'chunked-opening-payload-representation.sql',
+]);
 const EXPECTED_NON_CLOCK_PROPOSALS = Object.freeze([
   'canonical-json-scalar-fast-path.sql',
   'captain-operating-custody.sql',
@@ -409,7 +417,8 @@ describe('unapproved postwar schema delta package boundary', () => {
         (n) =>
           n.endsWith('.sql') &&
           !EXCLUDED_CLOCK_PROPOSALS.includes(n) &&
-          !COMPANION_SEASON_PROPOSALS.includes(n),
+          !COMPANION_SEASON_PROPOSALS.includes(n) &&
+          !PROTECTED_CHUNKED_SOURCE_PROPOSALS.includes(n),
       )
       .sort();
     expect(selected).toEqual([...EXPECTED_NON_CLOCK_PROPOSALS].sort());
@@ -417,6 +426,7 @@ describe('unapproved postwar schema delta package boundary', () => {
     for (const name of [
       ...EXCLUDED_CLOCK_PROPOSALS,
       ...COMPANION_SEASON_PROPOSALS,
+      ...PROTECTED_CHUNKED_SOURCE_PROPOSALS,
     ]) {
       expect(names).toContain(name);
       expect(selected).not.toContain(name);
@@ -429,6 +439,26 @@ describe('unapproved postwar schema delta package boundary', () => {
       );
     }
   });
+  it.each(PROTECTED_CHUNKED_SOURCE_PROPOSALS)(
+    'refuses %s bytes and standalone installation in the ordinary packager',
+    async (name) => {
+      const path = `database/proposals/${name}`;
+      const bytes = await readFile(new URL(`../../${path}`, import.meta.url));
+      expect(() => classifyDeltaTransaction(bytes)).toThrow(
+        'CHUNKED_OPENING_REQUIRES_PROTECTED_SOURCE_INSTALLER',
+      );
+      const f = fixture('select 1;');
+      f.candidate.pins.proposals[0] = {
+        ...f.candidate.pins.proposals[0]!,
+        id: name.slice(0, -4),
+        path,
+      };
+      f.sources.set(path, Buffer.from('select 1;'));
+      expect(() =>
+        createUnapprovedSchemaDeltaPlan(f.candidate, f.sources),
+      ).toThrow('CHUNKED_OPENING_REQUIRES_PROTECTED_SOURCE_INSTALLER');
+    },
+  );
   it.each([
     'season1-fixed-h0-initialization.sql',
     'season1-490-forward/install.sql',
@@ -948,3 +978,4 @@ describe('fixed logistics V2 utility forward', () => {
     expect(result.stderr).toContain('ABSOLUTE_PATHS_REQUIRED');
   });
 });
+

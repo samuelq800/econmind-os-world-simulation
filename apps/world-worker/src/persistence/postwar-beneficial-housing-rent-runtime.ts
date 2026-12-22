@@ -10,6 +10,7 @@ import {
 import { readPostwarSocialRuntimeConnectionResources } from '../runtime-preparation/social-runtime-connection.js';
 import {
   readRegisteredWorldExecutionFrom,
+  readRegisteredWorldPreparationFrom,
   registeredWorldExecutionClockScope,
   type RegisteredWorldExecutionState,
 } from '../time/registered-world-execution-state.js';
@@ -1028,12 +1029,28 @@ function constructRentRuntime(
       preparationOwners.set(token, runtime);
       reserved = true;
       await config.database.transaction(async (tx) => {
-        const registered = await registeredFrom(tx, b);
+        // Cold DATA preparation may precede START. The separate identity RPC
+        // proves the exact registered original without granting a running
+        // execution/Clock. All derive/claim/settle paths still require RUNNING.
+        const identity = registeredClock
+          ? await readRegisteredWorldPreparationFrom(tx, registeredClock)
+          : null;
+        if (
+          identity &&
+          (identity.worldId !== world ||
+            identity.workerId !== config.workerId ||
+            identity.consumerRole !== config.workerRole ||
+            identity.seedId !== b.seedId ||
+            identity.seedFingerprint !== b.seedFingerprint ||
+            identity.clockSourceRef !== config.clockBindingRef)
+        )
+          invalid('ACTUAL_REGISTERED_CHILD_PREPARATION_REQUIRED');
         const row = await withReader(tx, () =>
           lockBeneficialRentHeaderFrom(tx, world, b.receipts[0]!.countryId),
         );
         checkBase(b, row);
-        registeredAdmission(registered, row.admission_ref);
+        if (identity && identity.admissionRef !== row.admission_ref)
+          invalid('ACTUAL_REGISTERED_CHILD_ADMISSION_REQUIRED');
       });
       if (closed) invalid('RUNTIME_RETIRED_DURING_PREPARATION');
       prepared = token;
@@ -1264,7 +1281,9 @@ function constructRentRuntime(
       });
     },
     readContinuousRentFrontier(
-      input: Parameters<PostwarBeneficialHousingRentRuntime['readContinuousRentFrontier']>[0],
+      input: Parameters<
+        PostwarBeneficialHousingRentRuntime['readContinuousRentFrontier']
+      >[0],
     ) {
       return run(async () => {
         const b = base(),

@@ -38,6 +38,9 @@ on:
       - 'tests/world-core/continuous-rent-frontier.test.ts'
       - 'tests/world-api/continuous-rent-host-cohort.test.ts'
       - 'tests/support/continuous-rent-runtime-frontier-pg17.mjs'
+      - 'apps/world-worker/src/time/registered-world-execution-state.ts'
+      - 'database/proposals/continuous-owner/registered-continuous-preparation-identity.sql'
+      - 'tests/support/continuous-preparation-identity-pg17.mjs'
       - 'tests/support/continuous-industry-coverage-pg17.mjs'
       - 'database/proposals/helpers/render-social-opening-match-chunked.mjs'
       - 'tests/support/social-opening-match-chunked-pg17.mjs'
@@ -111,6 +114,7 @@ jobs:
           FIXTURE_PORT=55483 node tests/support/continuous-consumer-recovery-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-rent-coverage-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-rent-runtime-frontier-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-preparation-identity-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-industry-coverage-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/social-opening-match-chunked-pg17.mjs
           FIXTURE_PORT=55483 node tests/support/continuous-lease-control-pg17.mjs
