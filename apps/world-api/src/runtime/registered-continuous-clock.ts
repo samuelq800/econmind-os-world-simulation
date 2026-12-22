@@ -270,7 +270,7 @@ export function createRegisteredContinuousScheduleDrain(input:{
     if(r.state==='CURRENT')return 'CURRENT';
     if(r.state!=='REGISTERED'||!r.event||typeof r.event!=='object')throw Error('CONTINUOUS_SCHEDULE_UNKNOWN_OUTCOME');
     const e=r.event as {scheduledEventId:string;eventType:string;dueSimTime:string;idempotencyKey:string;priorityId:string;status:string};
-    if(e.status!=='PENDING'||e.eventType!=='INDUSTRY_FIRST_DAY_WORK_DUE_V1'||e.priorityId!=='ORDER_PRIORITY_000')
+    if(e.status!=='PENDING'||!['INDUSTRY_FIRST_DAY_WORK_DUE_V1','SOCIAL_JOB_MATCH_DUE_V1','INDUSTRY_OPERATING_WAGE_DUE_V1'].includes(e.eventType)||e.priorityId!=='ORDER_PRIORITY_000')
       throw Error('CONTINUOUS_SCHEDULE_SOURCE_INVALID');
     const old=parseHead(head),next=parseHead(r.checkpoint);
     const canonical=scheduleEventInput(scheduledEventId(e.scheduledEventId),e.eventType,SimTime.fromTicks(e.dueSimTime),e.idempotencyKey,schedulerPriorityId(e.priorityId));
