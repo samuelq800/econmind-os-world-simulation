@@ -313,11 +313,16 @@ config only after verifying their compatibility with the current catalog
 and committed events, then repeat readiness and authorized readback
 before reopening the gateway.
 
-The existing Office connection workflow retains the tested Linux image for five
-days under `registered-http-image-<World SHA>`. To use that artifact on an
-authorized host, verify the artifact digest from the GitHub run, unzip it, run
-`sha256sum -c SHA256SUMS`, and use `docker load -i registered-node.tar.gz`.
-Check both revision labels against the approved release pair. Mount the host
-configuration and its referenced secrets separately at runtime. After artifact
-expiry, the same Git revision and pinned base can be built with the command
-above. Loading an image does not activate the service or season.
+For an isolated Office connection image check, dispatch from World `main`
+with the full `world_revision` and `companion_revision` in the reviewed
+[`ci-pair.txt`](../../deploy/registered-node/ci-pair.txt). Its third field is
+the companion commit’s `supabase/migrations` Git tree. Review a new line in
+place of the current one for each subsequent pair. The workflow revision may
+be newer than the selected World source. PR checks exercise the PR head
+against the catalog pin and do not qualify the selected pair for release.
+
+The workflow logs the image ID and export checksum without uploading the
+image or plan. For transfer use a separately authorized build and private
+retention path. Check both revision labels and the retained bytes before use.
+Mount configuration and secrets separately. Loading an image does not
+activate the service or season.
