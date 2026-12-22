@@ -2,17 +2,29 @@
  * or execution. Run each exact generated transaction only in the protected
  * release. On unknown COMMIT reconcile via independent readback, no blind retry.
  */
-import {readFileSync} from 'node:fs';
-const world='WORLD_POSTWAR_GCU_OPENING_20261029_V1';
-const fingerprint='sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a';
-const seedSha='fda043f64940ef8429ac98cc04c5f803fa5e93b84475509e43e8311cf06493f4';
-export const countries=Object.freeze(Array.from({length:70},(_,i)=>'COUNTRY_'+String(i+1).padStart(2,'0')));
-const checkRef=(ref)=>{if(!/^ADMISSION_[A-F0-9]{64}$/.test(ref))throw Error('EXACT_REAL_ADMISSION_REFERENCE_REQUIRED');};
-export function capacityTransaction(country,ref,capsule){
- if(!countries.includes(country))throw Error('COUNTRY_OUTSIDE_EXACT_70');checkRef(ref);
- if(typeof capsule!=='string'||Buffer.byteLength(capsule)>2097152)throw Error('EXACT_OFFICIAL_CAPSULE_REQUIRED');
- const quoted=capsule.replaceAll("'","''");
- return `begin isolation level read committed;
+import { readFileSync } from 'node:fs';
+const world = 'WORLD_POSTWAR_GCU_OPENING_20261029_V1';
+const fingerprint =
+  'sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a';
+const seedSha =
+  'fda043f64940ef8429ac98cc04c5f803fa5e93b84475509e43e8311cf06493f4';
+export const countries = Object.freeze(
+  Array.from(
+    { length: 70 },
+    (_, i) => 'COUNTRY_' + String(i + 1).padStart(2, '0'),
+  ),
+);
+const checkRef = (ref) => {
+  if (!/^ADMISSION_[A-F0-9]{64}$/.test(ref))
+    throw Error('EXACT_REAL_ADMISSION_REFERENCE_REQUIRED');
+};
+export function capacityTransaction(country, ref, capsule) {
+  if (!countries.includes(country)) throw Error('COUNTRY_OUTSIDE_EXACT_70');
+  checkRef(ref);
+  if (typeof capsule !== 'string' || Buffer.byteLength(capsule) > 2097152)
+    throw Error('EXACT_OFFICIAL_CAPSULE_REQUIRED');
+  const quoted = capsule.replaceAll("'", "''");
+  return `begin isolation level read committed;
  set local search_path=pg_catalog,pg_temp;
  do $guard$ begin
  if session_user<>'postgres' or current_user<>'postgres' or current_setting('role')<>'none'
@@ -34,9 +46,9 @@ export function capacityTransaction(country,ref,capsule){
  then raise exception 'SEASON1_NATIVE_CAPACITY_READBACK_MISSING';end if;end $readback$;
  commit;`;
 }
-export function capacityReadback(ref){
- checkRef(ref);
- return `begin isolation level repeatable read read only;
+export function capacityReadback(ref) {
+  checkRef(ref);
+  return `begin isolation level repeatable read read only;
  set local search_path=pg_catalog,pg_temp;
  select jsonb_build_object('admissionRef','${ref}','canonicalSeedSha256','${seedSha}',
  'countryCount',count(*),'rawSourceHashes',jsonb_object_agg(country_id,source_sha256 ORDER BY country_id),
@@ -53,10 +65,16 @@ export function capacityReadback(ref){
  from world_v2.finance_budget_capacity_original where world_id='${world}';
  rollback;`;
 }
-if(import.meta.url===new URL('file://'+process.argv[1]).href){
- const [kind,ref,country,capsuleFile]=process.argv.slice(2);
- if(kind==='country')console.log(capacityTransaction(country,ref,JSON.parse(readFileSync(capsuleFile,'utf8'))[country]));
- else if(kind==='readback')console.log(capacityReadback(ref));
- else throw Error('REQUIRES_EXACT_ADMISSION_AND_EXPLICIT_MODE');
+if (import.meta.url === new URL('file://' + process.argv[1]).href) {
+  const [kind, ref, country, capsuleFile] = process.argv.slice(2);
+  if (kind === 'country')
+    console.log(
+      capacityTransaction(
+        country,
+        ref,
+        JSON.parse(readFileSync(capsuleFile, 'utf8'))[country],
+      ),
+    );
+  else if (kind === 'readback') console.log(capacityReadback(ref));
+  else throw Error('REQUIRES_EXACT_ADMISSION_AND_EXPLICIT_MODE');
 }
-
