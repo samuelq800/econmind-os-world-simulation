@@ -1,0 +1,48 @@
+name: Beneficial rent compact source review (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/beneficial-rent-compact-review.yml'
+      - 'database/proposals/beneficial-rent-compact-source.sql'
+      - 'database/proposals/helpers/derive-beneficial-rent-compact-index.mjs'
+      - 'tests/support/beneficial-rent-compact-*.mjs'
+permissions:
+  contents: read
+jobs:
+  isolated-rent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile
+      - name: Synthetic derivation and isolated database checks
+        run: |
+          node --test tests/support/beneficial-rent-compact-index.mjs
+          node tests/support/beneficial-rent-compact-source-pglite.mjs
+      - name: Native PostgreSQL 17 exact same compact fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=rent-compact-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_rent_disposable \
+            -c listen_addresses=127.0.0.1 -p 55483
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55483 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55483 node tests/support/beneficial-rent-compact-source-pglite.mjs
