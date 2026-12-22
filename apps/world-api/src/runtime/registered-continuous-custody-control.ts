@@ -22,7 +22,7 @@ export async function bindRegisteredContinuousCustodyControl(input:{
  const actual=createRegisteredContinuousControlRead({database:input.database,worldId:original.worldId,workerId:original.workerId,
  registrationRef:ref,preopenRegistrationRef:preRef});
  const running=await input.preopen.bindRunningLease(ref);
- let mode:'PREOPEN'|'RUNNING'|undefined,halted=false,rawFact:RawFact|undefined;
+ let mode:'PREOPEN'|'RUNNING'|undefined,halted=false,rawFact:RawFact|undefined,writePredecessor:RawFact|undefined;
  let rawObservation:Awaited<ReturnType<typeof original.observe>>|undefined;
  let latest:NativeControlObservation|undefined;
  function mapFact(f:RawFact){
@@ -60,10 +60,11 @@ export async function bindRegisteredContinuousCustodyControl(input:{
    if(halted||!rawObservation||!rawFact||mode!=='PREOPEN'||latest?.mode!=='PREOPEN'||control.registrationRef!==ref||
     control.revision!=='0'||!sameMapped(rawFact,prior)||rawObservation.revision!==rawFact.revision)
     throw Error('CONTINUOUS_CUSTODY_PREOPEN_PREDECESSOR_MISMATCH');
+   writePredecessor=rawFact;
    return input.preopen.preopenLease.extendHeld(rawObservation,rawFact,next,signal);
   },
   async confirmHandoff(prior,next,known,signal){
-   if(halted||mode!=='PREOPEN'||!rawFact||!sameMapped(rawFact,prior))return false;
+   if(halted||mode!=='PREOPEN'||!writePredecessor||!sameMapped(writePredecessor,prior))return false;
    signal.throwIfAborted();
    const o=await actual();
    if(o.mode!=='RUNNING'||o.recovery!=='CLEAR'||!o.startReceiptId)return false;
@@ -109,7 +110,7 @@ export async function bindRegisteredContinuousCustodyControl(input:{
     }
     if(raw.registrationRef!==preRef||raw.worldId!==o.worldId||raw.workerId!==o.workerId||raw.mode!=='PREOPEN'||raw.intake!=='CLOSED'||raw.recovery!=='CLEAR')
      throw Error('CONTINUOUS_CUSTODY_PREOPEN_OBSERVATION_MISMATCH');
-    mode='PREOPEN';rawObservation=raw;latest=o;
+    mode='PREOPEN';writePredecessor=undefined;rawObservation=raw;latest=o;
     return Object.freeze({...o,checkInMs:Math.min(o.checkInMs,raw.checkInMs)});
    }catch(e){halted=true;throw e;}
   },
