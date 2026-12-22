@@ -27,6 +27,9 @@ on:
       - 'tests/support/continuous-social-owner-coverage-pg17.mjs'
       - 'packages/core/src/time/daily-settlement-boundary.ts'
       - 'tests/world-core/daily-settlement-boundary.test.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-host-config.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-host-transport.ts'
+      - 'tests/world-api/registered-continuous-host-transport.test.ts'
       - 'tests/support/continuous-industry-coverage-pg17.mjs'
       - 'database/proposals/helpers/render-social-opening-match-chunked.mjs'
       - 'tests/support/social-opening-match-chunked-pg17.mjs'
@@ -72,7 +75,7 @@ jobs:
           pnpm --filter @econmind/world-api typecheck
           pnpm --filter @econmind/world-api build
       - name: Exact earliest daily settlement E01 boundary and stage order
-        run: pnpm exec vitest run tests/world-core/daily-settlement-boundary.test.ts
+        run: pnpm exec vitest run tests/world-core/daily-settlement-boundary.test.ts tests/world-api/registered-continuous-host-transport.test.ts
       - name: Exact same-session custody and atomic START race contract
         run: node tests/support/continuous-custody-handoff.mjs
       - name: Existing due link never republished
