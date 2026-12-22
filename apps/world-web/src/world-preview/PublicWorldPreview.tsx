@@ -203,17 +203,6 @@ export function PublicWorldPreview() {
           >
             {text.sources}
           </button>
-          <a
-            className="preview-admin-link"
-            href="https://econmind.group/admin/world/launch/"
-            aria-label={
-              locale === 'zh'
-                ? '赛季管理（OS 登录）'
-                : 'Season 1 administration (OS sign-in)'
-            }
-          >
-            {locale === 'zh' ? '管理' : 'Admin'}
-          </a>
         </nav>
         <div
           className="preview-language"
