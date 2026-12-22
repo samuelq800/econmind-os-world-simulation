@@ -13,6 +13,7 @@ on:
       - 'packages/core/src/finance/beneficial-housing-rent.ts'
       - 'packages/core/src/index.ts'
       - 'database/proposals/continuous-owner/beneficial-rent-due-source-reader.sql'
+      - 'database/proposals/continuous-owner/beneficial-rent-due-publication-link.sql'
       - 'database/proposals/continuous-owner/beneficial-rent-cohort-registration.sql'
       - 'apps/world-api/src/runtime/registered-continuous-rent-cohort.ts'
       - 'apps/world-api/src/runtime/registered-continuous-beneficial-rent-publisher.ts'
@@ -45,6 +46,7 @@ jobs:
           node --test tests/support/beneficial-rent-compact-index.mjs tests/support/beneficial-rent-compact-due-frontier.mjs
           node tests/support/beneficial-rent-compact-source-pglite.mjs
           node tests/support/beneficial-rent-compact-continuous-reader-pglite.mjs
+          node tests/support/beneficial-rent-compact-publication-link-pglite.mjs
           node tests/support/beneficial-rent-compact-cohort-pglite.mjs
           node tests/support/beneficial-rent-compact-bundle-pglite.mjs
           node tests/support/beneficial-rent-compact-registration-pglite.mjs
@@ -145,3 +147,20 @@ jobs:
             sleep 1
           done
           FIXTURE_PORT=55488 node tests/support/beneficial-rent-compact-cohort-pglite.mjs
+
+      - name: Native PostgreSQL 17 exact registered rent publication link
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=rent-link-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_rent_link_disposable \
+            -c listen_addresses=127.0.0.1 -p 55489
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55489 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55489 node tests/support/beneficial-rent-compact-publication-link-pglite.mjs
