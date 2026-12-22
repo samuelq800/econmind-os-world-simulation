@@ -199,7 +199,8 @@ export async function connectPreopenPostgres(options: Options) {
         JSON.stringify(f.lease) !== JSON.stringify(s.lease)
       )
         throw Error('PREOPEN_RECOVERY_REQUIRED');
-      const remaining = Date.parse(f.lease.expiresAtReal) - Date.parse(s.observedAtReal);
+      const remaining =
+        Date.parse(f.lease.expiresAtReal) - Date.parse(s.observedAtReal);
       if (!(remaining > 0)) throw Error('PREOPEN_RECOVERY_REQUIRED');
       confirmed = f.lease;
       confirmedUntil = performance.now() + Math.min(checkInMs, remaining);
@@ -239,7 +240,13 @@ export async function connectPreopenPostgres(options: Options) {
         };
       }),
     );
-    return { writerSession, control, preopenLease, isReady: () => !stopped && confirmed !== null && performance.now() < confirmedUntil };
+    return {
+      writerSession,
+      control,
+      preopenLease,
+      isReady: () =>
+        !stopped && confirmed !== null && performance.now() < confirmedUntil,
+    };
   } catch (error) {
     await drain();
     throw error;
