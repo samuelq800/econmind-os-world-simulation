@@ -17,7 +17,7 @@ const baseMigration=fs.readFileSync(path.join(root,'database/proposals/preopen-o
 const bridgeTest=process.env.CONTINUOUS_PREOPEN_BRIDGE_TEST==='1'
 const splice='reset role;\nrevoke create on schema world_v2 from world_v2_preopen_owner;'
 assert.equal(baseMigration.split(splice).length,2)
-const migration=bridgeTest?baseMigration.replace(splice,fs.readFileSync(path.join(root,'database/proposals/continuous-owner/preopen-bridge.sql'),'utf8')+'\n'+splice):baseMigration
+const migration=bridgeTest?baseMigration.replace(splice,()=>fs.readFileSync(path.join(root,'database/proposals/continuous-owner/preopen-bridge.sql'),'utf8')+'\n'+splice):baseMigration
 ;(async()=>{
   const superuser=c('supabase_admin');await superuser.connect()
   const check=(await superuser.query("select current_setting('cluster_name') as cluster, current_database() as db, host(inet_server_addr()) as host")).rows[0];
