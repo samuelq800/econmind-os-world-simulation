@@ -6,6 +6,7 @@ import {
   readPostwarFinanceSocialRuntimeBinding,
   type PostwarFinanceSocialRuntimeConnection,
 } from '@econmind/world-worker/finance-social-runtime-connection';
+import type { Season1StartReceipt } from '../integration/season1-admin-launch-route.js';
 import { startApiRuntime, type ApiRuntimeConfig } from '../runtime.js';
 import {
   createPostwarFinanceSocialApiConnection,
@@ -21,6 +22,7 @@ export interface RegisteredPostwarOfficeNodeBootstrapInput extends Omit<
   readonly binding: Readonly<PostwarFinanceSocialRuntimeConnection>;
   readonly api: ApiRuntimeConfig;
   readonly season1Fetch?: typeof fetch;
+  readonly season1ClockReadback?: () => Promise<Season1StartReceipt | null>;
   readonly commandRecoveryRequired?: () => boolean;
 }
 
@@ -71,6 +73,9 @@ export async function startRegisteredPostwarOfficeNodeBootstrap(
         ? { commandRecoveryRequired: input.commandRecoveryRequired }
         : {}),
       ...(input.season1Fetch ? { season1Fetch: input.season1Fetch } : {}),
+      ...(input.season1ClockReadback
+        ? { season1ClockReadback: input.season1ClockReadback }
+        : {}),
     });
     if (runtime.sharedOfficeConsumer !== owner.control)
       throw Error('REGISTERED_NODE_SOLE_CONSUMER_IDENTITY_REQUIRED');
