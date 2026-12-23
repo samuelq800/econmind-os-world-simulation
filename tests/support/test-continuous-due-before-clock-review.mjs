@@ -51,7 +51,7 @@ const capPath = new URL(
   fixture = readFileSync(capPath, 'utf8');
 assert.equal(
   H(fixture),
-  '1f36bf75751bef1e6318a423593240894aa1990fb4718dcb0ec2fd09b849da4f',
+  '1e0194f85d3212226c5f1f6f026bbfb5dc39f3f19515f18f7cd4a63a967e6448',
 );
 const marker = '} finally {\n  await db.close();';
 assert.equal(fixture.split(marker).length, 2);
