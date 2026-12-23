@@ -254,6 +254,15 @@ await db.exec(
 );
 await db.exec('RESET ROLE');
 await db.exec('REVOKE CREATE ON SCHEMA world_v2 FROM ' + owner);
+const observed = (
+  await db.query(
+    "select (select datcollate from pg_database where datname=current_database()) locale,encode(sha256(convert_to(world_v2.canonical_json($1::jsonb-'manifest_sha256'),'UTF8')),'hex') prior_digest,encode(sha256(convert_to(world_v2.beneficial_rent_compact_canonical_json($1::jsonb-'manifest_sha256'),'UTF8')),'hex') binary_digest,world_v2.assert_beneficial_rent_compact_scope_original(jsonb_populate_record(NULL::world_v2.beneficial_rent_compact_scope,$1::jsonb)) exact",
+    [JSON.stringify(manifest)],
+  )
+).rows[0];
+console.log(JSON.stringify(observed));
+assert.equal(observed.binary_digest, manifest.manifest_sha256);
+assert.equal(observed.exact, true);
 const insertScope = async (m) =>
   db.query(
     'INSERT INTO world_v2.beneficial_rent_compact_scope SELECT * FROM jsonb_populate_record(NULL::world_v2.beneficial_rent_compact_scope,$1::jsonb)',
@@ -322,7 +331,7 @@ assert.equal(
   false,
 );
 await db.exec(
-  'GRANT EXECUTE ON FUNCTION world_v2.read_beneficial_rent_compact_scope(text,text,text,text,text,integer) TO ' +
+  'GRANT EXECUTE ON FUNCTION world_v2.read_beneficial_rent_compact_scope(text,text,text,text,text,integer),world_v2.beneficial_rent_compact_canonical_json(jsonb) TO ' +
     owner,
 );
 assert.equal(
@@ -342,7 +351,7 @@ assert.equal(await count(), 70);
 assert.equal(await call(), 70);
 assert.equal(await count(), 70);
 const q = await superAudit.query(
-  "SELECT count(*) n,count(distinct country_id) c, bool_and(bundle_sha256=$1 AND canonical_seed_sha256=$2 AND receipt_fingerprint='sha256:'||encode(sha256(convert_to('SHA-256'||chr(10)||world_v2.canonical_json(receipt_bytes::jsonb-'fingerprint'),'UTF8')),'hex')) ok FROM world_v2.postwar_beneficial_rent_source",
+  "SELECT count(*) n,count(distinct country_id) c, bool_and(bundle_sha256=$1 AND canonical_seed_sha256=$2 AND receipt_fingerprint='sha256:'||encode(sha256(convert_to('SHA-256'||chr(10)||world_v2.beneficial_rent_compact_canonical_json(receipt_bytes::jsonb-'fingerprint'),'UTF8')),'hex')) ok FROM world_v2.postwar_beneficial_rent_source",
   [manifest.bundle_sha256, manifest.canonical_seed_sha256],
 );
 assert.equal(Number(q.rows[0].n), 70);

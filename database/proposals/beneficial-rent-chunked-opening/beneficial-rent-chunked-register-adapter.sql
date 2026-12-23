@@ -42,7 +42,7 @@ declare compact_scope jsonb; compact_row jsonb; is_chunked boolean:=false; a wor
    if compact_row->>1 is distinct from r->>'fingerprint'
     or compact_row->>2 is distinct from r->>'supplementalSourceId'
     or compact_row->>4 is distinct from r->>'reclassificationBatchId'
-    or compact_row->>5 is distinct from encode(sha256(convert_to(world_v2.canonical_json(r),'UTF8')),'hex')
+    or compact_row->>5 is distinct from encode(sha256(convert_to(world_v2.beneficial_rent_compact_canonical_json(r),'UTF8')),'hex')
     or r->>'worldId' is distinct from p_world or r->>'seedId' is distinct from a.seed_id
     or r->>'parentSeedFingerprint' is distinct from b->>'parentSeedFingerprint'
     or r->>'rentPaidAtOpening' is distinct from '0' or r->>'rentAccruedAtOpening' is distinct from '0'

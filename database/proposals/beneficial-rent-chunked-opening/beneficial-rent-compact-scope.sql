@@ -30,6 +30,24 @@ CREATE TABLE world_v2.beneficial_rent_compact_scope (
  manifest_sha256 text NOT NULL CHECK(manifest_sha256~'^[a-f0-9]{64}$')
 );
 
+-- Match the archived Core's ordinal key order, independently of PostgreSQL
+-- database locale (en_US can order scope_tuples before scope_tuple_sha256).
+-- This helper has no relation access and does not change global canonical_json.
+CREATE FUNCTION world_v2.beneficial_rent_compact_canonical_json(value jsonb)
+RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT SET search_path=pg_catalog,pg_temp AS $canonical$
+DECLARE rendered text;
+BEGIN
+ CASE jsonb_typeof(value)
+ WHEN 'object' THEN
+  SELECT '{'||coalesce(string_agg(to_jsonb(x.key)::text||':'||world_v2.beneficial_rent_compact_canonical_json(x.value),',' ORDER BY x.key COLLATE "C"),'')||'}'
+  INTO rendered FROM jsonb_each(value)x;
+ WHEN 'array' THEN
+  SELECT '['||coalesce(string_agg(world_v2.beneficial_rent_compact_canonical_json(x.value),',' ORDER BY x.ordinality),'')||']'
+  INTO rendered FROM jsonb_array_elements(value) WITH ORDINALITY x(value,ordinality);
+ ELSE rendered:=value::text;
+ END CASE;
+ RETURN rendered;
+END $canonical$;
 CREATE FUNCTION world_v2.assert_beneficial_rent_compact_scope_original(m world_v2.beneficial_rent_compact_scope)
 RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $guard$
  SELECT m.world_id='WORLD_POSTWAR_GCU_OPENING_20261029_V1'
@@ -44,8 +62,8 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $guard
   AND m.bundle_sha256='2bb1999d9c2f67277d0252237887a73227fc60909d2883d2eb642e6811c7bf02'
   AND m.bundle_bytes=645032
   AND m.scope_tuple_sha256='03ca2ac49c6021837159fb4fb8a01e26f61e1b24babf623e78cf70a64c26e14a'
-  AND m.scope_tuple_sha256=encode(sha256(convert_to(world_v2.canonical_json(m.scope_tuples),'UTF8')),'hex')
-  AND m.manifest_sha256=encode(sha256(convert_to(world_v2.canonical_json(to_jsonb(m)-'manifest_sha256'),'UTF8')),'hex')
+  AND m.scope_tuple_sha256=encode(sha256(convert_to(world_v2.beneficial_rent_compact_canonical_json(m.scope_tuples),'UTF8')),'hex')
+  AND m.manifest_sha256=encode(sha256(convert_to(world_v2.beneficial_rent_compact_canonical_json(to_jsonb(m)-'manifest_sha256'),'UTF8')),'hex')
   AND (SELECT jsonb_agg(x->>0 ORDER BY ord) FROM jsonb_array_elements(m.scope_tuples) WITH ORDINALITY t(x,ord))
        = (SELECT jsonb_agg('COUNTRY_'||lpad(i::text,2,'0') ORDER BY i) FROM generate_series(1,70)i)
   AND NOT EXISTS(SELECT FROM jsonb_array_elements(m.scope_tuples)x
@@ -124,10 +142,12 @@ BEGIN
  RETURN jsonb_build_object('canonical_seed_sha256',m.canonical_seed_sha256,'parent_seed_fingerprint',m.parent_seed_fingerprint,
    'bundle_sha256',m.bundle_sha256,'scope_tuples',m.scope_tuples);
 END $guard$;
-REVOKE ALL ON FUNCTION world_v2.assert_beneficial_rent_compact_scope_original(world_v2.beneficial_rent_compact_scope),
+REVOKE ALL ON FUNCTION world_v2.beneficial_rent_compact_canonical_json(jsonb),
+ world_v2.assert_beneficial_rent_compact_scope_original(world_v2.beneficial_rent_compact_scope),
  world_v2.guard_beneficial_rent_compact_scope(),
  world_v2.read_beneficial_rent_compact_scope(text,text,text,text,text,integer)
  FROM PUBLIC,anon,authenticated,service_role,world_v2_beneficial_rent_source_owner,world_v2_beneficial_rent_source_publisher,world_v2_beneficial_rent_source_reader;
 -- No GRANT to the proposed rent owner or any operational principal here.
--- A separately approved exact owner-only EXECUTE enrollment follows.
+-- A separately approved exact owner-only EXECUTE enrollment of the scoped
+-- reader and pure canonical helper follows.
 COMMIT;
