@@ -857,6 +857,76 @@ export interface BeneficialHousingRentDraft {
   readonly tenantAccount: Readonly<FinancialAccount>;
   readonly landlordAccount: Readonly<FinancialAccount>;
 }
+/** Pure due discovery from the exact genuine rights/ledger objects.
+ * A pending period is not a payment, publication, balance authorization or
+ * new economic obligation. The existing settle command rechecks all funds,
+ * exact head and authority. Return only the earliest unpaid period per lease
+ * so a later period cannot skip or duplicate its predecessor. */
+export interface BeneficialHousingRentDuePeriod {
+  readonly leaseId: string;
+  readonly countryId: string;
+  readonly periodIndex: string;
+  readonly dueSimTime: string;
+  readonly genesisReceiptFingerprint: CanonicalSha256;
+}
+export function deriveBeneficialHousingRentDuePeriods(input: {
+  readonly receipt: BeneficialHousingReclassificationReceipt;
+  readonly state: BeneficialHousingRentState;
+  readonly financialBefore: FinancialLedgerState;
+  readonly simTime: SimTime;
+}): readonly BeneficialHousingRentDuePeriod[] {
+  const { receipt, state, financialBefore, simTime } = input;
+  if (
+    !receipts.has(receipt) ||
+    !states.has(state) ||
+    state.genesisReceiptFingerprint !== receipt.fingerprint ||
+    state.worldVersion !== financialBefore.worldVersion ||
+    !isSimTime(simTime)
+  )
+    invalid('genuine current rights/financial state required');
+  aggregateBeneficialHousingLiquidClaim(financialBefore, receipt);
+  if (simTime.ticks === 0n) return Object.freeze([]);
+  const due: BeneficialHousingRentDuePeriod[] = [];
+  for (const lease of receipt.leases) {
+    const paid = state.paid.filter((p) => p.leaseId === lease.leaseId);
+    // Genuine state guarantees exact append-only settlement lineage; check
+    // contiguity explicitly before deriving the next period.
+    const periods = new Set(paid.map((p) => p.periodIndex));
+    if (
+      periods.size !== paid.length ||
+      paid.some((p) => uint(p.periodIndex) >= BigInt(paid.length))
+    )
+      invalid('rent period already paid or skipped');
+    const index = BigInt(paid.length);
+    const at = uint(lease.startTick) + (index + 1n) * uint(lease.periodTicks);
+    if (at > uint(lease.endTick) || at > simTime.ticks) continue;
+    due.push(
+      Object.freeze({
+        leaseId: lease.leaseId,
+        countryId: receipt.countryId,
+        periodIndex: index.toString(),
+        dueSimTime: at.toString(),
+        genesisReceiptFingerprint: receipt.fingerprint,
+      }),
+    );
+  }
+  return Object.freeze(
+    due.sort((a, b) => {
+      const x = BigInt(a.dueSimTime),
+        y = BigInt(b.dueSimTime);
+      return x < y
+        ? -1
+        : x > y
+          ? 1
+          : a.leaseId < b.leaseId
+            ? -1
+            : a.leaseId > b.leaseId
+              ? 1
+              : 0;
+    }),
+  );
+}
+
 export function prepareBeneficialHousingRent(
   input: {
     receipt: BeneficialHousingReclassificationReceipt;
