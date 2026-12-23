@@ -18,6 +18,9 @@ const h0EnrollmentTemplateSha256 =
 const chunkedProtectedPath =
   /^database\/proposals\/chunked-opening-[a-z0-9-]+\.sql$/u;
 const chunkedProtectedAdditionalPaths = new Set([
+  'database/proposals/industry-chunked-opening/industry-compact-opening-custody.sql',
+  'database/proposals/industry-chunked-opening/industry-chunked-register-adapter.sql',
+  'database/proposals/industry-chunked-opening/industry-fresh-catalog-readback-review.sql',
   'database/proposals/central-bank-omo-chunked-opening-header.sql',
   'database/proposals/chunked-opening-office-projection-adapter.template.sql',
   'database/proposals/postwar-day-one-fx-chunked-source-proof.sql',
@@ -28,6 +31,10 @@ const chunkedProtectedAdditionalPaths = new Set([
   'database/proposals/chunked-source-consumer/legacy-publication-guard.sql',
 ]);
 const chunkedProtectedSourceSha256 = new Set([
+  '8b692226fdb7c2e288fe8d28b3eec4f3dc8a68acead5691c8e3dcb5f0db448e4',
+  '5f511eca7a40bd9b08fb5dd042220fc97738e94ebf7479b57084baa02642bfd9',
+  '1b5c81a10cb19bf50af1658ef1bf03215b6a928cbaecfceab6de83ac8e6a36e3',
+  'cf76bfd24b2a88c9a2a44aaa3b5a0fe3c4d31d1b9d33df25e50716d3a9074134',
   '35eee018869b85bd9308c6df84956578521c5ef637074562f162653928d7d3e0',
   'daf9ff3f6edb973e056dd54d9878c570e18b9564269cb750f23be4f47a729f2b',
   '672a083b3ecdfdf513bf98ea38e645304c0dbb578b59859bd111884c371a9f66',
