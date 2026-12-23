@@ -61,6 +61,7 @@ const protectedContinuousClockPaths = new Set([
   'database/proposals/continuous-owner/preopen-bridge.sql',
   'database/proposals/continuous-owner/registered-continuous-owner.sql',
   'database/proposals/continuous-owner/registered-domain-coverage.sql',
+  'database/proposals/continuous-owner/industry-work-scope-bridge-review.sql',
   'database/proposals/continuous-owner/registered-due-receipt.sql',
   'database/proposals/continuous-owner/registered-host-attestation.sql',
 ]);
@@ -75,6 +76,7 @@ const protectedContinuousClockSourceSha256 = new Set([
   '166bb277376403601b4f2589f3cf6e869aaa24bb40360ff4acfd51c53f06beb6',
   '0769c5f4526612b49a39a5d9e5e850e9714b5c20c5180a2465f81c1a1a233015',
   '84ad9ed72028e94e6a4dd6647fd96ff88c0efe329023f9d5d8f1a8e287f47335',
+  '6e1b55e91d7ecf607fd70057c59aea78482d84b0752e0e653d32ce03092475e4',
 ]);
 
 const forbidden =
