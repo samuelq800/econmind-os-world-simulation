@@ -69,13 +69,23 @@ const rules = [
   ],
   [
     'private.continuous_industry_wage_due_source(text,jsonb)',
-    o,
+    'postgres',
     'wage_source_sql_sha256',
   ],
   [
     'private.continuous_industry_wage_due_publication(text,jsonb)',
-    o,
+    'postgres',
     'wage_link_sql_sha256',
+  ],
+  [
+    'world_v2.read_continuous_industry_wage_source_owner(text,jsonb)',
+    o,
+    'wage_owner_source_sql_sha256',
+  ],
+  [
+    'world_v2.read_continuous_industry_wage_publication_owner(text,jsonb)',
+    o,
+    'wage_owner_link_sql_sha256',
   ],
   [
     'private.capture_continuous_industry_wage_schedule()',
@@ -123,7 +133,6 @@ try {
  GRANT ${rd} TO fixture_worker WITH ADMIN FALSE,INHERIT FALSE,SET TRUE;
  CREATE SCHEMA world_v2 AUTHORIZATION postgres;CREATE SCHEMA private AUTHORIZATION postgres;
  GRANT USAGE ON SCHEMA world_v2 TO ${o},${p},${rd},fixture_worker,fixture_pub_login;
- GRANT USAGE ON SCHEMA private TO ${o};
  SET SESSION AUTHORIZATION postgres;
  CREATE TABLE private.season1_continuous_ticket(world_id text primary key,registration_ref text,due_adapter_sha256 text,server_start timestamptz,worker_oid oid,writer_oid oid,worker_pid int,writer_pid int);
  CREATE TABLE private.season1_continuous_industry_work_custody(world_id text primary key,registration_ref text,publisher_oid oid,publisher_pid int,publisher_backend_start timestamptz,server_start timestamptz,source_scope_sha256 text);
@@ -152,8 +161,8 @@ try {
   await db.exec(`
  GRANT EXECUTE ON FUNCTION ${rules[0][0]} TO ${p};
  GRANT EXECUTE ON FUNCTION ${rules[1][0]} TO ${rd};
- GRANT EXECUTE ON FUNCTION ${rules[2][0]},${rules[3][0]} TO postgres;
- GRANT EXECUTE ON FUNCTION ${rules[5][0]},${rules[7][0]} TO fixture_worker;
+ GRANT EXECUTE ON FUNCTION ${rules[4][0]},${rules[5][0]} TO postgres;
+ GRANT EXECUTE ON FUNCTION ${rules[7][0]},${rules[9][0]} TO fixture_worker;
  CREATE TRIGGER capture_continuous_industry_wage_schedule AFTER INSERT ON world_v2.command_receipt FOR EACH ROW EXECUTE FUNCTION private.capture_continuous_industry_wage_schedule();
  SET SESSION AUTHORIZATION postgres;
  INSERT INTO private.season1_continuous_ticket VALUES ('${world}','REG_FIXTURE','${adapter}','2026-01-01T00:00Z','fixture_worker'::regrole::oid,'fixture_writer'::regrole::oid,101,102);
@@ -169,7 +178,7 @@ try {
   );
   assert.equal(
     H(sql),
-    'c3bf49cb6e3bdc2e097e47fae4c553c42fcc661429a7d85dab74f876fdc8cf25',
+    '95358a171315b3eeec466e536b31b8118cffb8e420f1762b99155155e1d65cb9',
   );
   await assert.rejects(
     db.exec(sql),
@@ -233,24 +242,24 @@ try {
     'REVOKE EXECUTE ON FUNCTION ' + rules[1][0] + ' FROM fixture_worker',
   );
   await deny(
-    'REVOKE EXECUTE ON FUNCTION ' + rules[2][0] + ' FROM postgres',
-    'GRANT EXECUTE ON FUNCTION ' + rules[2][0] + ' TO postgres',
+    'REVOKE EXECUTE ON FUNCTION ' + rules[4][0] + ' FROM postgres',
+    'GRANT EXECUTE ON FUNCTION ' + rules[4][0] + ' TO postgres',
   );
   await deny(
-    'GRANT EXECUTE ON FUNCTION ' + rules[3][0] + ' TO PUBLIC',
-    'REVOKE EXECUTE ON FUNCTION ' + rules[3][0] + ' FROM PUBLIC',
+    'GRANT EXECUTE ON FUNCTION ' + rules[5][0] + ' TO PUBLIC',
+    'REVOKE EXECUTE ON FUNCTION ' + rules[5][0] + ' FROM PUBLIC',
   );
   await deny(
     'ALTER TABLE world_v2.command_receipt DISABLE TRIGGER capture_continuous_industry_wage_schedule',
     'ALTER TABLE world_v2.command_receipt ENABLE TRIGGER capture_continuous_industry_wage_schedule',
   );
   await deny(
-    'GRANT EXECUTE ON FUNCTION ' + rules[6][0] + ' TO fixture_worker',
-    'REVOKE EXECUTE ON FUNCTION ' + rules[6][0] + ' FROM fixture_worker',
+    'GRANT EXECUTE ON FUNCTION ' + rules[8][0] + ' TO fixture_worker',
+    'REVOKE EXECUTE ON FUNCTION ' + rules[8][0] + ' FROM fixture_worker',
   );
   // Altering a reviewed definition (even if ordinary ACLs unchanged) must HOLD.
   await setAdmin();
-  await db.exec('ALTER FUNCTION ' + rules[2][0] + ' SECURITY INVOKER');
+  await db.exec('ALTER FUNCTION ' + rules[4][0] + ' SECURITY INVOKER');
   await setInstaller();
   assert.equal(await query(), false);
   assert.equal(
