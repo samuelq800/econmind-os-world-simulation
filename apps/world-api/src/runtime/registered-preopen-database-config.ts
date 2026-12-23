@@ -1,4 +1,4 @@
-import type { ClientConfig } from 'pg';
+import type { ClientConfig, Pool } from 'pg';
 
 // These two public identifiers must be updated by review together. A host
 // obtained from a client request or from the connection URL is not a trust pin.
@@ -111,4 +111,75 @@ export function samePreopenIdentity(
       'read_only',
     ].every((key) => a[key] === b[key])
   );
+}
+
+/** Read-role startup witness for the opt-in linked session pooler only.
+ * No write, grant, credential provisioning, lease, or service startup here. */
+
+export function requirePreopenReadPin(
+  env: NodeJS.ProcessEnv,
+  reviewedReaderRole: string,
+): boolean {
+  const linked = env.WORLD_PREOPEN_DATABASE_TRANSPORT === 'linked-session-v1';
+  if (
+    linked &&
+    (env.WORLD_PREOPEN_EXPECTED_READ_LOGIN !== reviewedReaderRole ||
+      !/^[a-z][a-z0-9_]{0,62}$/.test(reviewedReaderRole) ||
+      /^(?:pg_|supabase_)/.test(reviewedReaderRole) ||
+      ['postgres', 'service_role', 'anon', 'authenticated'].includes(
+        reviewedReaderRole,
+      ))
+  )
+    throw Error('PREOPEN_REVIEWED_READER_IDENTITY_REQUIRED');
+  return linked;
+}
+
+const witness = `SELECT session_user::text AS login,
+ current_user::text AS effective_login, system_user AS auth,
+ r.oid::text AS login_oid, pg_backend_pid() AS session_pid,
+ a.backend_start::text AS backend_start,
+ pg_postmaster_start_time()::text AS server_start,
+ current_setting('transaction_read_only') AS read_only,
+ current_setting('default_transaction_read_only') AS default_read_only,
+ r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,r.rolreplication
+ FROM pg_catalog.pg_roles r
+ JOIN pg_catalog.pg_stat_activity a ON a.usesysid=r.oid
+ WHERE r.rolname=session_user AND a.pid=pg_backend_pid()`;
+
+function safeReader(row: Record<string, unknown>): boolean {
+  return (
+    row.read_only === 'on' &&
+    row.default_read_only === 'on' &&
+    row.rolcanlogin === true &&
+    row.rolsuper === false &&
+    row.rolbypassrls === false &&
+    row.rolcreaterole === false &&
+    row.rolcreatedb === false &&
+    row.rolreplication === false
+  );
+}
+
+export async function verifyPreopenReadPool(
+  pool: Pick<Pool, 'connect'>,
+  expected: string,
+): Promise<void> {
+  const client = await pool.connect();
+  let accepted = false;
+  try {
+    // Two separate autocommit observations must remain on the same real
+    // read-only authenticated backend. Never carry an unverified client.
+    const first = await client.query(witness);
+    const second = await client.query(witness);
+    if (
+      first.rowCount !== 1 ||
+      second.rowCount !== 1 ||
+      !safeReader(first.rows[0]) ||
+      !safeReader(second.rows[0]) ||
+      !samePreopenIdentity(first.rows[0], second.rows[0], expected)
+    )
+      throw Error('PREOPEN_VERIFIED_READER_SESSION_REQUIRED');
+    accepted = true;
+  } finally {
+    client.release(!accepted);
+  }
 }
