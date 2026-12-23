@@ -145,6 +145,27 @@ export function createRegisteredContinuousClockPort(input: {
         (await input.registerSchedule(before.head)) === 'REGISTERED'
       )
         return { state: 'HOLD', checkInMs: input.checkInMs };
+      // A committed same-time due event must be staged at its actual
+      // predecessor, before any further elapsed-time advance. In particular
+      // the original Social publisher binds its queue command to the plan's
+      // exact SimTime; advancing first would make that command stale.
+      const dueBefore = pendingDueSimulationEventsInOrder(before.state);
+      if (dueBefore.length) {
+        const outcome = await input.stageDue({
+          head: before.head,
+          due: dueBefore,
+          observation,
+          lease,
+        });
+        if (
+          !['BACKLOG', 'HOLD'].includes(outcome.state) ||
+          !Number.isSafeInteger(outcome.checkInMs) ||
+          outcome.checkInMs < 1 ||
+          outcome.checkInMs > input.checkInMs
+        )
+          throw Error('CONTINUOUS_CLOCK_DUE_UNCONFIRMED');
+        return outcome;
+      }
       const r = await input.database.query<{ s: unknown }>(
         'select world_v2.advance_season1_runtime_clock($1,$2,$3,$4) s',
         [
