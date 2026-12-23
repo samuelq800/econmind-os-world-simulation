@@ -1,0 +1,29 @@
+name: Continuous daily settlement frontier (review only)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/continuous-daily-frontier-review.yml
+      - packages/core/src/time/daily-settlement-frontier.ts
+      - tests/world-core/daily-settlement-frontier-review.test.ts
+permissions:
+  contents: read
+jobs:
+  exact-frontier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @econmind/core build
+      - run: pnpm exec vitest run tests/world-core/daily-settlement-frontier-review.test.ts tests/world-core/deterministic-order.test.ts
