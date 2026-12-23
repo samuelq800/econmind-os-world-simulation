@@ -1,19 +1,30 @@
 name: Beneficial rent official source scope (review only)
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/beneficial-rent-source-scope-review.yml
       - tests/support/derive-beneficial-rent-chunked-review.py
+      - tests/support/beneficial-rent-compact-pg17.mjs
+      - database/proposals/beneficial-rent-chunked-opening/**
 permissions:
   contents: read
 jobs:
-  immutable-source-scope:
+  immutable-review:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - name: Derive the exact archived source twice without database access
         shell: bash
         run: |
@@ -21,13 +32,32 @@ jobs:
           umask 077
           curl --fail --silent --show-error --location --retry 2 'https://github.com/samuelq800/econmind-os-world-simulation/releases/download/archive-season1-opening-20261204/EconMind-World-Season1-Opening-20261204.zip' -o "$RUNNER_TEMP/original.zip"
           echo "2101f72431484957742d087070dd434b8c78c09ff994e723ca7e61e6ec52ad72  $RUNNER_TEMP/original.zip" | sha256sum -c
-          python3 tests/support/derive-beneficial-rent-chunked-review.py --archive "$RUNNER_TEMP/original.zip" --output "$RUNNER_TEMP/scope-a.json"
+          python3 tests/support/derive-beneficial-rent-chunked-review.py --archive "$RUNNER_TEMP/original.zip" --output "$RUNNER_TEMP/scope-a.json" --bundle-output "$RUNNER_TEMP/rent-bundle.json" --manifest-output "$RUNNER_TEMP/rent-manifest.json"
           python3 tests/support/derive-beneficial-rent-chunked-review.py --archive "$RUNNER_TEMP/original.zip" --output "$RUNNER_TEMP/scope-b.json"
           cmp "$RUNNER_TEMP/scope-a.json" "$RUNNER_TEMP/scope-b.json"
           echo "9c796c057cc7f9c0506ffe996db69d6e31c77c1b068838ff4cc762c42fb30656  $RUNNER_TEMP/scope-a.json" | sha256sum -c
+          echo "2bb1999d9c2f67277d0252237887a73227fc60909d2883d2eb642e6811c7bf02  $RUNNER_TEMP/rent-bundle.json" | sha256sum -c
           printf 'not the reviewed archive' > "$RUNNER_TEMP/wrong.zip"
           if python3 tests/support/derive-beneficial-rent-chunked-review.py --archive "$RUNNER_TEMP/wrong.zip" --output "$RUNNER_TEMP/wrong-output.json"; then
             echo "Wrong archive accepted" >&2; exit 1
           fi
           test ! -e "$RUNNER_TEMP/wrong-output.json"
           rm -f "$RUNNER_TEMP/original.zip" "$RUNNER_TEMP/scope-a.json" "$RUNNER_TEMP/scope-b.json" "$RUNNER_TEMP/wrong.zip"
+      - name: Actual archive 70-row compact source registration on isolated PostgreSQL 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          curl --fail --silent --show-error --location --retry 2 'https://github.com/samuelq800/econmind-os-world-simulation/releases/download/archive-season1-opening-20261204/EconMind-World-Season1-490-Production-Import.zip' -o "$RUNNER_TEMP/actual490.zip"
+          echo "8487d82da2ac02099e6e4c7d639bb9bce2d8e1d42b61a96afdd1dd3764aaefed  $RUNNER_TEMP/actual490.zip" | sha256sum -c
+          unzip -p "$RUNNER_TEMP/actual490.zip" season1-production-simulation.jsonl > "$RUNNER_TEMP/actual490.jsonl"
+          echo "8c2e002caeab7a59c866e653f29be039bbbd78e2b6f9911658db82c9c39c86ee  $RUNNER_TEMP/actual490.jsonl" | sha256sum -c
+          container=beneficial-rent-compact-disposable-fixture
+          docker run --rm -d --name "$container" --network host             -e POSTGRES_USER=fixture_super -e POSTGRES_DB=postgres             -e POSTGRES_PASSWORD=disposable-rent-compact-fixture-password             -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17             -c cluster_name=econmind_rent_compact_disposable_fixture             -c listen_addresses=127.0.0.1 -p 55487
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55487 -U fixture_super; then break; fi
+            sleep 1
+          done
+          ECONMIND_RENT_COMPACT_TEST=1 FIXTURE_PORT=55487 RENT_MANIFEST_FILE="$RUNNER_TEMP/rent-manifest.json" RENT_BUNDLE_FILE="$RUNNER_TEMP/rent-bundle.json" RENT_490_JSONL="$RUNNER_TEMP/actual490.jsonl" node tests/support/beneficial-rent-compact-pg17.mjs
+          rm -f "$RUNNER_TEMP/rent-manifest.json" "$RUNNER_TEMP/rent-bundle.json" "$RUNNER_TEMP/actual490.zip" "$RUNNER_TEMP/actual490.jsonl"

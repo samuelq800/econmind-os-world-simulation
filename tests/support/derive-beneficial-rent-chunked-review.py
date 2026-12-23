@@ -6,7 +6,10 @@ C=lambda x:json.dumps(x,ensure_ascii=False,sort_keys=True,separators=(',',':'))
 parser=argparse.ArgumentParser(description='Derive review-only beneficial rent source scope from exact official archive. No DB or runtime action.')
 parser.add_argument('--archive',type=Path,required=True)
 parser.add_argument('--output',type=Path,required=True)
+parser.add_argument('--bundle-output',type=Path)
+parser.add_argument('--manifest-output',type=Path)
 args=parser.parse_args()
+if bool(args.bundle_output)!=bool(args.manifest_output): parser.error('request both bundle and manifest outputs or neither')
 if not __debug__: raise RuntimeError('Integrity assertions must not be disabled')
 p=args.archive
 assert H(p.read_bytes())=='2101f72431484957742d087070dd434b8c78c09ff994e723ca7e61e6ec52ad72'
@@ -65,3 +68,15 @@ print(json.dumps({'parentFileBytes':len(parent),'parentFileSha256':H(parent),'pa
 payload=C({'classification':'REVIEW_ONLY_NOT_EXECUTABLE','scopeTuples':out,'scopeTupleSha256':H(C(out)),'bundleSha256':H(bundle),'bundleBytes':len(bundle.encode())}).encode()
 fd=os.open(args.output,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
 with os.fdopen(fd,'wb') as file:file.write(payload)
+
+# Optional local/native disposable test inputs. The protected publisher may
+# separately review the one-row 27 KiB manifest; this script never connects
+# to a DB or treats the archived receipt bundle as operational authorization.
+if args.manifest_output is not None:
+ m=dict(world_id=a['worldId'],seed_id=a['seedId'],seed_fingerprint=a['fingerprint'],parent_seed_fingerprint=p['fingerprint'],canonical_seed_sha256=H(C({k:v for k,v in a.items() if k!='fingerprint'})),source_native_run_id=51081383307,source_authorization_sha256='4577973b3cfcaf9b1337a0ff935418d4aaaffbc07707fab71356d40a235c7a0f',source_release_sha256='175fb405e6c05953dae9859b301db8efa047a179c2660cf005ab5f0a984c05bd',archive_sha256='2101f72431484957742d087070dd434b8c78c09ff994e723ca7e61e6ec52ad72',bundle_sha256=H(bundle),bundle_bytes=len(bundle.encode()),scope_tuple_sha256=H(C(out)),scope_tuples=out)
+ m['manifest_sha256']=H(C(m))
+ assert m['manifest_sha256']=='b2c983dc57e81f06cb554bf728e807e3852b59b4cc3278def8842ee28863faf5' and len(C(m).encode())==27377
+ for dest,data in [(args.bundle_output,bundle),(args.manifest_output,C(m))]:
+  fd=os.open(dest,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+  with os.fdopen(fd,'wb') as file:file.write(data.encode())
+ print(json.dumps(dict(compactManifestBytes=len(C(m).encode()),compactManifestSha256=m['manifest_sha256']),indent=2))
