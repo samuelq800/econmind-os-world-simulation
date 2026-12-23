@@ -1,0 +1,35 @@
+name: Continuous Social day-zero publisher binding (review only)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/continuous-social-day-zero-publisher-review.yml
+      - apps/world-api/src/runtime/registered-continuous-social-match-*.ts
+      - apps/world-worker/package.json
+      - tests/world-core/continuous-social-day-zero-publisher-review.test.ts
+      - tests/world-core/continuous-social-day-zero-genuine-publisher-review.test.ts
+permissions:
+  contents: read
+jobs:
+  exact-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Compile existing genuine runtime connection and exact Social publisher interface
+        run: |
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api build
+      - run: pnpm exec vitest run tests/world-core/continuous-social-day-zero-publisher-review.test.ts tests/world-core/continuous-social-day-zero-genuine-publisher-review.test.ts
