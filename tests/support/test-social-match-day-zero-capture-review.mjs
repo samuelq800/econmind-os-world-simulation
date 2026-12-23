@@ -1,19 +1,19 @@
-import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
-import { Client } from "pg";
-const native = process.env.ECONMIND_SOCIAL_CAPTURE_PG17 === "1";
-const hash = (x) => createHash("sha256").update(x).digest("hex");
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+import { Client } from 'pg';
+const native = process.env.ECONMIND_SOCIAL_CAPTURE_PG17 === '1';
+const hash = (x) => createHash('sha256').update(x).digest('hex');
 let db;
 if (native) {
-  assert.equal(process.env.FIXTURE_PORT, "55496");
+  assert.equal(process.env.FIXTURE_PORT, '55496');
   const c = new Client({
-    host: "127.0.0.1",
+    host: '127.0.0.1',
     port: 55496,
-    database: "postgres",
-    user: "supabase_admin",
-    password: "disposable-social-capture-fixture",
+    database: 'postgres',
+    user: 'supabase_admin',
+    password: 'disposable-social-capture-fixture',
     statement_timeout: 15000,
   });
   await c.connect();
@@ -22,13 +22,13 @@ if (native) {
       "select current_setting('cluster_name') cluster,current_setting('server_version_num') version,host(inet_server_addr()) ip,inet_server_port() port,current_database() db,pg_is_in_recovery() recovery,session_user",
     )
   ).rows[0];
-  assert.equal(p.cluster, "econmind_social_capture_fixture");
+  assert.equal(p.cluster, 'econmind_social_capture_fixture');
   assert.match(p.version, /^17[0-9]{4}$/);
-  assert.equal(p.ip, "127.0.0.1");
+  assert.equal(p.ip, '127.0.0.1');
   assert.equal(p.port, 55496);
-  assert.equal(p.db, "postgres");
+  assert.equal(p.db, 'postgres');
   assert.equal(p.recovery, false);
-  assert.equal(p.session_user, "supabase_admin");
+  assert.equal(p.session_user, 'supabase_admin');
   assert.equal(
     Number(
       (
@@ -51,29 +51,29 @@ if (native) {
 const sql = readFileSync(
   process.argv[2] ??
     new URL(
-      "../../database/proposals/continuous-owner/social-match-day-zero-capture-review.sql",
+      '../../database/proposals/continuous-owner/social-match-day-zero-capture-review.sql',
       import.meta.url,
     ),
-  "utf8",
+  'utf8',
 );
 const canonical = readFileSync(
   process.argv[3] ??
     new URL(
-      "../../database/proposals/canonical-json-scalar-fast-path.sql",
+      '../../database/proposals/canonical-json-scalar-fast-path.sql',
       import.meta.url,
     ),
-  "utf8",
+  'utf8',
 );
 const sentinel =
   "DO $review_only$ BEGIN RAISE EXCEPTION 'CONTINUOUS_SOCIAL_MATCH_CAPTURE_REVIEW_ONLY_UNBOUND'; END $review_only$;\n";
-const world = "WORLD_FIXTURE",
-  country = "COUNTRY_01",
-  user = "11111111-1111-4111-8111-111111111111";
-const fp = "sha256:" + "a".repeat(64),
-  ef = "sha256:" + "b".repeat(64);
+const world = 'WORLD_FIXTURE',
+  country = 'COUNTRY_01',
+  user = '11111111-1111-4111-8111-111111111111';
+const fp = 'sha256:' + 'a'.repeat(64),
+  ef = 'sha256:' + 'b'.repeat(64);
 const encode = async (x) =>
   (
-    await db.query("select world_v2.canonical_json($1::jsonb) s", [
+    await db.query('select world_v2.canonical_json($1::jsonb) s', [
       JSON.stringify(x),
     ])
   ).rows[0].s;
@@ -103,49 +103,49 @@ INSERT INTO private.fixture_clock VALUES ('WORLD_FIXTURE','{"startReceiptId":"ST
     db.exec(sql),
     /CONTINUOUS_SOCIAL_MATCH_CAPTURE_REVIEW_ONLY_UNBOUND/,
   );
-  await db.exec("ROLLBACK");
+  await db.exec('ROLLBACK');
   assert.equal(sql.split(sentinel).length, 2);
-  await db.exec(sql.replace(sentinel, ""));
+  await db.exec(sql.replace(sentinel, ''));
   assert.equal(
     (
       await rows(
         "select count(*) n from pg_trigger where tgname='social_capture_fixture'",
       )
     )[0].n.toString(),
-    "0",
+    '0',
   );
   await db.exec(
-    "CREATE TRIGGER social_capture_fixture AFTER INSERT ON world_v2.command_receipt FOR EACH ROW EXECUTE FUNCTION private.capture_continuous_social_match_day_zero()",
+    'CREATE TRIGGER social_capture_fixture AFTER INSERT ON world_v2.command_receipt FOR EACH ROW EXECUTE FUNCTION private.capture_continuous_social_match_day_zero()',
   );
   async function plan(id, patch = {}, eventPatch = {}) {
     const terms = {
-      schemaVersion: "social-employment-service-plan-v1",
-      locationId: "CITY",
-      skill: "GENERAL",
-      positionId: "POSITION",
-      servicePoolId: "POOL",
-      requestedMatches: "2",
-      dueDayIndex: "0",
+      schemaVersion: 'social-employment-service-plan-v1',
+      locationId: 'CITY',
+      skill: 'GENERAL',
+      positionId: 'POSITION',
+      servicePoolId: 'POOL',
+      requestedMatches: '2',
+      dueDayIndex: '0',
       ...patch,
     };
     const body = {
-      schemaVersion: "social-employment-service-event-v1",
+      schemaVersion: 'social-employment-service-event-v1',
       command: {
         worldId: world,
         commandId: id,
         countryId: country,
-        officeId: "SOCIAL",
-        commandType: "CORE_SOCIAL_EMPLOYMENT_SERVICE_PLAN_V1",
-        simTime: "60000",
+        officeId: 'SOCIAL',
+        commandType: 'CORE_SOCIAL_EMPLOYMENT_SERVICE_PLAN_V1',
+        simTime: '60000',
         payload: terms,
         idempotencyKey: id,
-        expectedWorldVersion: "0",
-        actorId: "ACTOR",
+        expectedWorldVersion: '0',
+        actorId: 'ACTOR',
         authSubject: user,
-        schemaVersion: "command-v1",
-        correlationId: "CORR",
+        schemaVersion: 'command-v1',
+        correlationId: 'CORR',
       },
-      readFacts: { boundary: { dayIndex: "0", kind: "E01_DAILY" } },
+      readFacts: { boundary: { dayIndex: '0', kind: 'E01_DAILY' } },
       beforeStateHash: fp,
       afterStateHash: ef,
       ...eventPatch,
@@ -153,66 +153,66 @@ INSERT INTO private.fixture_clock VALUES ('WORLD_FIXTURE','{"startReceiptId":"ST
     const p = await encode(terms),
       b = await encode(body);
     const cfp =
-      "sha256:" +
+      'sha256:' +
       hash(
-        "SHA-256\n" +
+        'SHA-256\n' +
           (await encode({
-            actorId: "ACTOR",
+            actorId: 'ACTOR',
             authSubject: user,
             commandId: id,
-            commandType: "CORE_SOCIAL_EMPLOYMENT_SERVICE_PLAN_V1",
+            commandType: 'CORE_SOCIAL_EMPLOYMENT_SERVICE_PLAN_V1',
             countryId: country,
-            expectedWorldVersion: "0",
+            expectedWorldVersion: '0',
             idempotencyKey: id,
-            officeId: "SOCIAL",
+            officeId: 'SOCIAL',
             canonicalPayload: p,
-            schemaVersion: "command-v1",
-            simTime: "60000",
+            schemaVersion: 'command-v1',
+            simTime: '60000',
             worldId: world,
           })),
       );
     const efp =
-      "sha256:" +
+      'sha256:' +
       hash(
-        "SHA-256\n" +
+        'SHA-256\n' +
           (await encode({
             causationCommandId: id,
-            correlationId: "CORR",
+            correlationId: 'CORR',
             correctsEventId: null,
-            eventId: id + "_EVENT",
-            eventType: "SOCIAL_EMPLOYMENT_SERVICE_PLANNED_V1",
+            eventId: id + '_EVENT',
+            eventType: 'SOCIAL_EMPLOYMENT_SERVICE_PLANNED_V1',
             canonicalPayload: b,
-            schemaVersion: "event-v1",
-            sequence: "1",
-            simTime: "60000",
+            schemaVersion: 'event-v1',
+            sequence: '1',
+            simTime: '60000',
             worldId: world,
-            worldVersion: "1",
+            worldVersion: '1',
           })),
       );
     await db.query(
       "INSERT INTO world_v2.command_submission VALUES ($1,$2,'CORE_SOCIAL_EMPLOYMENT_SERVICE_PLAN_V1','SOCIAL',$3,$4,60000,$5,$2,$6,0,'ACTOR',$7::uuid,'command-v1','CORR')",
-      [world, id, country, cfp, p, "sha256:" + hash("SHA-256\n" + p), user],
+      [world, id, country, cfp, p, 'sha256:' + hash('SHA-256\n' + p), user],
     );
     await db.query(
       "INSERT INTO world_v2.authoritative_event VALUES ($1,$2,$3,'SOCIAL_EMPLOYMENT_SERVICE_PLANNED_V1',NULL,1,$4,$5,$6,60000,'event-v1','CORR',1)",
-      [world, id + "_EVENT", id, "sha256:" + hash("SHA-256\n" + b), efp, b],
+      [world, id + '_EVENT', id, 'sha256:' + hash('SHA-256\n' + b), efp, b],
     );
-    const receipt = (outcome = "COMMITTED") =>
+    const receipt = (outcome = 'COMMITTED') =>
       db.query(
-        "INSERT INTO world_v2.command_receipt VALUES ($1,$2,$3,$4,$5::jsonb,1)",
-        [world, id, cfp, outcome, JSON.stringify([id + "_EVENT"])],
+        'INSERT INTO world_v2.command_receipt VALUES ($1,$2,$3,$4,$5::jsonb,1)',
+        [world, id, cfp, outcome, JSON.stringify([id + '_EVENT'])],
       );
     return receipt;
   }
-  let good = await plan("PLAN_A");
+  let good = await plan('PLAN_A');
   await good();
   let s = (
-    await rows("select * from private.season1_runtime_schedule_intent")
+    await rows('select * from private.season1_runtime_schedule_intent')
   )[0];
-  assert.equal(s.schedule_command_id, "PLAN_A");
-  assert.equal(s.event_original.eventType, "SOCIAL_JOB_MATCH_DAY_ZERO_DUE_V1");
-  assert.equal(s.event_original.dueSimTime, "60000");
-  assert.equal(s.event_original.priorityId, "ORDER_PRIORITY_000");
+  assert.equal(s.schedule_command_id, 'PLAN_A');
+  assert.equal(s.event_original.eventType, 'SOCIAL_JOB_MATCH_DAY_ZERO_DUE_V1');
+  assert.equal(s.event_original.dueSimTime, '60000');
+  assert.equal(s.event_original.priorityId, 'ORDER_PRIORITY_000');
   let read = (
     await rows(
       "select private.continuous_social_match_day_zero_plan('WORLD_FIXTURE','PLAN_A') s",
@@ -228,11 +228,11 @@ INSERT INTO private.fixture_clock VALUES ('WORLD_FIXTURE','{"startReceiptId":"ST
     )[0].command_fingerprint,
   );
   await assert.rejects(good(), /duplicate key/i);
-  let future = await plan("PLAN_FUTURE", { dueDayIndex: "1" });
+  let future = await plan('PLAN_FUTURE', { dueDayIndex: '1' });
   await assert.rejects(future(), /EXACT_DAY_ZERO_PLAN_REQUIRED/);
-  let wrong = await plan("PLAN_WRONG", {}, { schemaVersion: "wrong" });
+  let wrong = await plan('PLAN_WRONG', {}, { schemaVersion: 'wrong' });
   await assert.rejects(wrong(), /EXACT_DAY_ZERO_PLAN_REQUIRED/);
-  let corrupted = await plan("PLAN_CORRUPTED");
+  let corrupted = await plan('PLAN_CORRUPTED');
   await db.query(
     "UPDATE world_v2.authoritative_event SET event_fingerprint=$1 WHERE causation_command_id='PLAN_CORRUPTED'",
     [ef],
@@ -244,27 +244,27 @@ INSERT INTO private.fixture_clock VALUES ('WORLD_FIXTURE','{"startReceiptId":"ST
         "select count(*) n from world_v2.command_receipt where command_id in ('PLAN_FUTURE','PLAN_WRONG','PLAN_CORRUPTED')",
       )
     )[0].n.toString(),
-    "0",
+    '0',
   );
-  let no = await plan("PLAN_REJECT");
-  await no("REJECTED");
-  let revoked = await plan("PLAN_REVOKED");
+  let no = await plan('PLAN_REJECT');
+  await no('REJECTED');
+  let revoked = await plan('PLAN_REVOKED');
   await db.exec(
-    "UPDATE private.season1_continuous_control SET revoked_at=clock_timestamp()",
+    'UPDATE private.season1_continuous_control SET revoked_at=clock_timestamp()',
   );
   await assert.rejects(revoked(), /OWNER_REQUIRED/);
   await db.exec(
     'UPDATE private.season1_continuous_control SET revoked_at=NULL; UPDATE private.fixture_clock SET state=\'{"startReceiptId":"START","simTime":"86400000"}\'',
   );
-  let late = await plan("PLAN_LATE");
+  let late = await plan('PLAN_LATE');
   await assert.rejects(late(), /EXACT_DAY_ZERO_PLAN_REQUIRED/);
   assert.equal(
     (
       await rows(
-        "select count(*) n from private.season1_runtime_schedule_intent",
+        'select count(*) n from private.season1_runtime_schedule_intent',
       )
     )[0].n.toString(),
-    "1",
+    '1',
   );
   assert.equal(
     (
@@ -275,8 +275,8 @@ INSERT INTO private.fixture_clock VALUES ('WORLD_FIXTURE','{"startReceiptId":"ST
     false,
   );
   console.log(
-    "CONTINUOUS_SOCIAL_DAY_ZERO_CAPTURE_COMMITTED_ATOMIC_FAIL_CLOSED_PASS",
-    native ? "PG17" : "PGLITE",
+    'CONTINUOUS_SOCIAL_DAY_ZERO_CAPTURE_COMMITTED_ATOMIC_FAIL_CLOSED_PASS',
+    native ? 'PG17' : 'PGLITE',
     JSON.stringify({
       oneIntent: true,
       receiptAtomic: true,

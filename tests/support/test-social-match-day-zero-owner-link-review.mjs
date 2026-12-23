@@ -1,19 +1,19 @@
-import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { PGlite } from "@electric-sql/pglite";
-import { Client } from "pg";
-const H = (x) => createHash("sha256").update(x).digest("hex"),
-  native = process.env.ECONMIND_SOCIAL_OWNER_LINK_PG17 === "1";
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+import { Client } from 'pg';
+const H = (x) => createHash('sha256').update(x).digest('hex'),
+  native = process.env.ECONMIND_SOCIAL_OWNER_LINK_PG17 === '1';
 let db;
 if (native) {
-  assert.equal(process.env.FIXTURE_PORT, "55498");
+  assert.equal(process.env.FIXTURE_PORT, '55498');
   const c = new Client({
-    host: "127.0.0.1",
+    host: '127.0.0.1',
     port: 55498,
-    database: "postgres",
-    user: "supabase_admin",
-    password: "disposable-social-owner-link-fixture",
+    database: 'postgres',
+    user: 'supabase_admin',
+    password: 'disposable-social-owner-link-fixture',
     statement_timeout: 15000,
   });
   await c.connect();
@@ -22,11 +22,11 @@ if (native) {
       "select current_setting('cluster_name') cluster,current_setting('server_version_num') version,session_user,host(inet_server_addr()) ip,inet_server_port() port,current_database() db,pg_is_in_recovery() recovery",
     )
   ).rows[0];
-  assert.equal(p.cluster, "econmind_social_owner_link_fixture");
-  assert.equal(p.session_user, "supabase_admin");
-  assert.equal(p.ip, "127.0.0.1");
+  assert.equal(p.cluster, 'econmind_social_owner_link_fixture');
+  assert.equal(p.session_user, 'supabase_admin');
+  assert.equal(p.ip, '127.0.0.1');
   assert.equal(p.port, 55498);
-  assert.equal(p.db, "postgres");
+  assert.equal(p.db, 'postgres');
   assert.equal(p.recovery, false);
   assert.match(p.version, /^17[0-9]{4}$/);
   assert.equal(
@@ -51,34 +51,34 @@ if (native) {
 const sql = readFileSync(
   process.argv[2] ??
     new URL(
-      "../../database/proposals/continuous-owner/social-match-day-zero-owner-link-review.sql",
+      '../../database/proposals/continuous-owner/social-match-day-zero-owner-link-review.sql',
       import.meta.url,
     ),
-  "utf8",
+  'utf8',
 );
 const canon = readFileSync(
   process.argv[3] ??
     new URL(
-      "../../database/proposals/canonical-json-scalar-fast-path.sql",
+      '../../database/proposals/canonical-json-scalar-fast-path.sql',
       import.meta.url,
     ),
-  "utf8",
+  'utf8',
 );
 const sentinel =
   "DO $review_only$ BEGIN RAISE EXCEPTION 'CONTINUOUS_SOCIAL_DAY_ZERO_OWNER_LINK_REVIEW_ONLY_UNBOUND'; END $review_only$;\n";
-const own = "world_v2_social_source_owner",
-  pub = "world_v2_social_source_publisher",
-  rd = "world_v2_social_source_reader";
-const world = "WORLD_POSTWAR_GCU_OPENING_20261029_V1",
-  country = "COUNTRY_01",
-  plan = "PLAN_A",
-  actor = "ACTOR_SOCIAL",
-  auth = "11111111-1111-4111-8111-111111111111",
-  seed = "SEED_FIXTURE",
-  fprint = "sha256:" + "b".repeat(64),
-  admission = "ADMISSION_FIXTURE",
-  grant = "GRANT_FIXTURE",
-  reg = "REG_FIXTURE";
+const own = 'world_v2_social_source_owner',
+  pub = 'world_v2_social_source_publisher',
+  rd = 'world_v2_social_source_reader';
+const world = 'WORLD_POSTWAR_GCU_OPENING_20261029_V1',
+  country = 'COUNTRY_01',
+  plan = 'PLAN_A',
+  actor = 'ACTOR_SOCIAL',
+  auth = '11111111-1111-4111-8111-111111111111',
+  seed = 'SEED_FIXTURE',
+  fprint = 'sha256:' + 'b'.repeat(64),
+  admission = 'ADMISSION_FIXTURE',
+  grant = 'GRANT_FIXTURE',
+  reg = 'REG_FIXTURE';
 let fp;
 const rows = async (s, v) => (await db.query(s, v)).rows;
 const scope = async () =>
@@ -89,7 +89,7 @@ const scope = async () =>
   )[0];
 const call = async (p = plan, x = fp) =>
   (
-    await rows("select world_v2.fixture_outer_link($1,$2,$3,$4) s", [
+    await rows('select world_v2.fixture_outer_link($1,$2,$3,$4) s', [
       world,
       country,
       p,
@@ -99,7 +99,7 @@ const call = async (p = plan, x = fp) =>
 try {
   if (!native)
     await db.exec(
-      "CREATE ROLE fixture_super SUPERUSER LOGIN;SET SESSION AUTHORIZATION fixture_super;ALTER ROLE postgres RENAME TO supabase_admin;SET SESSION AUTHORIZATION supabase_admin;",
+      'CREATE ROLE fixture_super SUPERUSER LOGIN;SET SESSION AUTHORIZATION fixture_super;ALTER ROLE postgres RENAME TO supabase_admin;SET SESSION AUTHORIZATION supabase_admin;',
     );
   await db.exec(`
 CREATE ROLE postgres NOLOGIN CREATEROLE BYPASSRLS NOINHERIT;GRANT CREATE ON DATABASE postgres TO postgres;
@@ -114,7 +114,7 @@ CREATE TABLE world_v2.social_operating_source_revocation(registration_ref text);
 CREATE TABLE world_v2.social_operating_match_publisher(world_id text,country_id text,grant_ref text,registration_ref text,admission_ref text,issuer_role name,actor_id text,auth_subject uuid,rule_version text,valid_from_day bigint,valid_until_day bigint,revision bigint);
 CREATE TABLE world_v2.social_operating_match_publisher_revocation(grant_ref text);
 CREATE TABLE world_v2.social_operating_match_publication(world_id text,plan_command_id text,rule_version text,grant_ref text,command_id text,command_fingerprint text);
-${["social_operating_source_registration", "social_operating_source_revocation", "social_operating_match_publisher", "social_operating_match_publisher_revocation", "social_operating_match_publication"].map((t) => "ALTER TABLE world_v2." + t + " OWNER TO " + own + "; REVOKE ALL ON world_v2." + t + " FROM PUBLIC;").join("\n")}
+${['social_operating_source_registration', 'social_operating_source_revocation', 'social_operating_match_publisher', 'social_operating_match_publisher_revocation', 'social_operating_match_publication'].map((t) => 'ALTER TABLE world_v2.' + t + ' OWNER TO ' + own + '; REVOKE ALL ON world_v2.' + t + ' FROM PUBLIC;').join('\n')}
 ALTER TABLE world_v2.social_operating_source_registration ENABLE ROW LEVEL SECURITY;ALTER TABLE world_v2.social_operating_source_registration FORCE ROW LEVEL SECURITY;
 CREATE POLICY scoped ON world_v2.social_operating_source_registration TO ${own} USING(world_id=current_setting('econmind.social_custody_world',true)) WITH CHECK(world_id=current_setting('econmind.social_custody_world',true));
 ALTER TABLE world_v2.social_operating_match_publisher ENABLE ROW LEVEL SECURITY;ALTER TABLE world_v2.social_operating_match_publisher FORCE ROW LEVEL SECURITY;
@@ -157,15 +157,15 @@ SET SESSION AUTHORIZATION postgres;
     db.exec(sql),
     /CONTINUOUS_SOCIAL_DAY_ZERO_OWNER_LINK_REVIEW_ONLY_UNBOUND/,
   );
-  await db.exec("ROLLBACK");
+  await db.exec('ROLLBACK');
   assert.equal(sql.split(sentinel).length, 2);
-  await db.exec("UPDATE world_v2.world_head SET world_version=1");
+  await db.exec('UPDATE world_v2.world_head SET world_version=1');
   await assert.rejects(
-    db.exec(sql.replace(sentinel, "")),
+    db.exec(sql.replace(sentinel, '')),
     /EXACT_BASELINE_REQUIRED/,
   );
-  await db.exec("ROLLBACK;UPDATE world_v2.world_head SET world_version=0");
-  await db.exec(sql.replace(sentinel, ""));
+  await db.exec('ROLLBACK;UPDATE world_v2.world_head SET world_version=0');
+  await db.exec(sql.replace(sentinel, ''));
   const acl = (
     await rows(
       "select not has_table_privilege('postgres','world_v2.social_operating_match_publication','SELECT') no_raw,not has_schema_privilege('world_v2_social_source_owner','private','USAGE') private_closed,not has_schema_privilege('world_v2_social_source_owner','world_v2','CREATE') no_create,not pg_has_role('postgres','world_v2_social_source_owner','SET') no_set,not pg_has_role('postgres','world_v2_social_source_owner','USAGE') no_inherit,not has_function_privilege('world_v2_social_source_reader','world_v2.read_continuous_social_match_day_zero_publication(text,text,text,text)','EXECUTE') no_reader,not has_function_privilege('world_v2_social_source_publisher','world_v2.read_continuous_social_match_day_zero_publication(text,text,text,text)','EXECUTE') no_pub",
@@ -173,61 +173,61 @@ SET SESSION AUTHORIZATION postgres;
   )[0];
   assert.ok(Object.values(acl).every((x) => x === true));
   await db.exec(
-    "CREATE FUNCTION world_v2.fixture_outer_link(text,text,text,text) RETURNS jsonb LANGUAGE sql SECURITY DEFINER AS $$SELECT world_v2.read_continuous_social_match_day_zero_publication($1,$2,$3,$4)$$;REVOKE ALL ON FUNCTION world_v2.fixture_outer_link(text,text,text,text) FROM PUBLIC; GRANT EXECUTE ON FUNCTION world_v2.fixture_outer_link(text,text,text,text) TO fixture_worker;",
+    'CREATE FUNCTION world_v2.fixture_outer_link(text,text,text,text) RETURNS jsonb LANGUAGE sql SECURITY DEFINER AS $$SELECT world_v2.read_continuous_social_match_day_zero_publication($1,$2,$3,$4)$$;REVOKE ALL ON FUNCTION world_v2.fixture_outer_link(text,text,text,text) FROM PUBLIC; GRANT EXECUTE ON FUNCTION world_v2.fixture_outer_link(text,text,text,text) TO fixture_worker;',
   );
   const capturedSql = readFileSync(
     process.argv[4] ??
       new URL(
-        "../../database/proposals/continuous-owner/social-match-day-zero-capture-review.sql",
+        '../../database/proposals/continuous-owner/social-match-day-zero-capture-review.sql',
         import.meta.url,
       ),
-    "utf8",
+    'utf8',
   );
   const drainSql = readFileSync(
     process.argv[5] ??
       new URL(
-        "../../database/proposals/continuous-owner/social-match-day-zero-drain-review.sql",
+        '../../database/proposals/continuous-owner/social-match-day-zero-drain-review.sql',
         import.meta.url,
       ),
-    "utf8",
+    'utf8',
   );
   const stageSql = readFileSync(
     process.argv[6] ??
       new URL(
-        "../../database/proposals/continuous-owner/social-match-day-zero-publication-link-review.sql",
+        '../../database/proposals/continuous-owner/social-match-day-zero-publication-link-review.sql',
         import.meta.url,
       ),
-    "utf8",
+    'utf8',
   );
   const wageSql = readFileSync(
     process.argv[7] ??
       new URL(
-        "../../database/proposals/continuous-owner/industry-wage-drain-review.sql",
+        '../../database/proposals/continuous-owner/industry-wage-drain-review.sql',
         import.meta.url,
       ),
-    "utf8",
+    'utf8',
   );
   assert.equal(
     H(capturedSql),
-    "9622e6be4c140c57eeae50f99d49c8b59dec324b2ba8de286f6c6032c762aaf1",
+    '9622e6be4c140c57eeae50f99d49c8b59dec324b2ba8de286f6c6032c762aaf1',
   );
   assert.equal(
     H(drainSql),
-    "ccfba488133628a402da093c8ff7435732c61eabf55895e3e13826bacb67009e",
+    'ccfba488133628a402da093c8ff7435732c61eabf55895e3e13826bacb67009e',
   );
   assert.equal(
     H(stageSql),
-    "98869ddb1ea7d38c51aed66b92c59c4a97a59fcdc9ca3f4d2ef866d842078509",
+    '98869ddb1ea7d38c51aed66b92c59c4a97a59fcdc9ca3f4d2ef866d842078509',
   );
   assert.equal(
     H(wageSql),
-    "ffdc790176d2c264bbe8444c56c0141302cda43b82b76680f344337c77453187",
+    'ffdc790176d2c264bbe8444c56c0141302cda43b82b76680f344337c77453187',
   );
   const captureSentinel =
     "DO $review_only$ BEGIN RAISE EXCEPTION 'CONTINUOUS_SOCIAL_MATCH_CAPTURE_REVIEW_ONLY_UNBOUND'; END $review_only$;\n";
   const stageSentinel =
     "DO $review_only$ BEGIN RAISE EXCEPTION 'CONTINUOUS_SOCIAL_DAY_ZERO_PUBLICATION_LINK_REVIEW_ONLY_UNBOUND'; END $review_only$;\n";
-  await db.exec(capturedSql.replace(captureSentinel, ""));
+  await db.exec(capturedSql.replace(captureSentinel, ''));
   const src = drainSql.match(
     /CREATE FUNCTION private\.continuous_social_match_day_zero_due_source\([\s\S]*?\nEND \$fn\$;/u,
   )?.[0];
@@ -242,26 +242,26 @@ SET SESSION AUTHORIZATION postgres;
     db.exec(stageSql),
     /CONTINUOUS_SOCIAL_DAY_ZERO_PUBLICATION_LINK_REVIEW_ONLY_UNBOUND/,
   );
-  await db.exec("ROLLBACK");
-  await db.exec(stageSql.replace(stageSentinel, ""));
+  await db.exec('ROLLBACK');
+  await db.exec(stageSql.replace(stageSentinel, ''));
   await db.exec(
-    "REVOKE ALL ON FUNCTION world_v2.stage_continuous_due_intent(text,text,text,jsonb,text) FROM PUBLIC;GRANT EXECUTE ON FUNCTION world_v2.stage_continuous_due_intent(text,text,text,jsonb,text) TO fixture_worker;CREATE TRIGGER fixture_capture AFTER INSERT ON world_v2.command_receipt FOR EACH ROW EXECUTE FUNCTION private.capture_continuous_social_match_day_zero();",
+    'REVOKE ALL ON FUNCTION world_v2.stage_continuous_due_intent(text,text,text,jsonb,text) FROM PUBLIC;GRANT EXECUTE ON FUNCTION world_v2.stage_continuous_due_intent(text,text,text,jsonb,text) TO fixture_worker;CREATE TRIGGER fixture_capture AFTER INSERT ON world_v2.command_receipt FOR EACH ROW EXECUTE FUNCTION private.capture_continuous_social_match_day_zero();',
   );
   await db.query(
     "INSERT INTO private.season1_continuous_control VALUES($1,'REG','START',NULL)",
     [world],
   );
   await db.query(
-    "INSERT INTO private.season1_runtime_clock_binding VALUES($1)",
+    'INSERT INTO private.season1_runtime_clock_binding VALUES($1)',
     [world],
   );
-  await db.exec("SET SESSION AUTHORIZATION supabase_admin");
+  await db.exec('SET SESSION AUTHORIZATION supabase_admin');
   await db.query(
-    "INSERT INTO world_v2.runtime_opening_admission VALUES($1,$2,$3,$4)",
+    'INSERT INTO world_v2.runtime_opening_admission VALUES($1,$2,$3,$4)',
     [world, fprint, admission, seed],
   );
   await db.query(
-    "INSERT INTO world_v2.social_operating_source_registration VALUES($1,$2,$3,$4,$5)",
+    'INSERT INTO world_v2.social_operating_source_registration VALUES($1,$2,$3,$4,$5)',
     [world, country, reg, fprint, admission],
   );
   await db.query(
@@ -270,62 +270,62 @@ SET SESSION AUTHORIZATION postgres;
   );
   const canonJson = async (v) =>
     (
-      await rows("select world_v2.canonical_json($1::jsonb) s", [
+      await rows('select world_v2.canonical_json($1::jsonb) s', [
         JSON.stringify(v),
       ])
     )[0].s;
   const planTerms = {
-    schemaVersion: "social-employment-service-plan-v1",
-    locationId: "CITY",
-    skill: "GENERAL",
-    positionId: "POS",
-    servicePoolId: "POOL",
-    requestedMatches: "1",
-    dueDayIndex: "0",
+    schemaVersion: 'social-employment-service-plan-v1',
+    locationId: 'CITY',
+    skill: 'GENERAL',
+    positionId: 'POS',
+    servicePoolId: 'POOL',
+    requestedMatches: '1',
+    dueDayIndex: '0',
   };
   const planPayload = await canonJson(planTerms);
   const wire = {
     actorId: actor,
     authSubject: auth,
     commandId: plan,
-    commandType: "CORE_SOCIAL_EMPLOYMENT_SERVICE_PLAN_V1",
+    commandType: 'CORE_SOCIAL_EMPLOYMENT_SERVICE_PLAN_V1',
     countryId: country,
-    expectedWorldVersion: "0",
+    expectedWorldVersion: '0',
     idempotencyKey: plan,
-    officeId: "SOCIAL",
-    schemaVersion: "command-v1",
-    simTime: "60000",
+    officeId: 'SOCIAL',
+    schemaVersion: 'command-v1',
+    simTime: '60000',
     worldId: world,
   };
   fp =
-    "sha256:" +
+    'sha256:' +
     H(
-      "SHA-256\n" +
+      'SHA-256\n' +
         (await canonJson({ ...wire, canonicalPayload: planPayload })),
     );
   const eventPayload = await canonJson({
-    schemaVersion: "social-employment-service-event-v1",
-    command: { ...wire, correlationId: "CORR", payload: planTerms },
-    readFacts: { boundary: { dayIndex: "0" } },
+    schemaVersion: 'social-employment-service-event-v1',
+    command: { ...wire, correlationId: 'CORR', payload: planTerms },
+    readFacts: { boundary: { dayIndex: '0' } },
     beforeStateHash: fprint,
     afterStateHash: fp,
   });
   const eventFp =
-    "sha256:" +
+    'sha256:' +
     H(
-      "SHA-256\n" +
+      'SHA-256\n' +
         (await canonJson({
           causationCommandId: plan,
-          correlationId: "CORR",
+          correlationId: 'CORR',
           correctsEventId: null,
-          eventId: "PLAN_EVENT",
-          eventType: "SOCIAL_EMPLOYMENT_SERVICE_PLANNED_V1",
+          eventId: 'PLAN_EVENT',
+          eventType: 'SOCIAL_EMPLOYMENT_SERVICE_PLANNED_V1',
           canonicalPayload: eventPayload,
-          schemaVersion: "event-v1",
-          sequence: "1",
-          simTime: "60000",
+          schemaVersion: 'event-v1',
+          sequence: '1',
+          simTime: '60000',
           worldId: world,
-          worldVersion: "1",
+          worldVersion: '1',
         })),
     );
   await db.query(
@@ -336,7 +336,7 @@ SET SESSION AUTHORIZATION postgres;
       country,
       fp,
       planPayload,
-      "sha256:" + H("SHA-256\n" + planPayload),
+      'sha256:' + H('SHA-256\n' + planPayload),
       actor,
       auth,
     ],
@@ -346,7 +346,7 @@ SET SESSION AUTHORIZATION postgres;
     [
       world,
       plan,
-      "sha256:" + H("SHA-256\n" + eventPayload),
+      'sha256:' + H('SHA-256\n' + eventPayload),
       eventFp,
       eventPayload,
     ],
@@ -357,7 +357,7 @@ SET SESSION AUTHORIZATION postgres;
   );
   const dueEvent = (
     await rows(
-      "select event_original from private.season1_runtime_schedule_intent",
+      'select event_original from private.season1_runtime_schedule_intent',
     )
   )[0].event_original;
   const dueKey = (
@@ -378,9 +378,9 @@ SET SESSION AUTHORIZATION postgres;
   );
   assert.equal(await call(), null);
   assert.equal(await stage(), null);
-  await assert.rejects(stage("0".repeat(64)), /CURRENT_OWNER_REQUIRED/);
-  assert.deepEqual(await scope(), { s: "OTHER_WORLD", f: "OTHER_FENCE" });
-  await db.exec("SET SESSION AUTHORIZATION supabase_admin");
+  await assert.rejects(stage('0'.repeat(64)), /CURRENT_OWNER_REQUIRED/);
+  assert.deepEqual(await scope(), { s: 'OTHER_WORLD', f: 'OTHER_FENCE' });
+  await db.exec('SET SESSION AUTHORIZATION supabase_admin');
   const cmdid = (
     await rows(
       "SELECT 'COMMAND_SOCIAL_MATCH_'||upper(encode(sha256(convert_to(jsonb_build_array($1::text,$2::text,'SOCIAL_JOB_MATCH_RULE_V1')::text,'UTF8')),'hex')) id",
@@ -388,14 +388,14 @@ SET SESSION AUTHORIZATION postgres;
     )
   )[0].id;
   const terms = {
-    schemaVersion: "social-job-match-settlement-v1",
+    schemaVersion: 'social-job-match-settlement-v1',
     planCommandId: plan,
     planFingerprint: fp,
-    dueDayIndex: "0",
-    ruleVersion: "SOCIAL_JOB_MATCH_RULE_V1",
+    dueDayIndex: '0',
+    ruleVersion: 'SOCIAL_JOB_MATCH_RULE_V1',
   };
   const payload = (
-    await rows("select world_v2.canonical_json($1::jsonb) s", [
+    await rows('select world_v2.canonical_json($1::jsonb) s', [
       JSON.stringify(terms),
     ])
   )[0].s;
@@ -403,22 +403,22 @@ SET SESSION AUTHORIZATION postgres;
     actorId: actor,
     authSubject: auth,
     commandId: cmdid,
-    commandType: "CORE_SOCIAL_JOB_MATCH_SETTLEMENT_V1",
+    commandType: 'CORE_SOCIAL_JOB_MATCH_SETTLEMENT_V1',
     countryId: country,
-    expectedWorldVersion: "1",
+    expectedWorldVersion: '1',
     idempotencyKey: cmdid,
     officeId: null,
     canonicalPayload: payload,
-    schemaVersion: "command-v1",
-    simTime: "60000",
+    schemaVersion: 'command-v1',
+    simTime: '60000',
     worldId: world,
   };
   const cmdfp =
-    "sha256:" +
+    'sha256:' +
     H(
-      "SHA-256\n" +
+      'SHA-256\n' +
         (
-          await rows("select world_v2.canonical_json($1::jsonb) s", [
+          await rows('select world_v2.canonical_json($1::jsonb) s', [
             JSON.stringify(intent),
           ])
         )[0].s,
@@ -431,7 +431,7 @@ SET SESSION AUTHORIZATION postgres;
       country,
       cmdfp,
       payload,
-      "sha256:" + H("SHA-256\n" + payload),
+      'sha256:' + H('SHA-256\n' + payload),
       actor,
       auth,
     ],
@@ -444,7 +444,7 @@ SET SESSION AUTHORIZATION postgres;
     "INSERT INTO world_v2.social_operating_match_publication VALUES($1,$2,'SOCIAL_JOB_MATCH_RULE_V1',$3,$4,$5)",
     [world, plan, grant, cmdid, cmdfp],
   );
-  await db.exec("SET SESSION AUTHORIZATION fixture_worker");
+  await db.exec('SET SESSION AUTHORIZATION fixture_worker');
   assert.deepEqual(await call(), {
     commandId: cmdid,
     commandFingerprint: cmdfp,
@@ -454,34 +454,34 @@ SET SESSION AUTHORIZATION postgres;
     commandId: cmdid,
     commandFingerprint: cmdfp,
   });
-  assert.deepEqual(await scope(), { s: "OTHER_WORLD", f: "OTHER_FENCE" });
+  assert.deepEqual(await scope(), { s: 'OTHER_WORLD', f: 'OTHER_FENCE' });
   await assert.rejects(
-    call(plan, "sha256:" + "c".repeat(64)),
+    call(plan, 'sha256:' + 'c'.repeat(64)),
     /IMMUTABLE_PLAN_REQUIRED/,
   );
-  await db.exec("SET SESSION AUTHORIZATION supabase_admin");
+  await db.exec('SET SESSION AUTHORIZATION supabase_admin');
   await db.query(
     "UPDATE world_v2.command_queue SET authority_kind='AUTHENTICATED_OFFICE' WHERE world_id=$1",
     [world],
   );
-  await db.exec("SET SESSION AUTHORIZATION fixture_worker");
+  await db.exec('SET SESSION AUTHORIZATION fixture_worker');
   await assert.rejects(call(), /PUBLICATION_SCOPE_CHANGED/);
-  await db.exec("SET SESSION AUTHORIZATION supabase_admin");
+  await db.exec('SET SESSION AUTHORIZATION supabase_admin');
   await db.query(
     "UPDATE world_v2.command_queue SET authority_kind='VERSIONED_AUTOMATIC' where world_id=$1",
     [world],
   );
   await db.query(
-    "INSERT INTO world_v2.social_operating_match_publisher_revocation VALUES($1)",
+    'INSERT INTO world_v2.social_operating_match_publisher_revocation VALUES($1)',
     [grant],
   );
-  await db.exec("SET SESSION AUTHORIZATION fixture_worker");
+  await db.exec('SET SESSION AUTHORIZATION fixture_worker');
   await assert.rejects(call(), /PUBLISHER_REVOKED_OR_MISSING/);
   await assert.rejects(stage(), /PUBLISHER_REVOKED_OR_MISSING/);
-  assert.deepEqual(await scope(), { s: "OTHER_WORLD", f: "OTHER_FENCE" });
+  assert.deepEqual(await scope(), { s: 'OTHER_WORLD', f: 'OTHER_FENCE' });
   console.log(
-    "SOCIAL_DAY_ZERO_OWNER_LINK_AND_EXACT_STAGE_NARROW_MAPPING_ACL_PASS",
-    native ? "PG17" : "PGLITE",
+    'SOCIAL_DAY_ZERO_OWNER_LINK_AND_EXACT_STAGE_NARROW_MAPPING_ACL_PASS',
+    native ? 'PG17' : 'PGLITE',
     JSON.stringify(acl),
   );
 } finally {

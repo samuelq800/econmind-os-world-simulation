@@ -138,4 +138,3 @@ export function renderWorkScopeBridgeReview(raw) {
     originalBodySha256: H(body),
   };
 }
-
