@@ -1,48 +1,48 @@
-import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { renderSocialMatchDayZeroDrainReview } from "../../database/proposals/helpers/render-social-match-day-zero-drain-review.mjs";
-const H = (x) => createHash("sha256").update(x).digest("hex");
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { renderSocialMatchDayZeroDrainReview } from '../../database/proposals/helpers/render-social-match-day-zero-drain-review.mjs';
+const H = (x) => createHash('sha256').update(x).digest('hex');
 const sourceUrl = new URL(
-  "./test-social-match-day-zero-capture-review.mjs",
+  './test-social-match-day-zero-capture-review.mjs',
   import.meta.url,
 );
 const dir = new URL(
-  "../../database/proposals/continuous-owner/",
+  '../../database/proposals/continuous-owner/',
   import.meta.url,
 );
-const source = readFileSync(sourceUrl, "utf8");
+const source = readFileSync(sourceUrl, 'utf8');
 assert.equal(
   H(source),
-  "1f36bf75751bef1e6318a423593240894aa1990fb4718dcb0ec2fd09b849da4f",
+  '1e0194f85d3212226c5f1f6f026bbfb5dc39f3f19515f18f7cd4a63a967e6448',
 );
 const wage = readFileSync(
-  new URL("industry-wage-drain-review.sql", dir),
-  "utf8",
+  new URL('industry-wage-drain-review.sql', dir),
+  'utf8',
 );
 const capture = readFileSync(
-  new URL("social-match-day-zero-capture-review.sql", dir),
-  "utf8",
+  new URL('social-match-day-zero-capture-review.sql', dir),
+  'utf8',
 );
 const review = renderSocialMatchDayZeroDrainReview(wage, capture);
 assert.equal(
   review.sha256,
-  "ccfba488133628a402da093c8ff7435732c61eabf55895e3e13826bacb67009e",
+  'ccfba488133628a402da093c8ff7435732c61eabf55895e3e13826bacb67009e',
 );
 assert.equal(
   review.sql,
-  readFileSync(new URL("social-match-day-zero-drain-review.sql", dir), "utf8"),
+  readFileSync(new URL('social-match-day-zero-drain-review.sql', dir), 'utf8'),
 );
 assert.throws(
-  () => renderSocialMatchDayZeroDrainReview(wage + " ", capture),
+  () => renderSocialMatchDayZeroDrainReview(wage + ' ', capture),
   /EXACT_ORIGINAL_BYTES_REQUIRED/,
 );
 const sentinel =
   "DO $review_only$ BEGIN RAISE EXCEPTION 'CONTINUOUS_SOCIAL_DAY_ZERO_DRAIN_REVIEW_ONLY_UNBOUND'; END $review_only$;\n";
 assert.equal(review.sql.split(sentinel).length, 2);
-const marker = "} finally {\n  await db.close();";
+const marker = '} finally {\n  await db.close();';
 assert.equal(source.split(marker).length, 2);
 const setup = `
 CREATE TABLE private.season1_runtime_schedule_fact(world_id text,revision bigint,start_receipt_id text,predecessor_sha256 text,observed_at timestamptz,sim_time bigint,scheduler_sha256 text,schedule_command_id text,fact_original text,fact_sha256 text,PRIMARY KEY(world_id,revision),UNIQUE(world_id,schedule_command_id));
@@ -61,7 +61,7 @@ const scheduler='{"scheduledEvents":[]}';const fact='e'.repeat(64);
 await db.query("insert into private.season1_runtime_clock_head values($1,'START',0,'2026-01-01T00:01Z',60000,$2,$3,$4)",[world,scheduler,hash(scheduler),fact]);
 await db.exec(${JSON.stringify(oldReg)});
 await assert.rejects(db.exec(${JSON.stringify(review.sql)}),/CONTINUOUS_SOCIAL_DAY_ZERO_DRAIN_REVIEW_ONLY_UNBOUND/);await db.exec('ROLLBACK');
-await db.exec(${JSON.stringify(review.sql.replace(sentinel, ""))});
+await db.exec(${JSON.stringify(review.sql.replace(sentinel, ''))});
 const drain=async(rev='0',f=fact)=>(await db.query("select world_v2.register_next_continuous_industry_schedule($1,'REG',$2::bigint,$3) r",[world,rev,f])).rows[0].r;
 const due=async(rev,f)=>(await db.query("select world_v2.read_continuous_social_match_day_zero_due_source($1,'REG',$2::bigint,$3) r",[world,rev,f])).rows[0].r;
 await assert.rejects(drain('1'),/CONTINUOUS_SCHEDULE_CHECKPOINT_CHANGED/);
@@ -80,17 +80,17 @@ assert.equal((await rows("select has_function_privilege('authenticated','world_v
 console.log('CONTINUOUS_SOCIAL_DAY_ZERO_DRAIN_EXACT_RECEIPT_CAS_READBACK_PASS',native?'PG17':'PGLITE');
 `;
 const tmp = new URL(
-  "./social-match-day-zero-drain-disposable-fixture.mjs",
+  './social-match-day-zero-drain-disposable-fixture.mjs',
   import.meta.url,
 );
 writeFileSync(
   tmp,
-  source.replace(marker, () => body + "\n" + marker),
-  { flag: "wx", mode: 0o600 },
+  source.replace(marker, () => body + '\n' + marker),
+  { flag: 'wx', mode: 0o600 },
 );
 try {
   const out = execFileSync(process.execPath, [fileURLToPath(tmp)], {
-    encoding: "utf8",
+    encoding: 'utf8',
     env: process.env,
     timeout: 90000,
   });

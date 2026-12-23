@@ -56,7 +56,7 @@ export function renderWorkScopeBridgeReview(raw) {
     'grant_proc regprocedure;scope_proc regprocedure;source_count integer;actual_scope text;s record;',
   );
   const oldLoop = revised.match(
-    /  if p_lock then\n   select x\.source_text[\s\S]*?    then return false;end if;\n end loop;/u,
+    / {2}if p_lock then\n {3}select x\.source_text[\s\S]*? {4}then return false;end if;\n end loop;/u,
   )?.[0];
   if (!oldLoop) throw Error('WORK_SCOPE_BRIDGE_EXACT_RAW_LOOP');
   revised = one(
