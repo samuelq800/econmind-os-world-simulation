@@ -32,6 +32,7 @@ const PROTECTED_CONTINUOUS_CLOCK_PROPOSALS = Object.freeze([
   'continuous-owner/industry-schedule-registration.sql',
   'continuous-owner/industry-wage-due-source-review.sql',
   'continuous-owner/industry-wage-schedule-capture-review.sql',
+  'continuous-owner/industry-wage-drain-review.sql',
   'continuous-owner/preopen-bridge.sql',
   'continuous-owner/registered-continuous-owner.sql',
   'continuous-owner/registered-domain-coverage.sql',

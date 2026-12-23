@@ -60,6 +60,7 @@ const protectedContinuousClockPaths = new Set([
   'database/proposals/continuous-owner/industry-schedule-registration.sql',
   'database/proposals/continuous-owner/industry-wage-due-source-review.sql',
   'database/proposals/continuous-owner/industry-wage-schedule-capture-review.sql',
+  'database/proposals/continuous-owner/industry-wage-drain-review.sql',
   'database/proposals/continuous-owner/preopen-bridge.sql',
   'database/proposals/continuous-owner/registered-continuous-owner.sql',
   'database/proposals/continuous-owner/registered-domain-coverage.sql',
@@ -79,6 +80,7 @@ const protectedContinuousClockSourceSha256 = new Set([
   '84ad9ed72028e94e6a4dd6647fd96ff88c0efe329023f9d5d8f1a8e287f47335',
   '9747d59825cbe654d0772faf900d4b55f335c3bdb08c8619e44148eb9a16ae70',
   '5a7b1bbe0246f0eb9b19e0997e934639b38f2d0e70668dca610791cd4b6ba531',
+  'ffdc790176d2c264bbe8444c56c0141302cda43b82b76680f344337c77453187',
 ]);
 
 const forbidden =
