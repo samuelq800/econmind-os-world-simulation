@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { Client } from 'pg';
+import { CONTINUOUS_RENT_DUE_ORIGINAL_BATCH_SQL } from '../../apps/world-worker/src/persistence/assert-continuous-rent-due-original.ts';
 const native = process.env.ECONMIND_RENT_DUE_ORIGINAL_PG17 === '1';
 let db;
 if (native) {
@@ -130,6 +131,7 @@ try {
     countryId: country,
     leases: [
       { leaseId: lease, startTick: '10', endTick: '40', periodTicks: '10' },
+      { leaseId: 'LEASE_B', startTick: '20', endTick: '60', periodTicks: '20' },
     ],
   });
   await db.query(
@@ -179,6 +181,53 @@ try {
   assert.equal(open.state, 'DUE');
   assert.equal(open.periodIndex, '0');
   assert.equal(open.dueSimTime, '20');
+  const batch = async (
+    ids,
+    tick = '20',
+    version = '0',
+    seq = '0',
+    role = reader,
+  ) => {
+    await db.exec('BEGIN;SET LOCAL ROLE ' + role);
+    try {
+      const v = await rows(CONTINUOUS_RENT_DUE_ORIGINAL_BATCH_SQL, [
+        world,
+        country,
+        JSON.stringify(ids),
+        tick,
+        version,
+        seq,
+      ]);
+      assert.equal(
+        (
+          await rows(
+            "select coalesce(current_setting('econmind.beneficial_rent_world',true),'') v",
+          )
+        )[0].v,
+        '',
+      );
+      await db.exec('COMMIT');
+      return v;
+    } catch (e) {
+      await db.exec('ROLLBACK');
+      throw e;
+    }
+  };
+  const second = await call('20', '0', '0', 'LEASE_B');
+  assert.equal(second.state, 'NOT_DUE');
+  assert.equal(second.dueSimTime, '40');
+  assert.deepEqual(await batch(['LEASE_B', lease]), [
+    { lease_id: 'LEASE_B', scope: second },
+    { lease_id: lease, scope: open },
+  ]);
+  assert.deepEqual(await batch([]), []);
+  await assert.rejects(batch([lease, 'WRONG']), /EXACT_LEASE_REQUIRED/);
+  await assert.rejects(batch([lease, 'LEASE_B'], '20', '1'), /HEAD_CHANGED/);
+  await assert.rejects(
+    batch([lease, 'LEASE_B'], '20', '0', '0', publisher),
+    /permission denied/,
+  );
+
   await assert.rejects(call('20', '1'), /HEAD_CHANGED/);
   await assert.rejects(call('20', '0', '0', 'WRONG'), /EXACT_LEASE_REQUIRED/);
   await assert.rejects(
@@ -215,6 +264,10 @@ try {
   const next = await call('30', '1', '1');
   assert.equal(next.periodIndex, '1');
   assert.equal(next.dueSimTime, '30');
+  assert.deepEqual(await batch([lease, 'LEASE_B'], '30', '1', '1'), [
+    { lease_id: lease, scope: next },
+    { lease_id: 'LEASE_B', scope: await call('30', '1', '1', 'LEASE_B') },
+  ]);
   await db.query(
     "UPDATE world_v2.command_submission SET canonical_payload=jsonb_set(canonical_payload::jsonb,'{periodIndex}','\"2\"')::text WHERE command_id='CMD_0'",
   );
@@ -231,6 +284,10 @@ try {
     [world],
   );
   await assert.rejects(call('30', '1', '1'), /SOURCE_REQUIRED/);
+  await assert.rejects(
+    batch([lease, 'LEASE_B'], '30', '1', '1'),
+    /SOURCE_REQUIRED/,
+  );
   console.log(
     'CONTINUOUS_RENT_DUE_ORIGINAL_ACTUAL_HEADER_COMMITTED_LINEAGE_NO_PUBLICATION_PASS',
     native ? 'PG17' : 'PGLITE',

@@ -14,7 +14,10 @@ import {
   type RegisteredWorldExecutionState,
 } from '../time/registered-world-execution-state.js';
 import { createHash } from 'node:crypto';
-import { assertContinuousRentDueOriginal } from './assert-continuous-rent-due-original.js';
+import {
+  assertContinuousRentDueOriginal,
+  CONTINUOUS_RENT_DUE_ORIGINAL_BATCH_SQL,
+} from './assert-continuous-rent-due-original.js';
 import {
   BENEFICIAL_HOUSING_RENT_COMMAND,
   BENEFICIAL_HOUSING_RENT_EVENT,
@@ -1324,29 +1327,31 @@ function constructRentRuntime(
             financialBefore: current.financial,
             simTime: SimTime.fromTicks(registered.simTime),
           });
-          // One independently read SQL original per genuine lease. Both
-          // sources observe the same locked current head/registered tick.
-          // Missing RPC, stale head, paid-period divergence or extra due work
-          // fails closed; this remains data-only, never a publisher permit.
+          // Independently read every genuine lease at the same registered
+          // tick/head in one reader statement, reducing network round trips
+          // without changing the SQL original, grants, or Core replay.
           await withReader(tx, async () => {
-            for (const lease of rights.leases) {
+            const result = await tx.query<{ lease_id: string; scope: unknown }>(
+              CONTINUOUS_RENT_DUE_ORIGINAL_BATCH_SQL,
+              [
+                world,
+                countryId,
+                JSON.stringify(rights.leases.map((lease) => lease.leaseId)),
+                registered.simTime,
+                prefix.head.worldVersion,
+                prefix.head.eventSequence,
+              ],
+            );
+            if (result.rows.length !== rights.leases.length)
+              invalid('CONTINUOUS_SQL_RENT_DUE_ORIGINAL_REQUIRED');
+            for (const [index, lease] of rights.leases.entries()) {
+              const original = result.rows[index]!;
+              if (original.lease_id !== lease.leaseId)
+                invalid('CONTINUOUS_SQL_RENT_DUE_ORIGINAL_REQUIRED');
               const due = periods.find((x) => x.leaseId === lease.leaseId);
               const nextPeriodIndex = String(
                 state.paid.filter((x) => x.leaseId === lease.leaseId).length,
               );
-              const result = await tx.query<{ scope: unknown }>(
-                'select world_v2.read_continuous_beneficial_rent_due_original($1,$2,$3,$4::bigint,$5::bigint,$6::bigint) scope',
-                [
-                  world,
-                  countryId,
-                  lease.leaseId,
-                  registered.simTime,
-                  prefix.head.worldVersion,
-                  prefix.head.eventSequence,
-                ],
-              );
-              if (result.rows.length !== 1)
-                invalid('CONTINUOUS_SQL_RENT_DUE_ORIGINAL_REQUIRED');
               assertContinuousRentDueOriginal({
                 worldId: world,
                 countryId,
@@ -1362,7 +1367,7 @@ function constructRentRuntime(
                 endTick: lease.endTick,
                 periodTicks: lease.periodTicks,
                 coreDue: due,
-                sql: result.rows[0]!.scope,
+                sql: original.scope,
               });
             }
           });
