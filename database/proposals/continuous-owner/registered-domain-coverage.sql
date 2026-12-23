@@ -60,7 +60,9 @@ begin
   or not exists(select 1 from pg_roles r where r.rolname='world_v2_industry_source_publisher' and not(r.rolcanlogin or r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication))
   then return false;end if;
  if b.publisher_oid='world_v2_industry_source_publisher'::regrole::oid
-  or (select count(*) from pg_auth_members m where m.roleid='world_v2_industry_source_publisher'::regrole and m.member=b.publisher_oid)<>1
+  or (select count(*) from pg_auth_members m where m.member=b.publisher_oid)<>1
+  or exists(select 1 from pg_auth_members m where m.member='world_v2_industry_source_publisher'::regrole)
+  or has_schema_privilege('world_v2_industry_source_publisher','world_v2','CREATE')
   or not exists(select 1 from pg_auth_members m where m.roleid='world_v2_industry_source_publisher'::regrole and m.member=b.publisher_oid and m.set_option and not m.inherit_option and not m.admin_option)
   or not pg_has_role(b.publisher_oid,'world_v2_industry_source_publisher','SET')
   or pg_has_role(b.publisher_oid,'world_v2_industry_source_publisher','USAGE')
@@ -89,7 +91,10 @@ begin
  into source_count,actual_scope from private.season1_continuous_industry_work_scope where world_id=p_world;
  if source_count<>b.count_sources or actual_scope is distinct from b.source_scope_sha256 then return false;end if;
  if to_regclass('world_v2.postwar_industry_first_day_source') is null or to_regclass('world_v2.postwar_industry_first_day_source_revocation') is null
-  or to_regclass('world_v2.postwar_industry_original_revocation') is null then return false;end if;
+  or to_regclass('world_v2.postwar_industry_original') is null or to_regclass('world_v2.postwar_industry_original_revocation') is null then return false;end if;
+ if exists(select 1 from pg_class c cross join (values(b.publisher_oid),('world_v2_industry_source_publisher'::regrole::oid)) p(role_oid)
+  where c.oid in('world_v2.postwar_industry_first_day_source'::regclass,'world_v2.postwar_industry_original'::regclass)
+  and (has_table_privilege(p.role_oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') or has_any_column_privilege(p.role_oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))) then return false;end if;
  for s in select * from private.season1_continuous_industry_work_scope where world_id=p_world order by country_id,facility_id loop
   if p_lock then
    select x.source_text,x.source_sha256,x.registration_ref into source_row from world_v2.postwar_industry_first_day_source x where x.world_id=p_world

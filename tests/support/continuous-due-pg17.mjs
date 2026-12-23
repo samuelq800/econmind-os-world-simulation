@@ -766,6 +766,7 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
  create function world_v2.read_postwar_industry_work_publication_for_run(text,text,text,text) returns text language sql as $$select 'FIXTURE_ONLY'::text$$;
  create table world_v2.postwar_industry_first_day_source(world_id text,country_id text,facility_id text,source_ref text,source_sha256 text,source_text text,registration_ref text,seed_id text,seed_fingerprint text,admission_ref text);
  create table world_v2.postwar_industry_first_day_source_revocation(world_id text,source_ref text);
+ create table world_v2.postwar_industry_original(world_id text);
  create table world_v2.postwar_industry_original_revocation(world_id text,registration_ref text);`);
   industryPublisher = c('fixture_industry_publisher_login');
   await industryPublisher.connect();
@@ -832,6 +833,43 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
   assert.equal(await family(), false);
   await admin.query(
     'revoke world_v2_industry_source_publisher from business_worker',
+  );
+  assert.equal(await family(), true);
+  await admin.query('create role fixture_industry_extra_scope nologin');
+  await admin.query(
+    'grant fixture_industry_extra_scope to fixture_industry_publisher_login',
+  );
+  assert.equal(await family(), false);
+  await admin.query(
+    'revoke fixture_industry_extra_scope from fixture_industry_publisher_login',
+  );
+  await admin.query(
+    'grant fixture_industry_extra_scope to world_v2_industry_source_publisher',
+  );
+  assert.equal(await family(), false);
+  await admin.query(
+    'revoke fixture_industry_extra_scope from world_v2_industry_source_publisher',
+  );
+  await admin.query(
+    'grant create on schema world_v2 to world_v2_industry_source_publisher',
+  );
+  assert.equal(await family(), false);
+  await admin.query(
+    'revoke create on schema world_v2 from world_v2_industry_source_publisher',
+  );
+  await admin.query(
+    'grant select on world_v2.postwar_industry_first_day_source to world_v2_industry_source_publisher',
+  );
+  assert.equal(await family(), false);
+  await admin.query(
+    'revoke select on world_v2.postwar_industry_first_day_source from world_v2_industry_source_publisher',
+  );
+  await admin.query(
+    'grant select(world_id) on world_v2.postwar_industry_original to fixture_industry_publisher_login',
+  );
+  assert.equal(await family(), false);
+  await admin.query(
+    'revoke select(world_id) on world_v2.postwar_industry_original from fixture_industry_publisher_login',
   );
   assert.equal(await family(), true);
   const vh = (
