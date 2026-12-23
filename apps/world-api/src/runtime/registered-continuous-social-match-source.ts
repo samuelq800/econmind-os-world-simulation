@@ -74,7 +74,7 @@ export function assertContinuousSocialMatchDayZeroPublication(
     c.commandType !== "CORE_SOCIAL_JOB_MATCH_SETTLEMENT_V1" ||
     c.officeId !== null ||
     !/^COMMAND_SOCIAL_MATCH_[A-F0-9]{64}$/u.test(c.commandId) ||
-    c.idempotencyKey !== c.commandId ||
+    String(c.idempotencyKey) !== String(c.commandId) ||
     !fingerprint.test(c.fingerprint) ||
     c.simTime.toCanonicalValue() !== s.planSimTime ||
     Object.keys(p).sort().join(",") !==
