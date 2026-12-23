@@ -43,6 +43,9 @@ const PROTECTED_CHUNKED_SOURCE_PROPOSALS = Object.freeze([
   'social-prefix-compact-source-bridge.sql',
 ]);
 const PROTECTED_CHUNKED_NESTED_PROPOSALS = Object.freeze([
+  'industry-chunked-opening/industry-compact-opening-custody.sql',
+  'industry-chunked-opening/industry-chunked-register-adapter.sql',
+  'industry-chunked-opening/industry-fresh-catalog-readback-review.sql',
   'chunked-source-consumer/inventory-index-reader.sql',
   'chunked-source-consumer/legacy-index-readers.sql',
   'chunked-source-consumer/legacy-publication-guard.sql',

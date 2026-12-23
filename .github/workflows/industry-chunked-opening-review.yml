@@ -1,0 +1,28 @@
+name: Industry CHUNKED source-only review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/industry-chunked-opening-review.yml'
+      - 'database/proposals/industry-chunked-opening/**'
+      - 'database/proposals/helpers/render-industry-fresh-original.mjs'
+      - 'database/proposals/postwar-industry-production-source.sql'
+      - 'tests/support/industry-fresh-original-review.test.mjs'
+      - 'tools/office-connection/postwar-schema-delta.mjs'
+permissions:
+  contents: read
+jobs:
+  exact-source-boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: node --test tests/support/industry-fresh-original-review.test.mjs
