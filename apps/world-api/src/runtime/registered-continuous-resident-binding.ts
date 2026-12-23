@@ -17,6 +17,8 @@ import {
   createRegisteredContinuousScheduleDrain,
 } from './registered-continuous-clock.js';
 
+import { createRegisteredContinuousWageDuePublisher } from './registered-continuous-wage-publisher.js';
+
 type Database = Parameters<
   typeof createRegisteredContinuousClockPort
 >[0]['database'];
@@ -37,6 +39,9 @@ export async function bindContinuousResidentWithIndustry(input: {
   readonly expectedReleaseSha256: string;
   readonly checkInMs: number;
   readonly industry: Industry;
+  readonly wageConnection?: Parameters<
+    typeof createRegisteredContinuousWageDuePublisher
+  >[0]['connection'];
 }) {
   const c = input.control;
   if (
@@ -66,10 +71,20 @@ export async function bindContinuousResidentWithIndustry(input: {
     publisher: input.industry,
   });
   try {
+    const wage = input.wageConnection
+      ? createRegisteredContinuousWageDuePublisher({
+          ...scope,
+          workerId: c.workerId,
+          connection: input.wageConnection,
+        })
+      : null;
     const stageDue = createRegisteredContinuousDueStage({
       ...scope,
       checkInMs: input.checkInMs,
-      publishDomainDue: industry.publish,
+      async publishDomainDue(head) {
+        await industry.publish(head);
+        if (wage) await wage.publish(head);
+      },
     });
     const registerSchedule = createRegisteredContinuousScheduleDrain(scope);
     const clock = createRegisteredContinuousClockPort({
