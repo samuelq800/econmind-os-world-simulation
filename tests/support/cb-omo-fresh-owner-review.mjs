@@ -23,6 +23,23 @@ try {
   await db.exec(
     'GRANT USAGE ON SCHEMA world_v2 TO world_v2_admission_owner;SET SESSION AUTHORIZATION supabase_admin;ALTER TABLE world_v2.runtime_admission_publication_permit OWNER TO world_v2_admission_owner;ALTER TABLE world_v2.runtime_admission_publication_revocation OWNER TO world_v2_admission_owner;SET SESSION AUTHORIZATION postgres;',
   );
+  // The production admission SELECT policy references seat metadata even if
+  // a separate source owner policy allows the row. Preserve both real policies.
+  await db.exec(`ALTER TABLE world_v2.current_commit_authorization ADD COLUMN auth_subject uuid, ADD COLUMN country_id text, ADD COLUMN office_id text, ADD COLUMN team_id text, ADD COLUMN active boolean;
+   CREATE TABLE world_v2.runtime_read_seat (world_id text, auth_subject uuid, country_id text, office_id text,team_id text,authorization_revision text);
+   ALTER TABLE world_v2.opening_seed ENABLE ROW LEVEL SECURITY;ALTER TABLE world_v2.opening_seed FORCE ROW LEVEL SECURITY;
+   ALTER TABLE world_v2.runtime_read_seat ENABLE ROW LEVEL SECURITY;ALTER TABLE world_v2.runtime_read_seat FORCE ROW LEVEL SECURITY;
+   ALTER TABLE world_v2.runtime_opening_admission ENABLE ROW LEVEL SECURITY;ALTER TABLE world_v2.runtime_opening_admission FORCE ROW LEVEL SECURITY;`);
+  const binding = load('database/proposals/runtime-read-binding-storage.sql');
+  for (const name of [
+    'runtime_read_seat_current_subject_select',
+    'runtime_opening_admission_current_subject_select',
+  ]) {
+    const start = binding.indexOf('create policy ' + name + ' '),
+      end = binding.indexOf('\n);', start);
+    assert.ok(start >= 0 && end >= 0);
+    await db.exec(binding.slice(start, end + 3));
+  }
   const base = renderCentralBankOmoChunked(
     load('database/proposals/central-bank-omo-custody.sql'),
     load('database/proposals/central-bank-omo-chunked-opening-header.sql'),
@@ -70,13 +87,14 @@ try {
   );
   assert.equal(a.rows[0].n, 5);
   const b = await db.query(
-    `select has_function_privilege('world_v2_cb_omo_source_publisher','world_v2.publish_central_bank_omo_originals(text,text,text)','EXECUTE') as pub,not has_function_privilege('world_v2_cb_omo_source_reader','world_v2.publish_central_bank_omo_originals(text,text,text)','EXECUTE') as no_reader_pub,not has_table_privilege('world_v2_cb_omo_source_owner','world_v2.opening_seed_payload_manifest','SELECT') as no_raw,not has_schema_privilege('world_v2_cb_omo_source_owner','world_v2','CREATE') as no_create`,
+    `select has_function_privilege('world_v2_cb_omo_source_publisher','world_v2.publish_central_bank_omo_originals(text,text,text)','EXECUTE') as pub,not has_function_privilege('world_v2_cb_omo_source_reader','world_v2.publish_central_bank_omo_originals(text,text,text)','EXECUTE') as no_reader_pub,not has_table_privilege('world_v2_cb_omo_source_owner','world_v2.opening_seed_payload_manifest','SELECT') as no_raw,not has_schema_privilege('world_v2_cb_omo_source_owner','world_v2','CREATE') as no_create, has_column_privilege('world_v2_cb_omo_source_owner','world_v2.runtime_read_seat','world_id','SELECT') and has_column_privilege('world_v2_cb_omo_source_owner','world_v2.runtime_read_seat','auth_subject','SELECT') and not has_table_privilege('world_v2_cb_omo_source_owner','world_v2.runtime_read_seat','SELECT') and not has_column_privilege('world_v2_cb_omo_source_owner','world_v2.runtime_read_seat','team_id','SELECT') and not has_column_privilege('world_v2_cb_omo_source_reader','world_v2.runtime_read_seat','auth_subject','SELECT') and not has_column_privilege('world_v2_cb_omo_source_publisher','world_v2.runtime_read_seat','auth_subject','SELECT') as narrow_seat`,
   );
   assert.deepEqual(b.rows[0], {
     pub: true,
     no_reader_pub: true,
     no_raw: true,
     no_create: true,
+    narrow_seat: true,
   });
   console.log(
     'FRESH_THREE_FIXED_ROLE_CATALOG_AND_ADMISSION_SCOPE_RESTORE_PASS',
