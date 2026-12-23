@@ -26,7 +26,7 @@ const names = (a) => a.map((x) => "'" + x + "'").join(',');
 const qualified = (a) => a.map((x) => 'world_v2.' + x).join(',');
 const guardian = (role, condition = '') =>
   `(select count(*) from pg_auth_members where roleid='${role}'::regrole and member='postgres'::regrole)=1 and exists(select from pg_auth_members where roleid='${role}'::regrole and member='postgres'::regrole and grantor='supabase_admin'::regrole and admin_option and not inherit_option and not set_option) and not pg_has_role('postgres','${role}','SET') and not pg_has_role('postgres','${role}','USAGE') and not has_schema_privilege('${role}','world_v2','CREATE') ${condition}`;
-const safe = `do $cb_safe$ begin if session_user<>'postgres' or current_user<>'postgres' or current_setting('role')<>'none' or not exists(select from pg_roles where rolname='postgres' and rolcreaterole and rolbypassrls and not rolsuper) or not exists(select from pg_roles where oid=10 and rolname='supabase_admin' and rolsuper) or exists(select from pg_roles where rolname in (${list})) or not exists(select from pg_roles where rolname='${ad}' and not(rolcanlogin or rolsuper or rolbypassrls or rolcreaterole or rolcreatedb or rolreplication)) or not (${guardian(ad)}) or (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='world_v2' and c.relkind='r' and c.relname in (${names(owned)}) and c.relowner='${ad}'::regrole and not c.relrowsecurity and not c.relforcerowsecurity)<>2 or (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='world_v2' and c.relkind='r' and c.relname in (${names(other)}) and c.relowner='postgres'::regrole)<>10 then raise exception 'CB_OMO_FRESH_EXACT_BASELINE' using errcode='42501';end if;end $cb_safe$;
+const safe = `do $cb_safe$ begin if session_user<>'postgres' or current_user<>'postgres' or current_setting('role')<>'none' or not exists(select from pg_roles where rolname='postgres' and rolcreaterole and rolbypassrls and not rolsuper) or not exists(select from pg_roles where oid=10 and rolname='supabase_admin' and rolsuper) or exists(select from pg_roles where rolname in (${list})) or not exists(select from pg_roles where rolname='${ad}' and not(rolcanlogin or rolsuper or rolbypassrls or rolcreaterole or rolcreatedb or rolreplication)) or not (${guardian(ad)}) or (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='world_v2' and c.relkind='r' and c.relname in (${names(owned)}) and c.relowner='${ad}'::regrole and not c.relrowsecurity and not c.relforcerowsecurity)<>2 or (select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='world_v2' and c.relkind='r' and c.relname in (${names(other)}) and c.relowner='postgres'::regrole)<>10 or not exists(select from pg_class c where c.oid='world_v2.runtime_read_seat'::regclass and c.relowner='postgres'::regrole and c.relrowsecurity and c.relforcerowsecurity) then raise exception 'CB_OMO_FRESH_EXACT_BASELINE' using errcode='42501';end if;end $cb_safe$;
 set local createrole_self_grant='';
 ${roles.map((r) => `create role ${r} nologin nosuperuser nobypassrls nocreatedb nocreaterole noreplication;`).join('\n')}
 `;
@@ -39,7 +39,10 @@ const update =
   'grant update(authorization_id)on world_v2.runtime_admission_publication_permit to ' +
   own +
   ';';
+// Existing PUBLIC admission policy reads exactly these seat identity columns;
+// only the inaccessible source owner needs ACL, never publisher/reader/browser.
 const split = `grant select on ${qualified(other)} to ${own};
+grant select(world_id,auth_subject) on world_v2.runtime_read_seat to ${own};
 grant ${ad} to postgres with admin false,inherit false,set true granted by postgres;
 set local role ${ad};
 grant select on ${qualified(owned)} to ${own};
