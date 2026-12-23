@@ -1,6 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { reviewOnlySentinel } from '../../database/proposals/helpers/industry-owner-transfer-review.mjs';
 import { renderFreshRoleReview } from '../../database/proposals/helpers/industry-fresh-role-boundary-review.mjs';
 const db = new PGlite();
@@ -77,6 +78,48 @@ try {
   );
   await db.exec(dbSetup);
   console.log('ACTUAL_SHAPED_BOOTSTRAP_OID10_AND_EMPTY_IND_ROLE_SET');
+  // Existing real migration function and deferred trigger; synthetic table only.
+  const oldMigration = readFileSync(
+    new URL(
+      '../../database/migrations/artifacts/0023_world_v2_production_consumption_posting.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const oldFunding = oldMigration.match(
+    /create function world_v2\.validate_production_final_receipt_and_funding\(\)[\s\S]*?\n\$\$;/,
+  );
+  assert.ok(oldFunding);
+  const oldTrigger = oldMigration.match(
+    /create constraint trigger inventory_production_final_receipt_and_funding[\s\S]*?execute function world_v2\.validate_production_final_receipt_and_funding\(\);/,
+  );
+  assert.ok(oldTrigger);
+  await db.exec(
+    'CREATE TABLE world_v2.inventory_posting(operation text);' +
+      oldFunding[0] +
+      '\n' +
+      oldTrigger[0],
+  );
+  const existingFunding = () =>
+    db
+      .query(
+        "SELECT p.oid::text oid,pg_get_userbyid(p.proowner) owner,p.prosrc,p.prosecdef,p.proacl,p.proconfig,t.tgfoid::text trigger_function,t.tgdeferrable,t.tginitdeferred FROM pg_proc p JOIN pg_trigger t ON t.tgfoid=p.oid WHERE p.oid='world_v2.validate_production_final_receipt_and_funding()'::regprocedure AND t.tgname='inventory_production_final_receipt_and_funding'",
+      )
+      .then((r) => r.rows[0]);
+  const prior = await existingFunding();
+  assert.equal(prior.owner, 'postgres');
+  assert.equal(prior.prosecdef, false);
+  assert.equal(prior.proacl, null);
+  assert.equal(prior.proconfig, null);
+  assert.equal(
+    createHash('sha256').update(prior.prosrc).digest('hex'),
+    '81ec73e14398d5727848bca696c803413f71f548062b6c87c3eff7c24088fb53',
+  );
+  assert.ok(
+    prior.tgdeferrable &&
+      prior.tginitdeferred &&
+      prior.oid === prior.trigger_function,
+  );
 
   // Fixture-only exact PUBLIC policy text from the reviewed World source.
   const policySource = readFileSync(
@@ -106,6 +149,20 @@ try {
     "INSERT INTO world_v2.runtime_opening_admission VALUES ('ADMISSION_A','TEST_A','seedA','fpA','model','replay','2026-01-01T00:01Z'),('ADMISSION_B','TEST_B','seedB','fpB','model','replay','2026-01-01T00:01Z');SET SESSION AUTHORIZATION supabase_admin;INSERT INTO world_v2.runtime_admission_publication_permit VALUES ('permitA','a','TEST_A','seedA','fpA','model','replay','2026-01-01T00:00Z','2026-01-01T00:05Z'),('permitB','b','TEST_B','seedB','fpB','model','replay','2026-01-01T00:00Z','2026-01-01T00:05Z');SET SESSION AUTHORIZATION postgres;",
   );
   console.log('PRODUCTION_SHAPED_TWO_PUBLIC_RLS_POLICIES_INSTALLED_TEST_ONLY');
+  const pred = await db.query(
+    "SELECT p.polname,encode(sha256(convert_to(pg_get_expr(p.polqual,p.polrelid),'UTF8')),'hex') AS qsha FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='world_v2' AND c.relname IN('runtime_opening_admission','runtime_read_seat') AND p.polcmd='r' AND 0=ANY(p.polroles) ORDER BY p.polname",
+  );
+  assert.deepEqual(pred.rows, [
+    {
+      polname: 'runtime_opening_admission_current_subject_select',
+      qsha: '12be645b8b03ea9034ae838cb95c29c9cffa07c238de11a3a5a89b9ffbf2df7d',
+    },
+    {
+      polname: 'runtime_read_seat_current_subject_select',
+      qsha: 'ee39cc2745df898726a59260bdfc028f16d8c51232d9bf81de33bbf5535994ee',
+    },
+  ]);
+
   const graph = () =>
     db
       .query(
@@ -204,7 +261,6 @@ try {
   const owner = await db.query(
     "select p.prosrc,pg_get_userbyid(p.proowner) owner,p.prosecdef from pg_proc p where p.oid='world_v2.register_postwar_industry_originals(text,text,text,jsonb)'::regprocedure",
   );
-  const { createHash } = await import('node:crypto');
   assert.equal(
     createHash('sha256').update(owner.rows[0].prosrc).digest('hex'),
     '428dc0156b77a17e707deedad5ca436a036819aba1c1496adfe54c040d1547d0',
@@ -249,6 +305,24 @@ try {
   await db.exec(review);
   console.log(
     'ORIGINAL_CATALOG_READBACK_PASSED_FIXTURE_OWNER_ONLY_SUBSTITUTION',
+  );
+  const afterFunding = await existingFunding();
+  assert.equal(afterFunding.oid, prior.oid);
+  assert.equal(afterFunding.trigger_function, prior.trigger_function);
+  assert.equal(afterFunding.owner, 'world_v2_industry_source_owner');
+  assert.ok(
+    afterFunding.prosecdef &&
+      afterFunding.tgdeferrable &&
+      afterFunding.tginitdeferred,
+  );
+  assert.ok(
+    afterFunding.prosrc.includes(
+      "perform set_config('econmind.industry_source_world'",
+    ),
+  );
+  assert.ok(!afterFunding.proacl.includes('=X/world_v2_industry_source_owner'));
+  console.log(
+    'EXACT_OLD_FUNDING_REPLACEMENT_PRESERVES_DEFERRED_TRIGGER_OID_AND_SCOPE',
   );
 } catch (e) {
   console.error('FIXTURE_FAIL', e.message, e.code ?? '');
