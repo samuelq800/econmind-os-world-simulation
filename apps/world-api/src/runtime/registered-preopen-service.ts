@@ -12,7 +12,11 @@ import {
 import { connectPreopenPostgres } from './registered-preopen-postgres.js';
 import { createRegisteredResident } from './registered-resident-consumer.js';
 
-import { preopenDatabaseConfig } from './registered-preopen-database-config.js';
+import {
+  preopenDatabaseConfig,
+  requirePreopenReadPin,
+  verifyPreopenReadPool,
+} from './registered-preopen-database-config.js';
 export { preopenDatabaseConfig } from './registered-preopen-database-config.js';
 
 export async function runConfiguredPreopenService(
@@ -40,6 +44,7 @@ export async function runConfiguredPreopenService(
     env,
     c.read.auth.projectRef,
   );
+  const verifyLinkedReader = requirePreopenReadPin(env, c.read.readerRole);
   const pool = new Pool({ ...read, max: 2, connectionTimeoutMillis: 10000 });
   let runtime: Awaited<ReturnType<typeof startApiRuntime>> | undefined;
   let connection:
@@ -48,6 +53,9 @@ export async function runConfiguredPreopenService(
     Awaited<ReturnType<typeof loadRegisteredNodeStartupArtifacts>> | undefined;
   let alive = false;
   try {
+    signal.throwIfAborted();
+    if (verifyLinkedReader)
+      await verifyPreopenReadPool(pool, c.read.readerRole);
     signal.throwIfAborted();
     loaded = await loadRegisteredNodeStartupArtifacts({
       seedPath: c.seedPath,
