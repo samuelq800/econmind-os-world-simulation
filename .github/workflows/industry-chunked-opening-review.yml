@@ -10,6 +10,8 @@ on:
       - 'tests/support/industry-fresh-original-review.test.mjs'
       - 'database/proposals/helpers/industry-owner-boundary-review.mjs'
       - 'database/proposals/helpers/industry-owner-transfer-review.mjs'
+      - 'database/proposals/helpers/industry-fresh-role-boundary-review.mjs'
+      - 'database/proposals/runtime-read-binding-storage.sql'
       - 'tests/support/industry-owner-boundary-review.test.mjs'
       - 'tests/support/industry-owner-transfer-review.test.mjs'
       - 'tests/support/industry-fresh-owner-catalog-review.mjs'
