@@ -1,6 +1,10 @@
 /** Exact independent SQL-vs-Core data agreement, not a credential or
  * publisher grant. Never infer a paid period or a new clock from SQL alone. */
 import type { BeneficialHousingRentDuePeriod } from '@econmind/core';
+/** One round trip per country, still invoking the same original RPC once
+ * per genuine lease in the caller's existing reader transaction. */
+export const CONTINUOUS_RENT_DUE_ORIGINAL_BATCH_SQL =
+  'select requested.lease_id, world_v2.read_continuous_beneficial_rent_due_original($1,$2,requested.lease_id,$4::bigint,$5::bigint,$6::bigint) scope from jsonb_array_elements_text($3::jsonb) with ordinality as requested(lease_id,ordinal) order by requested.ordinal';
 const integer = /^(0|[1-9][0-9]*)$/u;
 function invalid(): never {
   throw Error(
