@@ -14,6 +14,7 @@ import {
   type RegisteredWorldExecutionState,
 } from '../time/registered-world-execution-state.js';
 import { createHash } from 'node:crypto';
+import { assertContinuousRentDueOriginal } from './assert-continuous-rent-due-original.js';
 import {
   BENEFICIAL_HOUSING_RENT_COMMAND,
   BENEFICIAL_HOUSING_RENT_EVENT,
@@ -1322,6 +1323,48 @@ function constructRentRuntime(
             state,
             financialBefore: current.financial,
             simTime: SimTime.fromTicks(registered.simTime),
+          });
+          // One independently read SQL original per genuine lease. Both
+          // sources observe the same locked current head/registered tick.
+          // Missing RPC, stale head, paid-period divergence or extra due work
+          // fails closed; this remains data-only, never a publisher permit.
+          await withReader(tx, async () => {
+            for (const lease of rights.leases) {
+              const due = periods.find((x) => x.leaseId === lease.leaseId);
+              const nextPeriodIndex = String(
+                state.paid.filter((x) => x.leaseId === lease.leaseId).length,
+              );
+              const result = await tx.query<{ scope: unknown }>(
+                'select world_v2.read_continuous_beneficial_rent_due_original($1,$2,$3,$4::bigint,$5::bigint,$6::bigint) scope',
+                [
+                  world,
+                  countryId,
+                  lease.leaseId,
+                  registered.simTime,
+                  prefix.head.worldVersion,
+                  prefix.head.eventSequence,
+                ],
+              );
+              if (result.rows.length !== 1)
+                invalid('CONTINUOUS_SQL_RENT_DUE_ORIGINAL_REQUIRED');
+              assertContinuousRentDueOriginal({
+                worldId: world,
+                countryId,
+                leaseId: lease.leaseId,
+                seedFingerprint: b.seedFingerprint,
+                registrationRef: text(row.registration_ref),
+                genesisReceiptFingerprint: rights.fingerprint,
+                worldVersion: prefix.head.worldVersion,
+                eventSequence: prefix.head.eventSequence,
+                simTime: registered.simTime,
+                nextPeriodIndex,
+                startTick: lease.startTick,
+                endTick: lease.endTick,
+                periodTicks: lease.periodTicks,
+                coreDue: due,
+                sql: result.rows[0]!.scope,
+              });
+            }
           });
           return freeze<Readonly<ContinuousBeneficialRentDueData>>({
             classification:

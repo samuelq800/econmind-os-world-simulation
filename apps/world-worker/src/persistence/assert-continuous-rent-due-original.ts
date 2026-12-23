@@ -1,0 +1,93 @@
+/** Exact independent SQL-vs-Core data agreement, not a credential or
+ * publisher grant. Never infer a paid period or a new clock from SQL alone. */
+import type { BeneficialHousingRentDuePeriod } from '@econmind/core';
+const integer = /^(0|[1-9][0-9]*)$/u;
+function invalid(): never {
+  throw Error(
+    'BENEFICIAL_RENT_SOURCE:CONTINUOUS_SQL_CORE_DUE_ORIGINAL_MISMATCH',
+  );
+}
+export function assertContinuousRentDueOriginal(
+  input: Readonly<{
+    worldId: string;
+    countryId: string;
+    leaseId: string;
+    seedFingerprint: string;
+    registrationRef: string;
+    genesisReceiptFingerprint: string;
+    worldVersion: string;
+    eventSequence: string;
+    simTime: string;
+    nextPeriodIndex: string;
+    startTick: string;
+    endTick: string;
+    periodTicks: string;
+    coreDue: BeneficialHousingRentDuePeriod | undefined;
+    sql: unknown;
+  }>,
+): void {
+  if (
+    ![
+      input.simTime,
+      input.nextPeriodIndex,
+      input.startTick,
+      input.endTick,
+      input.periodTicks,
+    ].every((x) => integer.test(x)) ||
+    BigInt(input.periodTicks) < 1n ||
+    BigInt(input.endTick) <= BigInt(input.startTick)
+  )
+    invalid();
+  const due =
+    BigInt(input.startTick) +
+    (BigInt(input.nextPeriodIndex) + 1n) * BigInt(input.periodTicks);
+  const status =
+    due > BigInt(input.endTick)
+      ? 'COMPLETE'
+      : due > BigInt(input.simTime)
+        ? 'NOT_DUE'
+        : 'DUE';
+  const d = input.coreDue;
+  if (
+    (status === 'DUE') !== Boolean(d) ||
+    (d &&
+      (d.countryId !== input.countryId ||
+        d.leaseId !== input.leaseId ||
+        d.periodIndex !== input.nextPeriodIndex ||
+        d.dueSimTime !== due.toString() ||
+        d.genesisReceiptFingerprint !== input.genesisReceiptFingerprint))
+  )
+    invalid();
+  const expected = {
+    classification: 'SQL_RENT_DUE_ORIGINAL_DATA_NOT_EXECUTION_AUTHORITY',
+    worldId: input.worldId,
+    countryId: input.countryId,
+    leaseId: input.leaseId,
+    seedFingerprint: input.seedFingerprint,
+    registrationRef: input.registrationRef,
+    genesisReceiptFingerprint: input.genesisReceiptFingerprint,
+    observedSimTime: input.simTime,
+    periodIndex: input.nextPeriodIndex,
+    dueSimTime: due.toString(),
+    state: status,
+  };
+  if (!input.sql || typeof input.sql !== 'object' || Array.isArray(input.sql))
+    invalid();
+  const actual = input.sql as Record<string, unknown>;
+  if (
+    Object.keys(actual).sort().join('|') !==
+      [...Object.keys(expected), 'head'].sort().join('|') ||
+    Object.entries(expected).some(([k, v]) => actual[k] !== v)
+  )
+    invalid();
+  const h = actual.head;
+  if (
+    !h ||
+    typeof h !== 'object' ||
+    Array.isArray(h) ||
+    Object.keys(h).sort().join('|') !== 'eventSequence|worldVersion' ||
+    (h as Record<string, unknown>).worldVersion !== input.worldVersion ||
+    (h as Record<string, unknown>).eventSequence !== input.eventSequence
+  )
+    invalid();
+}
