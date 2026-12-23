@@ -33,6 +33,7 @@ const PROTECTED_CONTINUOUS_CLOCK_PROPOSALS = Object.freeze([
   'continuous-owner/preopen-bridge.sql',
   'continuous-owner/registered-continuous-owner.sql',
   'continuous-owner/registered-domain-coverage.sql',
+  'continuous-owner/industry-work-scope-bridge-review.sql',
   'continuous-owner/registered-due-receipt.sql',
   'continuous-owner/registered-host-attestation.sql',
 ]);
