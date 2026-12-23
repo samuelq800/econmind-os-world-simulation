@@ -13,6 +13,7 @@ import {
   synchronizeBeneficialHousingRentState,
   synchronizeBeneficialHousingRentStates,
   prepareBeneficialHousingRent,
+  deriveBeneficialHousingRentDuePeriods,
   settleBeneficialHousingRent,
   replayBeneficialHousingRent,
   BENEFICIAL_HOUSING_RENT_COMMAND,
@@ -248,6 +249,53 @@ function transition(
   };
 }
 describe('beneficial housing rights on real Core seed/ledger accounts', () => {
+  it('enumerates exact earliest unpaid genuine rent periods without posting money or skipping a due period', () => {
+    const result = reclassifyBeneficialHousingSeed(
+      fixture('DUE_FRONTIER'),
+      sha,
+    );
+    const financialBefore = C.rebuildV08LedgersFromLineage({
+      seed: result.seed,
+      sha256Hex: sha,
+    }).financial;
+    const state = createBeneficialHousingRentState(result.receipt);
+    const get = (at: bigint, s = state, f = financialBefore) =>
+      deriveBeneficialHousingRentDuePeriods({
+        receipt: result.receipt,
+        state: s,
+        financialBefore: f,
+        simTime: C.SimTime.fromTicks(at.toString()),
+      });
+    expect(get(0n)).toEqual([]);
+    expect(get(YEAR)).toEqual([]);
+    expect(get(1n + YEAR)).toEqual([
+      {
+        leaseId: 'LEASE_PRIVATE',
+        countryId: 'COUNTRY_01',
+        periodIndex: '0',
+        dueSimTime: (YEAR + 1n).toString(),
+        genesisReceiptFingerprint: result.receipt.fingerprint,
+      },
+    ]);
+    expect(get(1n + 3n * YEAR)).toEqual(get(1n + YEAR));
+    const step = transition(result.receipt, state, financialBefore);
+    const paid = settleBeneficialHousingRent(
+      { receipt: result.receipt, state, financialBefore, ...step },
+      sha,
+    );
+    expect(paid.outcome).toBe('APPLIED');
+    expect(get(1n + YEAR, paid.state, paid.financial)).toEqual([]);
+    expect(
+      get(1n + 2n * YEAR, paid.state, paid.financial)[0]?.periodIndex,
+    ).toBe('1');
+    expect(() => get(1n + YEAR, { ...state } as typeof state)).toThrow(
+      'genuine current',
+    );
+    expect(() => get(1n + YEAR, state, paid.financial)).toThrow(
+      'genuine current',
+    );
+  });
+
   it('follows real non-economic heads without moving money and refuses to hide a rent posting missing from rights history', () => {
     const result = reclassifyBeneficialHousingSeed(fixture('HEAD_REBIND'), sha),
       initial = C.rebuildV08LedgersFromLineage({

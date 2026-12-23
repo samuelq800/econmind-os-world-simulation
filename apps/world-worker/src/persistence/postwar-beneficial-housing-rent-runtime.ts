@@ -25,6 +25,7 @@ import {
   createBeneficialHousingRentState,
   synchronizeBeneficialHousingRentState,
   prepareBeneficialHousingRent,
+  deriveBeneficialHousingRentDuePeriods,
   settleBeneficialHousingRent,
   parseAuthoritativeEvent,
   createAuthoritativeTransition,
@@ -41,6 +42,7 @@ import {
   type OpeningSeed,
   type BeneficialHousingReclassificationReceipt,
   type BeneficialHousingRentState,
+  type BeneficialHousingRentDuePeriod,
   type FinancialLedgerState,
 } from '@econmind/core';
 import type {
@@ -213,6 +215,17 @@ export interface PostwarBeneficialHousingRentCurrentReceipt {
   readonly registrationRef: string;
   readonly receipt: Readonly<BeneficialHousingRentState['paid'][number]> | null;
 }
+export interface ContinuousBeneficialRentDueData {
+  readonly classification: 'CORE_REPLAYED_RENT_DUE_DATA_NOT_EXECUTION_AUTHORITY';
+  readonly head: DecisionResultHead;
+  readonly seedFingerprint: string;
+  readonly registrationRef: string;
+  readonly startReceiptId: string;
+  readonly clockRevision: string;
+  readonly clockFactSha256: string;
+  readonly simTime: string;
+  readonly periods: readonly BeneficialHousingRentDuePeriod[];
+}
 export interface PostwarBeneficialHousingRentRuntime {
   readonly candidateFactory: AtomicTransitionCandidateFactory;
   readonly sourceCommitProtectionPort: BeneficialHousingRentSourceCommitProtectionPort;
@@ -232,6 +245,11 @@ export interface PostwarBeneficialHousingRentRuntime {
     command: CanonicalCommand,
   ): Promise<void>;
   discoverRegisteredDue(): Promise<readonly RegisteredRentDueSelector[]>;
+  /** Current real continuous clock + complete genuine paged source only.
+   * Does not issue a command, settle money or authorize a due publisher. */
+  discoverContinuousDueData(
+    countryId: string,
+  ): Promise<Readonly<ContinuousBeneficialRentDueData>>;
   publishRegisteredDue(
     selector: RegisteredRentDueSelector,
   ): Promise<Readonly<RegisteredRentQueueResult>>;
@@ -1239,6 +1257,84 @@ function constructRentRuntime(
           );
         });
       });
+    },
+    discoverContinuousDueData(countryId) {
+      return run(() =>
+        config.database.transaction(async (tx) => {
+          if (
+            recovery ||
+            dueEnvironment ||
+            runtimeSources.get(runtime)?.isolated ||
+            !registeredClock ||
+            !paged ||
+            !/^COUNTRY_(0[1-9]|[1-6][0-9]|70)$/u.test(countryId)
+          )
+            invalid('CONTINUOUS_REAL_PAGED_RENT_SCOPE_REQUIRED');
+          const b = base();
+          const registered = await registeredFrom(tx, b);
+          if (
+            !registered ||
+            registered.controlMode !== 'CONTINUOUS' ||
+            registered.mode !== 'RUNNING'
+          )
+            invalid('CONTINUOUS_REAL_RUNNING_RENT_CLOCK_REQUIRED');
+          const row = await withReader(tx, async () => {
+            const r = await tx.query<Record<string, unknown>>(
+              'select * from world_v2.read_postwar_beneficial_rent_paged_current($1,$2)',
+              [world, countryId],
+            );
+            if (r.rows.length !== 1)
+              invalid('REGISTERED_ADMITTED_SOURCE_MISSING');
+            const x = r.rows[0]!;
+            checkBase(b, x);
+            if (x.history_mode !== 'GENUINE_SHARED_PAGED_CORE_REPLAY_REQUIRED')
+              invalid('EXACT_PAGED_RENT_SCOPE_REQUIRED');
+            return x;
+          });
+          registeredAdmission(registered, row.admission_ref);
+          const prefix = {
+            head: {
+              worldVersion: text(row.world_version),
+              eventSequence: text(row.event_sequence),
+            },
+            frames: null,
+          };
+          const current = await currentFrom(
+            tx,
+            countryId,
+            b,
+            prefix,
+            text(row.admission_ref),
+          );
+          const rights = b.receipts.find((r) => r.countryId === countryId),
+            state = current.states.get(countryId);
+          if (
+            !rights ||
+            !state ||
+            BigInt(registered.simTime) < current.lastSim ||
+            current.financial.worldVersion !== prefix.head.worldVersion
+          )
+            invalid('GENUINE_CURRENT_RENT_DUE_LINEAGE_REQUIRED');
+          const periods = deriveBeneficialHousingRentDuePeriods({
+            receipt: rights,
+            state,
+            financialBefore: current.financial,
+            simTime: SimTime.fromTicks(registered.simTime),
+          });
+          return freeze<Readonly<ContinuousBeneficialRentDueData>>({
+            classification:
+              'CORE_REPLAYED_RENT_DUE_DATA_NOT_EXECUTION_AUTHORITY',
+            head: { worldId: world, ...prefix.head },
+            seedFingerprint: b.seedFingerprint,
+            registrationRef: text(row.registration_ref),
+            startReceiptId: registered.startReceiptId,
+            clockRevision: registered.clockRevision,
+            clockFactSha256: registered.clockFactSha256,
+            simTime: registered.simTime,
+            periods,
+          });
+        }),
+      );
     },
     readCurrentReceipt(
       input: Parameters<
