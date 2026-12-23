@@ -1258,7 +1258,9 @@ function constructRentRuntime(
         });
       });
     },
-    discoverContinuousDueData(countryId) {
+    discoverContinuousDueData(
+      countryId: string,
+    ): Promise<Readonly<ContinuousBeneficialRentDueData>> {
       return run(() =>
         config.database.transaction(async (tx) => {
           if (
