@@ -50,6 +50,58 @@ const chunkedProtectedSourceSha256 = new Set([
   '8992f7b93e9023c7af34c9a402c693222d4311d7be4e41d5b7f3109f6aacf5b7',
 ]);
 
+// Season 1 start/continuous Clock is a separate protected family. It must
+// never appear in the ordinary, explicitly non-Clock schema packaging path,
+// including when the exact approved source bytes are mislabeled or moved.
+const protectedContinuousClockPaths = new Set([
+  'database/proposals/season1-runtime-clock-start.sql',
+  'database/proposals/season1-runtime-clock-continuous.sql',
+  'database/proposals/continuous-owner/industry-due-publication-link.sql',
+  'database/proposals/continuous-owner/industry-schedule-registration.sql',
+  'database/proposals/continuous-owner/industry-wage-due-source-review.sql',
+  'database/proposals/continuous-owner/industry-wage-schedule-capture-review.sql',
+  'database/proposals/continuous-owner/industry-wage-drain-review.sql',
+  'database/proposals/continuous-owner/industry-wage-coverage-verifier-review.sql',
+  'database/proposals/continuous-owner/industry-wage-owner-bridge-review.sql',
+  'database/proposals/continuous-owner/industry-work-scope-bridge-review.sql',
+  'database/proposals/continuous-owner/social-match-day-zero-capture-review.sql',
+  'database/proposals/continuous-owner/social-match-day-zero-drain-review.sql',
+  'database/proposals/continuous-owner/social-match-day-zero-owner-link-review.sql',
+  'database/proposals/continuous-owner/social-match-day-zero-publication-link-review.sql',
+  'database/proposals/continuous-owner/continuous-due-before-clock-review.sql',
+  'database/proposals/continuous-owner/continuous-daily-scheduled-evidence-review.sql',
+  'database/proposals/continuous-owner/preopen-bridge.sql',
+  'database/proposals/continuous-owner/registered-continuous-owner.sql',
+  'database/proposals/continuous-owner/registered-domain-coverage.sql',
+  'database/proposals/continuous-owner/registered-due-receipt.sql',
+  'database/proposals/continuous-owner/registered-host-attestation.sql',
+]);
+const protectedContinuousClockSourceSha256 = new Set([
+  '1805249e6a3abe0aa06849d2a5e02e3d121b890c4eeb3fc6d74eeac1003ac477',
+  'a7824c5932ba3001e7bb6b4682c628a943be273bcc8e74961a97d4a6c73279f6',
+  '2615bcd40c8435a8c4b03eb4a61ff58a5a925efca4da70b1bcfa5b1611034cd7',
+  '713b0154156fe09d7d02059b1043eadc08cda98e917e259b18b3ede1f014518d',
+  '24797efb935bb623a7a2f57b0b7ba6562f70b8008c63dd2bf979e0c69a7b5438',
+  '2acd0ac53399e3cf5eb274bad70e925e8461db0586d88e32316af1f76fa5d19d',
+  '31769743a9307448e937e546b8a27a34a4c3bbfd23138d721b531a62512d12c0',
+  '166bb277376403601b4f2589f3cf6e869aaa24bb40360ff4acfd51c53f06beb6',
+  '0769c5f4526612b49a39a5d9e5e850e9714b5c20c5180a2465f81c1a1a233015',
+  '84ad9ed72028e94e6a4dd6647fd96ff88c0efe329023f9d5d8f1a8e287f47335',
+  '9747d59825cbe654d0772faf900d4b55f335c3bdb08c8619e44148eb9a16ae70',
+  '5a7b1bbe0246f0eb9b19e0997e934639b38f2d0e70668dca610791cd4b6ba531',
+  'ffdc790176d2c264bbe8444c56c0141302cda43b82b76680f344337c77453187',
+  'c3bf49cb6e3bdc2e097e47fae4c553c42fcc661429a7d85dab74f876fdc8cf25',
+  '95358a171315b3eeec466e536b31b8118cffb8e420f1762b99155155e1d65cb9',
+  '6fe70608f995f6ffa510bbb3ace0fdd6e18dba5822297566a8faab29e7e9b25a',
+  '6e1b55e91d7ecf607fd70057c59aea78482d84b0752e0e653d32ce03092475e4',
+  '9622e6be4c140c57eeae50f99d49c8b59dec324b2ba8de286f6c6032c762aaf1',
+  'ccfba488133628a402da093c8ff7435732c61eabf55895e3e13826bacb67009e',
+  '17ad759c152cd245cc977a82e2fc7ff5ad430d69cb21c20e102ce056324521fa',
+  '98869ddb1ea7d38c51aed66b92c59c4a97a59fcdc9ca3f4d2ef866d842078509',
+  '2bd37233723a5d9d28f2ea5d482848fdc2683965023cbe192cf0d6d0f9f16b63',
+  '6211c487f78fb2b4b5831cd201b46a686a446be77fa1476e8f4cbf749dfcc298',
+]);
+
 const forbidden =
   /\bdrop\b|\bdisable\s+(?:row\s+level\s+security|trigger)\b|\brow_security\s*(?:=|to)\s*off\b|\b(?:vacuum|reindex|alter\s+system|create\s+(?:database|tablespace)|prepare\s+transaction)\b|\bcreate\s+(?:unique\s+)?index\s+concurrently\b|\bcreate\s+(?:user|role)[^;\n]*\blogin\b|\bpassword\b|\\!/iu;
 // One fixed, non-destructive CHECK extension for the existing shared
@@ -73,6 +125,8 @@ export function classifyDeltaTransaction(bytes) {
     throw Error('VALID_UTF8_SQL_REQUIRED');
   if (sha(bytes) === h0EnrollmentTemplateSha256)
     throw Error('H0_ENROLLMENT_COMPANION_REQUIRES_PROTECTED_INSTALLER');
+  if (protectedContinuousClockSourceSha256.has(sha(bytes)))
+    throw Error('CLOCK_PROPOSAL_REQUIRES_PROTECTED_CONTINUOUS_INSTALLER');
   if (chunkedProtectedSourceSha256.has(sha(bytes)))
     throw Error('CHUNKED_OPENING_REQUIRES_PROTECTED_SOURCE_INSTALLER');
   const classified =
@@ -128,6 +182,8 @@ export function createUnapprovedSchemaDeltaPlan(candidate, sources) {
     functions = new Map(),
     chunks = [];
   for (const p of selected) {
+    if (protectedContinuousClockPaths.has(p.path))
+      throw Error('CLOCK_PROPOSAL_REQUIRES_PROTECTED_CONTINUOUS_INSTALLER');
     if (p.path === h0EnrollmentTemplatePath)
       throw Error('H0_ENROLLMENT_COMPANION_REQUIRES_PROTECTED_INSTALLER');
     if (

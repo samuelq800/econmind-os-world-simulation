@@ -73,7 +73,11 @@ import {
   replayPostwarNarrowGoodsFrame,
   type PostwarNarrowGoodsReplayEntry,
 } from '../transfers/postwar-narrow-trade-mixed-replay.js';
-import type { InventoryLedgerState } from '../inventory/inventory-ledger.js';
+import {
+  createInventoryAccount,
+  type InventoryLedgerState,
+} from '../inventory/inventory-ledger.js';
+import { parseNarrowTreasuryGcuTransferTerms } from '../transfers/narrow-treasury-gcu-transfer.js';
 import {
   assertRebuiltV08LedgerLineage,
   type RebuiltV08Ledgers,
@@ -978,6 +982,104 @@ export function readFinanceNativeBudgetMixedPrefix(
     invalid('EXACT_GENUINE_FINANCIAL_REPLAY_BASE_REQUIRED');
   return issued.result;
 }
+/** Exact unfinished lifecycle data from a genuine complete mixed replay.
+ * Does not create a route, due time, destination, actor, command, or
+ * authority. The existing narrow transfer has no automatic timing or
+ * destination policy, so those must be bound by an independent producer. */
+export interface PostwarNarrowGoodsLifecycleFrontier {
+  readonly classification: 'CORE_REPLAYED_GOODS_OBLIGATION_DATA_NOT_EXECUTION_AUTHORITY';
+  readonly worldId: string;
+  readonly worldVersion: string;
+  readonly transferCommandId: string;
+  readonly transferFingerprint: string;
+  readonly sellerCountryId: string;
+  readonly buyerCountryId: string;
+  readonly nextOperation: 'SHIPMENT' | 'DELIVERY';
+  readonly reservationId: string;
+  readonly shipmentId: string | null;
+  readonly sourceAccount: Readonly<
+    import('../inventory/inventory-ledger.js').InventoryAccount
+  >;
+  readonly quantity: Readonly<{ amount: string; unit: string }>;
+}
+export function readPostwarNarrowGoodsLifecycleFrontier(input: {
+  readonly evidence: FinanceNativeBudgetMixedPrefixEvidence;
+  readonly worldId: string;
+  readonly frames: readonly FinanceNativeBudgetFrame[];
+  readonly sha256Hex: Sha256Hex;
+}): readonly Readonly<PostwarNarrowGoodsLifecycleFrontier>[] {
+  const result = readFinanceNativeBudgetMixedPrefix(
+    input.evidence,
+    input.worldId,
+    input.frames,
+    input.sha256Hex,
+  );
+  const inventory = result.inventoryState,
+    financial = result.financialState,
+    entries = result.narrowGoodsTransfers;
+  if (
+    !inventory ||
+    !financial ||
+    !entries ||
+    !isAuthoritativeInventoryLedgerState(inventory) ||
+    inventory.worldId !== input.worldId ||
+    financial.worldId !== input.worldId ||
+    inventory.worldVersion !== financial.worldVersion
+  )
+    invalid('GENUINE_COMPLETE_GOODS_CURRENT_LEDGER_REQUIRED');
+  const found: PostwarNarrowGoodsLifecycleFrontier[] = [];
+  for (const entry of entries) {
+    const terms = parseNarrowTreasuryGcuTransferTerms(entry.transfer);
+    if (
+      entry.transfer.worldId !== input.worldId ||
+      !entry.reservation.reservationId
+    )
+      invalid('GENUINE_GOODS_OBLIGATION_SCOPE_REQUIRED');
+    if (entry.delivered) continue;
+    const expected =
+      entry.shipmentId === null
+        ? entry.reservation
+        : createInventoryAccount({
+            ...entry.reservation,
+            bucket: 'IN_TRANSIT',
+            reservationId: null,
+            shipmentId:
+              entry.shipmentId as import('../ids.js').InventoryShipmentId,
+          });
+    const balances = inventory.balances.filter((b) =>
+      same(b.account, expected),
+    );
+    if (balances.length !== 1 || !same(balances[0]!.quantity, terms.quantity))
+      invalid('EXACT_UNFINISHED_GOODS_INVENTORY_REQUIRED');
+    found.push(
+      Object.freeze({
+        classification:
+          'CORE_REPLAYED_GOODS_OBLIGATION_DATA_NOT_EXECUTION_AUTHORITY',
+        worldId: input.worldId,
+        worldVersion: inventory.worldVersion,
+        transferCommandId: entry.transfer.commandId,
+        transferFingerprint: entry.transfer.fingerprint,
+        sellerCountryId: terms.sellerCountryId,
+        buyerCountryId: terms.buyerCountryId,
+        nextOperation: entry.shipmentId === null ? 'SHIPMENT' : 'DELIVERY',
+        reservationId: entry.reservation.reservationId,
+        shipmentId: entry.shipmentId,
+        sourceAccount: balances[0]!.account,
+        quantity: terms.quantity.toCanonicalValue(),
+      }),
+    );
+  }
+  return Object.freeze(
+    found.sort((a, b) =>
+      a.transferCommandId < b.transferCommandId
+        ? -1
+        : a.transferCommandId > b.transferCommandId
+          ? 1
+          : 0,
+    ),
+  );
+}
+
 /** Whole ordered canonical groups only. The existing Budget/Social reducers
  * establish effects; no caller no-effect classification or filtered/rebased
  * budget prefix exists. All foreign families remain unsupported. */

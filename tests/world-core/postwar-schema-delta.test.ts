@@ -22,6 +22,31 @@ const sha = (v: Buffer) => createHash('sha256').update(v).digest('hex');
 const EXCLUDED_CLOCK_PROPOSALS = Object.freeze([
   'isolated-world-clock.sql',
   'postwar-test-only-finite-clock-observation.sql',
+  'season1-runtime-clock-start.sql',
+  'season1-runtime-clock-continuous.sql',
+]);
+const PROTECTED_CONTINUOUS_CLOCK_PROPOSALS = Object.freeze([
+  'season1-runtime-clock-start.sql',
+  'season1-runtime-clock-continuous.sql',
+  'continuous-owner/industry-due-publication-link.sql',
+  'continuous-owner/industry-schedule-registration.sql',
+  'continuous-owner/industry-wage-due-source-review.sql',
+  'continuous-owner/industry-wage-schedule-capture-review.sql',
+  'continuous-owner/industry-wage-drain-review.sql',
+  'continuous-owner/industry-wage-coverage-verifier-review.sql',
+  'continuous-owner/industry-wage-owner-bridge-review.sql',
+  'continuous-owner/industry-work-scope-bridge-review.sql',
+  'continuous-owner/social-match-day-zero-capture-review.sql',
+  'continuous-owner/social-match-day-zero-drain-review.sql',
+  'continuous-owner/social-match-day-zero-owner-link-review.sql',
+  'continuous-owner/social-match-day-zero-publication-link-review.sql',
+  'continuous-owner/continuous-due-before-clock-review.sql',
+  'continuous-owner/continuous-daily-scheduled-evidence-review.sql',
+  'continuous-owner/preopen-bridge.sql',
+  'continuous-owner/registered-continuous-owner.sql',
+  'continuous-owner/registered-domain-coverage.sql',
+  'continuous-owner/registered-due-receipt.sql',
+  'continuous-owner/registered-host-attestation.sql',
 ]);
 const COMPANION_SEASON_PROPOSALS = Object.freeze([
   'season1-country-navigation-registration.sql',
@@ -466,6 +491,26 @@ describe('unapproved postwar schema delta package boundary', () => {
       expect(() =>
         createUnapprovedSchemaDeltaPlan(f.candidate, f.sources),
       ).toThrow('CHUNKED_OPENING_REQUIRES_PROTECTED_SOURCE_INSTALLER');
+    },
+  );
+  it.each(PROTECTED_CONTINUOUS_CLOCK_PROPOSALS)(
+    'refuses %s bytes and ordinary-path packaging of the protected continuous Clock family',
+    async (name) => {
+      const path = `database/proposals/${name}`;
+      const bytes = await readFile(new URL(`../../${path}`, import.meta.url));
+      expect(() => classifyDeltaTransaction(bytes)).toThrow(
+        'CLOCK_PROPOSAL_REQUIRES_PROTECTED_CONTINUOUS_INSTALLER',
+      );
+      const f = fixture('select 1;');
+      f.candidate.pins.proposals[0] = {
+        ...f.candidate.pins.proposals[0]!,
+        id: name.slice(0, -4),
+        path,
+      };
+      f.sources.set(path, Buffer.from('select 1;'));
+      expect(() =>
+        createUnapprovedSchemaDeltaPlan(f.candidate, f.sources),
+      ).toThrow('CLOCK_PROPOSAL_REQUIRES_PROTECTED_CONTINUOUS_INSTALLER');
     },
   );
   it.each([
