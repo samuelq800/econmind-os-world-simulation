@@ -15,3 +15,14 @@ The existing Industry original registrar expects an inline canonical seed. A CHU
 ## Review evidence
 
 The source-driven test uses separately authorized opening data retained in the project's private evidence store; it is deliberately not included here. The proposal has been exercised in disposable database fixtures with synthetic admission only. The old INLINE path and native non-superuser installation/ownership remain important independent review gates. No hosted or production acceptance is claimed by this proposal.
+
+### Fresh installation evidence (review only)
+
+The exact source-only fresh renderer in `../helpers/render-industry-fresh-original.mjs`
+requires the original three reviewed byte digests and retains original CREATE,
+owner and ACL statements. The exact fresh catalog readback script checks the
+registered body, owner, ACL, forced RLS and immutable trigger/policy boundaries;
+it does not grant reader EXECUTE or invoke the registrar. Run the source-only
+Node tests using `node --test tests/support/industry-fresh-original-review.test.mjs`.
+The ordinary schema packager explicitly rejects the protected paths and exact
+source digests. No production inputs, authorizations or execution are included.

@@ -17,12 +17,37 @@ const h0EnrollmentTemplateSha256 =
 // fragment cannot be emitted by the ordinary standalone schema packager.
 const chunkedProtectedPath =
   /^database\/proposals\/chunked-opening-[a-z0-9-]+\.sql$/u;
+const chunkedProtectedAdditionalPaths = new Set([
+  'database/proposals/industry-chunked-opening/industry-compact-opening-custody.sql',
+  'database/proposals/industry-chunked-opening/industry-chunked-register-adapter.sql',
+  'database/proposals/industry-chunked-opening/industry-fresh-catalog-readback-review.sql',
+  'database/proposals/central-bank-omo-chunked-opening-header.sql',
+  'database/proposals/chunked-opening-office-projection-adapter.template.sql',
+  'database/proposals/postwar-day-one-fx-chunked-source-proof.sql',
+  'database/proposals/postwar-finance-social-chunked-opening-header.sql',
+  'database/proposals/social-prefix-compact-source-bridge.sql',
+  'database/proposals/chunked-source-consumer/inventory-index-reader.sql',
+  'database/proposals/chunked-source-consumer/legacy-index-readers.sql',
+  'database/proposals/chunked-source-consumer/legacy-publication-guard.sql',
+]);
 const chunkedProtectedSourceSha256 = new Set([
+  '8b692226fdb7c2e288fe8d28b3eec4f3dc8a68acead5691c8e3dcb5f0db448e4',
+  '5f511eca7a40bd9b08fb5dd042220fc97738e94ebf7479b57084baa02642bfd9',
+  '1b5c81a10cb19bf50af1658ef1bf03215b6a928cbaecfceab6de83ac8e6a36e3',
+  'cf76bfd24b2a88c9a2a44aaa3b5a0fe3c4d31d1b9d33df25e50716d3a9074134',
   '35eee018869b85bd9308c6df84956578521c5ef637074562f162653928d7d3e0',
   'daf9ff3f6edb973e056dd54d9878c570e18b9564269cb750f23be4f47a729f2b',
   '672a083b3ecdfdf513bf98ea38e645304c0dbb578b59859bd111884c371a9f66',
   'c9978e97dff24cf3fd18fd6a2b35cdb43db66a8759138b967684341c59c71fc2',
   'b9732b1db0afb5436752deaf6db26e518384bc7f986bc4e8802e548107691c3c',
+  '1dca44b13627c1dc19204ff024415e47722795ecf63f6d9d691dbf40a352c2db',
+  '39498c8463f27f34f568091ee6a9614c14059ee7db3dffecee02bf99613097cc',
+  '7aefd6e0c147c681a284c275e9c840e96c243ea5581d60cb3022e8486bfca957',
+  '3ec80989c83bdbc7e4415a2a1c8510b60dc9a3f64473f0b0e1cca8349aa1cc34',
+  '94d9ccaa46c0c1265321d52ebe00196f77825b16e60819070677cf4ca79ac9fa',
+  '4daf444b6f280eacccad0569a1a7e38e1c60ea91c4f269dac4d7cc12faf6b8df',
+  'df8af432b87d3fccc40727123dd4db0332c663f24f88ee03b9156b7289f80132',
+  '8992f7b93e9023c7af34c9a402c693222d4311d7be4e41d5b7f3109f6aacf5b7',
 ]);
 
 const forbidden =
@@ -105,7 +130,10 @@ export function createUnapprovedSchemaDeltaPlan(candidate, sources) {
   for (const p of selected) {
     if (p.path === h0EnrollmentTemplatePath)
       throw Error('H0_ENROLLMENT_COMPANION_REQUIRES_PROTECTED_INSTALLER');
-    if (chunkedProtectedPath.test(p.path))
+    if (
+      chunkedProtectedPath.test(p.path) ||
+      chunkedProtectedAdditionalPaths.has(p.path)
+    )
       throw Error('CHUNKED_OPENING_REQUIRES_PROTECTED_SOURCE_INSTALLER');
     if (
       !id.test(p.id.replaceAll('-', '_')) ||
