@@ -64,6 +64,7 @@ const supportedEnvironments = new Set(['local', 'ci', 'staging', 'production']);
 const supportedHosts = new Set(['127.0.0.1', 'localhost', '::1', '0.0.0.0']);
 
 export interface ApiRuntimeConfig extends Season1NodeRoutes {
+  readonly h0LivenessOnly?: true;
   readonly officialCountryDatabase?: OfficialCountryDatabaseConfiguration;
   readonly officialAllData?: true;
   readonly officialPublicCorsOrigins?: readonly string[];
@@ -393,6 +394,17 @@ function createApiServer(
       )
     : undefined;
   const server = createServer((request, response) => {
+    if (
+      config.h0LivenessOnly &&
+      request.url !== '/healthz' &&
+      request.url !== '/readyz'
+    ) {
+      sendJson(request, response, 404, {
+        service: 'world-api',
+        status: 'not-found',
+      });
+      return;
+    }
     if (officeReadRoute?.matches(request)) {
       void officeReadRoute.handle(request, response).catch(() => {
         if (!response.headersSent && !response.destroyed)
@@ -504,6 +516,9 @@ function createApiServer(
         ready: ready && databaseReady && (preopenReady?.() ?? true),
         role: 'command-query-boundary',
         authoritativeMutationEnabled: false,
+        ...(config.h0LivenessOnly
+          ? { mode: 'H0_LIVENESS_ONLY', seasonStartAllowed: false }
+          : {}),
         ...financeHealth(),
       });
       return;
@@ -519,6 +534,9 @@ function createApiServer(
           ready: isReady,
           role: 'command-query-boundary',
           authoritativeMutationEnabled: false,
+          ...(config.h0LivenessOnly
+            ? { mode: 'H0_LIVENESS_ONLY', seasonStartAllowed: false }
+            : {}),
           ...financeHealth(),
           ...(officialCountryPool === undefined
             ? {}
@@ -620,6 +638,17 @@ export async function startApiRuntime(
     readonly postwarFinanceSocialConnection?: Readonly<PostwarFinanceSocialApiConnection>;
   } = {},
 ): Promise<RunningApiRuntime> {
+  if (
+    config.h0LivenessOnly &&
+    (config.environment !== 'production' ||
+      Object.keys(dependencies).length !== 0 ||
+      config.officialCountryDatabase ||
+      config.officialAllData ||
+      config.officialPublicCorsOrigins ||
+      config.season1MyTeam ||
+      config.season1ConfirmedCountry)
+  )
+    throw Error('H0_LIVENESS_ONLY_REJECTS_PRODUCT_BINDINGS');
   let officialCountryPool: ManagedOfficialCountryPool | undefined;
   let lifecycle: ReturnType<typeof createApiServer>;
   let shared:
@@ -689,7 +718,7 @@ export async function startApiRuntime(
       shared?.industryUtilityPlanningReader,
       shared?.socialServiceCreationPlanningReader,
       dependencies.commandRecoveryRequired,
-      dependencies.preopenReady,
+      config.h0LivenessOnly ? () => false : dependencies.preopenReady,
     );
   } catch (error) {
     return failStartupAfterCleanup(error, [
