@@ -53,3 +53,7 @@ docs/governance/owner-inputs/2026-10-29/GCU_OPENING_USER_ADOPTION.original.json
 # Byte-pinned forward receipt; postwar-schema-delta tests enforce this exact hash.
 # SHA-256: 58a0baca366439988ea12d953ae6747abec85c43b71fa5016fdddb86446bdf9d
 database/proposals/postwar-pending-programme-target-prefix.manifest.json
+# Exact SHA-256-pinned generated source manifests: validate bytes in native tests.
+config/postwar-genesis/social-employment-creation-chunked-pins.v1.json
+config/postwar-genesis/social-match-day-zero-chunked-pins.v1.json
+config/postwar-genesis/world-bc-capacity-codec-pins.v1.json

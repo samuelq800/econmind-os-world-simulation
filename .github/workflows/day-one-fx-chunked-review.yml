@@ -1,0 +1,56 @@
+name: Day-one FX CHUNKED custody review (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/day-one-fx-chunked-review.yml'
+      - 'database/proposals/postwar-day-one-fx-custody.sql'
+      - 'database/proposals/postwar-day-one-fx-chunked-source-proof.sql'
+      - 'database/proposals/helpers/render-postwar-day-one-fx-chunked.mjs'
+      - 'tests/support/derive-day-one-fx-chunked-publication.mjs'
+      - 'tests/support/day-one-fx-chunked-custody-pg17.mjs'
+permissions:
+  contents: read
+jobs:
+  native-fx-custody:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @econmind/core build
+      - name: Reproduce exact existing public A release and actual 70 quote DTOs
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 'https://github.com/samuelq800/econmind-os-world-simulation/releases/download/archive-season1-opening-20261204/EconMind-World-Season1-Opening-20261204.zip' -o "$RUNNER_TEMP/fx-opening.zip"
+          echo "2101f72431484957742d087070dd434b8c78c09ff994e723ca7e61e6ec52ad72  $RUNNER_TEMP/fx-opening.zip" | sha256sum -c
+          unzip -p "$RUNNER_TEMP/fx-opening.zip" child/candidate-seed.json > "$RUNNER_TEMP/fx-child.json"
+          FX_FIXTURE_CHILD_SEED="$RUNNER_TEMP/fx-child.json" FX_FIXTURE_PUBLICATION_FILE="$RUNNER_TEMP/fx-publication.json" NODE_OPTIONS=--max-old-space-size=3072 node tests/support/derive-day-one-fx-chunked-publication.mjs
+      - name: Native non-superuser original custody and role separation
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=fx-chunked-custody-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres \
+            -e POSTGRES_PASSWORD=disposable-fx-chunked-fixture \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_fx_chunked_disposable \
+            -c listen_addresses=127.0.0.1 -p 55495
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55495 -U supabase_admin; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55495 FX_FIXTURE_PUBLICATION_FILE="$RUNNER_TEMP/fx-publication.json" node tests/support/day-one-fx-chunked-custody-pg17.mjs
