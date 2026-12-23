@@ -66,6 +66,8 @@ const protectedContinuousClockPaths = new Set([
   'database/proposals/continuous-owner/industry-work-scope-bridge-review.sql',
   'database/proposals/continuous-owner/social-match-day-zero-capture-review.sql',
   'database/proposals/continuous-owner/social-match-day-zero-drain-review.sql',
+  'database/proposals/continuous-owner/social-match-day-zero-owner-link-review.sql',
+  'database/proposals/continuous-owner/social-match-day-zero-publication-link-review.sql',
   'database/proposals/continuous-owner/preopen-bridge.sql',
   'database/proposals/continuous-owner/registered-continuous-owner.sql',
   'database/proposals/continuous-owner/registered-domain-coverage.sql',
@@ -92,6 +94,8 @@ const protectedContinuousClockSourceSha256 = new Set([
   '6e1b55e91d7ecf607fd70057c59aea78482d84b0752e0e653d32ce03092475e4',
   '9622e6be4c140c57eeae50f99d49c8b59dec324b2ba8de286f6c6032c762aaf1',
   'ccfba488133628a402da093c8ff7435732c61eabf55895e3e13826bacb67009e',
+  '17ad759c152cd245cc977a82e2fc7ff5ad430d69cb21c20e102ce056324521fa',
+  '98869ddb1ea7d38c51aed66b92c59c4a97a59fcdc9ca3f4d2ef866d842078509',
 ]);
 
 const forbidden =

@@ -38,6 +38,8 @@ const PROTECTED_CONTINUOUS_CLOCK_PROPOSALS = Object.freeze([
   'continuous-owner/industry-work-scope-bridge-review.sql',
   'continuous-owner/social-match-day-zero-capture-review.sql',
   'continuous-owner/social-match-day-zero-drain-review.sql',
+  'continuous-owner/social-match-day-zero-owner-link-review.sql',
+  'continuous-owner/social-match-day-zero-publication-link-review.sql',
   'continuous-owner/preopen-bridge.sql',
   'continuous-owner/registered-continuous-owner.sql',
   'continuous-owner/registered-domain-coverage.sql',
