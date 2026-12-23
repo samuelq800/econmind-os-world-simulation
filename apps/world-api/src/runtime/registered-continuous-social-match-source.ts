@@ -1,20 +1,20 @@
 /** Exact source-only day-zero handoff. A valid shape is not a publisher
  * authority, source enrollment, full-season policy, or readiness witness. */
-import type { CanonicalCommand } from "@econmind/core";
+import type { CanonicalCommand } from '@econmind/core';
 const id = /^[A-Z][A-Z0-9_-]{0,255}$/u;
 const fingerprint = /^sha256:[a-f0-9]{64}$/u;
 const tick = /^(0|[1-9][0-9]{0,7})$/u;
 const keys = [
-  "countryId",
-  "planCommandId",
-  "planFingerprint",
-  "planEventFingerprint",
-  "planSimTime",
-  "dueDayIndex",
-  "ruleVersion",
-  "schedulerKey",
-  "dueSimTime",
-  "startReceiptId",
+  'countryId',
+  'planCommandId',
+  'planFingerprint',
+  'planEventFingerprint',
+  'planSimTime',
+  'dueDayIndex',
+  'ruleVersion',
+  'schedulerKey',
+  'dueSimTime',
+  'startReceiptId',
 ].sort();
 export type ContinuousSocialMatchDayZeroSource = Readonly<{
   countryId: string;
@@ -22,15 +22,15 @@ export type ContinuousSocialMatchDayZeroSource = Readonly<{
   planFingerprint: string;
   planEventFingerprint: string;
   planSimTime: string;
-  dueDayIndex: "0";
-  ruleVersion: "SOCIAL_JOB_MATCH_RULE_V1";
+  dueDayIndex: '0';
+  ruleVersion: 'SOCIAL_JOB_MATCH_RULE_V1';
   schedulerKey: string;
   dueSimTime: string;
   startReceiptId: string;
 }>;
 function record(v: unknown): Record<string, unknown> {
-  if (!v || typeof v !== "object" || Array.isArray(v))
-    throw Error("CONTINUOUS_SOCIAL_DAY_ZERO_SOURCE_REQUIRED");
+  if (!v || typeof v !== 'object' || Array.isArray(v))
+    throw Error('CONTINUOUS_SOCIAL_DAY_ZERO_SOURCE_REQUIRED');
   return v as Record<string, unknown>;
 }
 export function parseContinuousSocialMatchDayZeroSource(
@@ -38,10 +38,10 @@ export function parseContinuousSocialMatchDayZeroSource(
 ): ContinuousSocialMatchDayZeroSource {
   const s = record(v);
   if (
-    Object.keys(s).sort().join(",") !== keys.join(",") ||
-    !keys.every((k) => typeof s[k] === "string")
+    Object.keys(s).sort().join(',') !== keys.join(',') ||
+    !keys.every((k) => typeof s[k] === 'string')
   )
-    throw Error("CONTINUOUS_SOCIAL_DAY_ZERO_SOURCE_SHAPE");
+    throw Error('CONTINUOUS_SOCIAL_DAY_ZERO_SOURCE_SHAPE');
   const out = s as ContinuousSocialMatchDayZeroSource;
   if (
     !/^COUNTRY_(0[1-9]|[1-6][0-9]|70)$/u.test(out.countryId) ||
@@ -50,14 +50,14 @@ export function parseContinuousSocialMatchDayZeroSource(
       fingerprint.test(x),
     ) ||
     !/^SOCIAL_MATCH_DUE_[A-F0-9]{64}$/u.test(out.schedulerKey) ||
-    out.dueDayIndex !== "0" ||
-    out.ruleVersion !== "SOCIAL_JOB_MATCH_RULE_V1" ||
+    out.dueDayIndex !== '0' ||
+    out.ruleVersion !== 'SOCIAL_JOB_MATCH_RULE_V1' ||
     !tick.test(out.planSimTime) ||
     !tick.test(out.dueSimTime) ||
     BigInt(out.planSimTime) > BigInt(out.dueSimTime) ||
     BigInt(out.dueSimTime) >= 86400000n
   )
-    throw Error("CONTINUOUS_SOCIAL_DAY_ZERO_SOURCE_SCOPE");
+    throw Error('CONTINUOUS_SOCIAL_DAY_ZERO_SOURCE_SCOPE');
   return Object.freeze({ ...out });
 }
 export function assertContinuousSocialMatchDayZeroPublication(
@@ -71,27 +71,27 @@ export function assertContinuousSocialMatchDayZeroPublication(
   if (
     c.worldId !== worldId ||
     c.countryId !== s.countryId ||
-    c.commandType !== "CORE_SOCIAL_JOB_MATCH_SETTLEMENT_V1" ||
+    c.commandType !== 'CORE_SOCIAL_JOB_MATCH_SETTLEMENT_V1' ||
     c.officeId !== null ||
     !/^COMMAND_SOCIAL_MATCH_[A-F0-9]{64}$/u.test(c.commandId) ||
     String(c.idempotencyKey) !== String(c.commandId) ||
     !fingerprint.test(c.fingerprint) ||
     c.simTime.toCanonicalValue() !== s.planSimTime ||
-    Object.keys(p).sort().join(",") !==
+    Object.keys(p).sort().join(',') !==
       [
-        "schemaVersion",
-        "planCommandId",
-        "planFingerprint",
-        "dueDayIndex",
-        "ruleVersion",
+        'schemaVersion',
+        'planCommandId',
+        'planFingerprint',
+        'dueDayIndex',
+        'ruleVersion',
       ]
         .sort()
-        .join(",") ||
-    p.schemaVersion !== "social-job-match-settlement-v1" ||
+        .join(',') ||
+    p.schemaVersion !== 'social-job-match-settlement-v1' ||
     p.planCommandId !== s.planCommandId ||
     p.planFingerprint !== s.planFingerprint ||
-    p.dueDayIndex !== "0" ||
+    p.dueDayIndex !== '0' ||
     p.ruleVersion !== s.ruleVersion
   )
-    throw Error("CONTINUOUS_SOCIAL_DAY_ZERO_PUBLICATION_MISMATCH");
+    throw Error('CONTINUOUS_SOCIAL_DAY_ZERO_PUBLICATION_MISMATCH');
 }

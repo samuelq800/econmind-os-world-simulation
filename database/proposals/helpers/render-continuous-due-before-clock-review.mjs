@@ -30,7 +30,7 @@ export function renderContinuousDueBeforeClockReview(clock, capture, drain) {
   let advance = extract(clock, 'advance_season1_runtime_clock');
   advance = one(
     advance,
-    "  elapsed:=floor(extract(epoch from observed-previous)*1000)::bigint;",
+    '  elapsed:=floor(extract(epoch from observed-previous)*1000)::bigint;',
     `  -- No clock tick can outrun already-due work. The owner/lease and
   -- checkpoint are still checked above; host processes the exact current item.
   IF jsonb_typeof((h->>'schedulerBytes')::jsonb->'scheduledEvents') IS DISTINCT FROM 'array'
