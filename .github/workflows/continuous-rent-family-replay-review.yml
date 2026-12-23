@@ -33,3 +33,4 @@ jobs:
           pnpm --filter @econmind/world-api build
       - run: pnpm exec vitest run tests/world-core/beneficial-housing-rent.test.ts -t 'reuses the genuine parent|reclassifies exactly|enumerates exact earliest'
       - run: pnpm exec vitest run tests/world-api/registered-node-beneficial-rent-loader.test.ts tests/world-core/postwar-beneficial-housing-rent-verified-preparation.test.ts
+      - run: pnpm exec vitest run tests/world-core/postwar-beneficial-housing-rent-runtime.test.ts -t 'refuses omitted/duplicate originals'

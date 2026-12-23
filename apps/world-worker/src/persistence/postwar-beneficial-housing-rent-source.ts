@@ -78,6 +78,37 @@ export function prepareBeneficialHousingRentSource(input: {
       input.receipts.length
   )
     invalid('COMPLETE_UNIQUE_FINITE_COUNTRY_FAMILY_REQUIRED');
+  // Preserve the original Worker source-boundary failure contract before
+  // the expensive Core replay. This only checks exact IDs/cardinality;
+  // the shared Core verifier still independently checks every actual byte.
+  const sourceIds = new Set<string>(parent.sources.map((x) => x.sourceId));
+  const batchIds = new Set<string>(
+    parent.financialBatches.map((x) => x.batchId),
+  );
+  const composedSources = new Set<string>(seed.sources.map((x) => x.sourceId));
+  const composedBatches = new Set<string>(
+    seed.financialBatches.map((x) => x.batchId),
+  );
+  for (const r of input.receipts) {
+    if (r.parentSeedFingerprint !== parent.fingerprint)
+      invalid('EXACT_PARENT_FINGERPRINT_REQUIRED');
+    if (
+      !composedSources.has(r.supplementalSourceId) ||
+      !composedBatches.has(r.reclassificationBatchId) ||
+      sourceIds.has(r.supplementalSourceId) ||
+      batchIds.has(r.reclassificationBatchId)
+    )
+      invalid('UNIQUE_ACTUAL_SOURCE_AND_BATCH_REQUIRED');
+    sourceIds.add(r.supplementalSourceId);
+    batchIds.add(r.reclassificationBatchId);
+  }
+  if (
+    sourceIds.size !== composedSources.size ||
+    batchIds.size !== composedBatches.size ||
+    [...sourceIds].some((x) => !composedSources.has(x)) ||
+    [...batchIds].some((x) => !composedBatches.has(x))
+  )
+    invalid('COMPLETE_PARENT_AND_COMPOSED_SOURCE_BATCH_COVERAGE_REQUIRED');
   const after = rebuildV08LedgersFromLineage({ seed, sha256Hex: sha });
   const receipts = [
     ...verifyBeneficialHousingReclassificationFamily(
