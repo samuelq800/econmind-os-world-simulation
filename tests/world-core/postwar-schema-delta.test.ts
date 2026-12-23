@@ -19,9 +19,17 @@ const sha = (v: Buffer) => createHash('sha256').update(v).digest('hex');
 // World and Companion databases have separate installation chains.
 // New proposals require an explicit
 // inventory update; never accept an arbitrary directory count or widen scope.
+const PROTECTED_RENT_SOURCE_PROPOSALS = Object.freeze([
+  'beneficial-rent-compact-source.sql',
+  'beneficial-rent-compact-bundle-verification.sql',
+  'beneficial-rent-compact-source-registration.sql',
+  'beneficial-rent-paid-frontier-verification.sql',
+]);
 const EXCLUDED_CLOCK_PROPOSALS = Object.freeze([
   'isolated-world-clock.sql',
   'postwar-test-only-finite-clock-observation.sql',
+  'season1-runtime-clock-continuous.sql',
+  'season1-runtime-clock-start.sql',
 ]);
 const COMPANION_SEASON_PROPOSALS = Object.freeze([
   'season1-country-navigation-registration.sql',
@@ -406,6 +414,7 @@ describe('unapproved postwar schema delta package boundary', () => {
     const directory = new URL('../../database/proposals/', import.meta.url),
       names = await readdir(directory);
     const selected = names
+      .filter((n) => !PROTECTED_RENT_SOURCE_PROPOSALS.includes(n))
       .filter(
         (n) =>
           n.endsWith('.sql') &&
@@ -463,6 +472,26 @@ describe('unapproved postwar schema delta package boundary', () => {
       'DESTRUCTIVE_CREDENTIAL_OR_NONTRANSACTIONAL_SQL_DENIED',
     );
   });
+  it.each(PROTECTED_RENT_SOURCE_PROPOSALS)(
+    'refuses %s bytes and standalone installation in the ordinary packager',
+    async (name) => {
+      const path = `database/proposals/${name}`;
+      const bytes = await readFile(new URL(`../../${path}`, import.meta.url));
+      expect(() => classifyDeltaTransaction(bytes)).toThrow(
+        'CONTINUOUS_RENT_REQUIRES_PROTECTED_SOURCE_INSTALLER',
+      );
+      const f = fixture('select 1;');
+      f.candidate.pins.proposals[0] = {
+        ...f.candidate.pins.proposals[0]!,
+        id: name.slice(0, -4),
+        path,
+      };
+      f.sources.set(path, Buffer.from('select 1;'));
+      expect(() =>
+        createUnapprovedSchemaDeltaPlan(f.candidate, f.sources),
+      ).toThrow('CONTINUOUS_RENT_REQUIRES_PROTECTED_SOURCE_INSTALLER');
+    },
+  );
   it('refuses H0 enrollment template bytes and the companion path in the ordinary packager', async () => {
     const name = 'season1-fixed-h0-enrollment-companion';
     const path = `database/proposals/${name}.sql`;

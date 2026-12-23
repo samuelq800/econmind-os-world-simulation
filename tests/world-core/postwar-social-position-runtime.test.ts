@@ -102,6 +102,21 @@ describe('fixed funded position source runtime boundaries', () => {
         args: readonly unknown[] = [],
       ) {
         statements.push({ sql, args });
+        if (
+          sql ===
+          "select session_user as session_name,current_setting('role') as role_setting"
+        )
+          return {
+            rowCount: 1,
+            rows: [
+              { session_name: 'fixture_social_writer', role_setting: role },
+            ] as unknown as Row[],
+          };
+        if (sql === "select current_setting('role') as role_setting")
+          return {
+            rowCount: 1,
+            rows: [{ role_setting: role }] as unknown as Row[],
+          };
         if (sql.startsWith('set local role ')) {
           role = sql.slice('set local role '.length);
           return { rowCount: 0, rows: [] };
@@ -182,57 +197,88 @@ describe('fixed funded position source runtime boundaries', () => {
     ]);
   });
 
-  it('delegates only the source read scope and restores the actual writer on success and failure', async () => {
-    const writer = 'fixture_social_writer';
-    let current = writer;
-    const statements: string[] = [];
-    const tx: SqlExecutor = {
-      async query<Row extends object>(sql: string) {
-        statements.push(sql);
-        if (sql.startsWith('set local role ')) {
-          current = sql.slice('set local role '.length);
-          return { rows: [], rowCount: 0 };
-        }
-        return {
-          rowCount: 1,
-          rows: [
-            {
-              role_name: current,
-              rolsuper: false,
-              rolbypassrls: false,
-              rolcreaterole: false,
-              rolcreatedb: false,
-              rolreplication: false,
-              source_member: true,
-              owner_member: false,
-              publisher_member: false,
-            },
-          ] as unknown as Row[],
-        };
-      },
-    };
-    const scope = createPostwarSocialSourceRoleScope({ workerRole: writer });
-    expect(
-      await scope.withSourceReaderFrom(tx, async () => {
-        expect(current).toBe('world_v2_social_source_reader');
-        return 'read';
-      }),
-    ).toBe('read');
-    expect(current).toBe(writer);
-    const failure = Error('source rejected');
-    await expect(
-      scope.withSourceReaderFrom(tx, async () => {
-        throw failure;
-      }),
-    ).rejects.toBe(failure);
-    expect(current).toBe(writer);
-    expect(statements.filter((q) => q.startsWith('set local role '))).toEqual([
-      'set local role world_v2_social_source_reader',
-      `set local role ${writer}`,
-      'set local role world_v2_social_source_reader',
-      `set local role ${writer}`,
-    ]);
-  });
+  it.each([false, true])(
+    'delegates and restores the exact writer session on success and failure (direct=%s)',
+    async (direct) => {
+      const writer = 'fixture_social_writer';
+      let current = writer;
+      let roleSetting = direct ? 'none' : writer;
+      const session = direct ? writer : 'fixture_project_login';
+      const statements: string[] = [];
+      const tx: SqlExecutor = {
+        async query<Row extends object>(sql: string) {
+          statements.push(sql);
+          if (
+            sql ===
+            "select session_user as session_name,current_setting('role') as role_setting"
+          )
+            return {
+              rowCount: 1,
+              rows: [
+                { session_name: session, role_setting: roleSetting },
+              ] as unknown as Row[],
+            };
+          if (sql === "select current_setting('role') as role_setting")
+            return {
+              rowCount: 1,
+              rows: [{ role_setting: roleSetting }] as unknown as Row[],
+            };
+          if (sql.startsWith('set local role ')) {
+            current = sql.slice('set local role '.length);
+            roleSetting = current;
+            return { rows: [], rowCount: 0 };
+          }
+          if (sql === 'reset role') {
+            current = session;
+            roleSetting = 'none';
+            return { rows: [], rowCount: 0 };
+          }
+          return {
+            rowCount: 1,
+            rows: [
+              {
+                role_name: current,
+                rolsuper: false,
+                rolbypassrls: false,
+                rolcreaterole: false,
+                rolcreatedb: false,
+                rolreplication: false,
+                source_member: true,
+                owner_member: false,
+                publisher_member: false,
+              },
+            ] as unknown as Row[],
+          };
+        },
+      };
+      const scope = createPostwarSocialSourceRoleScope({ workerRole: writer });
+      expect(
+        await scope.withSourceReaderFrom(tx, async () => {
+          expect(current).toBe('world_v2_social_source_reader');
+          return 'read';
+        }),
+      ).toBe('read');
+      expect(current).toBe(writer);
+      const failure = Error('source rejected');
+      await expect(
+        scope.withSourceReaderFrom(tx, async () => {
+          throw failure;
+        }),
+      ).rejects.toBe(failure);
+      expect(current).toBe(writer);
+      expect(roleSetting).toBe(direct ? 'none' : writer);
+      expect(
+        statements.filter(
+          (q) => q.startsWith('set local role ') || q === 'reset role',
+        ),
+      ).toEqual([
+        'set local role world_v2_social_source_reader',
+        direct ? 'reset role' : `set local role ${writer}`,
+        'set local role world_v2_social_source_reader',
+        direct ? 'reset role' : `set local role ${writer}`,
+      ]);
+    },
+  );
   it('does not delegate a privileged or nonmember role or accept a source reader as writer', async () => {
     expect(() =>
       createPostwarSocialSourceRoleScope({
@@ -389,6 +435,21 @@ describe('shared source fence outer transaction ordering', () => {
         const tx: SqlExecutor = {
           async query<Row extends object>(sql: string) {
             statements.push(sql);
+            if (
+              sql ===
+              "select session_user as session_name,current_setting('role') as role_setting"
+            )
+              return {
+                rowCount: 1,
+                rows: [
+                  { session_name: 'fixture_social_writer', role_setting: role },
+                ] as unknown as Row[],
+              };
+            if (sql === "select current_setting('role') as role_setting")
+              return {
+                rowCount: 1,
+                rows: [{ role_setting: role }] as unknown as Row[],
+              };
             if (sql.startsWith('set local role ')) {
               role = sql.slice('set local role '.length);
               return { rows: [], rowCount: 0 };

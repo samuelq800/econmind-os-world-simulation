@@ -15,6 +15,10 @@ import {
   restoreSimulationSchedulerState,
   serializeSimulationSchedulerState,
 } from '@econmind/core';
+import {
+  isConfiguredRegisteredNodeService,
+  type ConfiguredRegisteredNodeService,
+} from './registered-node-service.js';
 import type { RegisteredResidentInput } from './registered-resident-consumer.js';
 
 type Head = Readonly<{
@@ -231,16 +235,34 @@ export function createRegisteredContinuousDueStage(input: {
     head: Head;
     due: ReturnType<typeof pendingDueSimulationEventsInOrder>;
   }): Promise<StageResult> => {
-    if (due.length && input.publishDomainDue)
+    const process = async () => {
+      const r = await input.database.query<{ d: unknown }>(
+        'select world_v2.process_continuous_due_head($1,$2,$3,$4) d',
+        [input.worldId, input.registrationRef, head.revision, head.factSha256],
+      );
+      if (r.rows.length !== 1) throw Error('CONTINUOUS_DUE_CARDINALITY');
+      const d = r.rows[0]!.d as Record<string, unknown> | null;
+      if (!d || !['HOLD', 'BACKLOG', 'CURRENT'].includes(String(d.state)))
+        throw Error('CONTINUOUS_DUE_UNKNOWN_OUTCOME');
+      if (
+        d.needsPublication !== undefined &&
+        (d.needsPublication !== true ||
+          d.state !== 'HOLD' ||
+          d.completedDueKey !== undefined ||
+          !due.length)
+      )
+        throw Error('CONTINUOUS_DUE_PUBLICATION_REQUEST_INVALID');
+      return d;
+    };
+    // Read the durable link/receipt first. A committed rent increments its paid
+    // frontier, so reading a *new* rent candidate before acknowledging the old
+    // FINAL would falsely fail. Only an explicit absent-publication result may
+    // invoke the actual source; never retry a publisher on an existing link.
+    let d = await process();
+    if (d.needsPublication === true && input.publishDomainDue) {
       await input.publishDomainDue(head);
-    const r = await input.database.query<{ d: unknown }>(
-      'select world_v2.process_continuous_due_head($1,$2,$3,$4) d',
-      [input.worldId, input.registrationRef, head.revision, head.factSha256],
-    );
-    if (r.rows.length !== 1) throw Error('CONTINUOUS_DUE_CARDINALITY');
-    const d = r.rows[0]!.d as Record<string, unknown> | null;
-    if (!d || !['HOLD', 'BACKLOG', 'CURRENT'].includes(String(d.state)))
-      throw Error('CONTINUOUS_DUE_UNKNOWN_OUTCOME');
+      d = await process();
+    }
     if (d.completedDueKey !== undefined) {
       const event = due[0];
       if (
@@ -358,18 +380,38 @@ export async function createRegisteredContinuousIndustryDuePublisher(input: {
   readonly worldId: string;
   readonly registrationRef: string;
   readonly database: Database;
-  readonly publisher: Parameters<
+  readonly publisher?: Parameters<
     typeof import('@econmind/world-worker/runtime-command-host').createPostwarIndustryWorkPublisher
   >[0];
+  readonly workerId?: string;
+  readonly getConfiguredService?: () =>
+    ConfiguredRegisteredNodeService | undefined;
 }) {
   const { createPostwarIndustryWorkPublisher } =
     await import('@econmind/world-worker/runtime-command-host');
   if (
     ![input.worldId, input.registrationRef].every((x) => ref.test(x)) ||
-    input.publisher.socialConnection.worldId !== input.worldId
+    Boolean(input.publisher) === Boolean(input.getConfiguredService) ||
+    (input.publisher &&
+      input.publisher.socialConnection.worldId !== input.worldId) ||
+    (input.getConfiguredService && !input.workerId)
   )
     throw Error('CONTINUOUS_INDUSTRY_DUE_SCOPE_REQUIRED');
-  const publisher = createPostwarIndustryWorkPublisher(input.publisher);
+  const publisher = input.publisher
+    ? createPostwarIndustryWorkPublisher(input.publisher)
+    : undefined;
+  const actualService = () => {
+    const service = input.getConfiguredService?.();
+    if (
+      !isConfiguredRegisteredNodeService(service) ||
+      service.worldId !== input.worldId ||
+      service.workerId !== input.workerId ||
+      service.registrationRef !== input.registrationRef ||
+      !service.ready()
+    )
+      throw Error('CONTINUOUS_INDUSTRY_ACTUAL_CONFIGURED_SERVICE_REQUIRED');
+    return service;
+  };
   return Object.freeze({
     async publish(head: Head) {
       const r = await input.database.query<{ s: unknown }>(
@@ -392,18 +434,21 @@ export async function createRegisteredContinuousIndustryDuePublisher(input: {
         )
       )
         throw Error('CONTINUOUS_INDUSTRY_SOURCE_INVALID');
-      const p = await publisher.publishDue({
+      const scope = {
         countryId: s.countryId,
         facilityId: s.facilityId,
         runId: s.runId,
-      });
+      };
+      const p = publisher
+        ? await publisher.publishDue(scope)
+        : await actualService().publishDueIndustryWork(scope);
       if (
         p.command.worldId !== input.worldId ||
         p.command.commandId !== s.expectedCommandId
       )
         throw Error('CONTINUOUS_INDUSTRY_PUBLISHER_MISMATCH');
     },
-    close: () => publisher.close(),
+    close: () => publisher?.close() ?? Promise.resolve(),
   });
 }
 

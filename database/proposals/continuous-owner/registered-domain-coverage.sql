@@ -40,7 +40,7 @@ create trigger continuous_industry_work_scope_immutable before update or delete 
 create function world_v2.assert_continuous_industry_work_registration(p_world text,p_registration text,p_adapter text,p_lock boolean)
 returns boolean language plpgsql volatile security definer set search_path=pg_catalog,pg_temp set timezone='UTC' set datestyle='ISO,YMD' as $fn$
 declare t private.season1_continuous_ticket;b private.season1_continuous_industry_work_custody;
- grant_proc regprocedure;source_count integer;actual_scope text;s record;source_row record;
+ grant_proc regprocedure;owner_proc regprocedure;fence_proc regprocedure;source_count integer;actual_scope text;proof jsonb;pub_role oid;
 begin
  select * into t from private.season1_continuous_ticket where world_id=p_world and registration_ref=p_registration;
  if not found or t.due_adapter_sha256 is distinct from p_adapter or private.continuous_live_sessions(t) is not true then return false;end if;
@@ -50,18 +50,22 @@ begin
   or b.publisher_oid in(t.worker_oid,t.writer_oid) then return false;end if;
  if not exists(select 1 from pg_stat_activity a join pg_roles r on r.oid=a.usesysid where a.pid=b.publisher_pid
   and a.backend_start=b.publisher_backend_start and a.datname=current_database() and a.usesysid=b.publisher_oid
-  and a.usename='world_v2_industry_source_publisher' and a.backend_type='client backend' and r.rolcanlogin
+  and a.backend_type='client backend' and r.rolcanlogin
   and not(r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication)) then return false;end if;
- if to_regrole('world_v2_industry_source_owner') is null or to_regrole('world_v2_industry_source_reader') is null
+ pub_role:=to_regrole('world_v2_industry_source_publisher');
+ if pub_role is null or to_regrole('world_v2_industry_source_owner') is null or to_regrole('world_v2_industry_source_reader') is null
+  or not exists(select 1 from pg_roles r where r.oid=pub_role and not(r.rolcanlogin or r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication))
+  or pg_has_role(b.publisher_oid,pub_role,'SET') is not true or pg_has_role(t.worker_oid,pub_role,'MEMBER')
+  or pg_has_role(b.publisher_oid,'world_v2_industry_source_reader','MEMBER') or pg_has_role(b.publisher_oid,t.worker_oid,'MEMBER')
   or pg_has_role(t.worker_oid,'world_v2_industry_source_reader','MEMBER') is not true
   or pg_has_role(t.worker_oid,'world_v2_industry_source_owner','MEMBER')
   or pg_has_role(t.worker_oid,b.publisher_oid,'MEMBER') or pg_has_role(b.publisher_oid,'world_v2_industry_source_owner','MEMBER')
   or has_schema_privilege(t.worker_oid,'world_v2','CREATE') or has_schema_privilege(b.publisher_oid,'world_v2','CREATE')
   then return false;end if;
  grant_proc:=to_regprocedure('world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text)');
- if grant_proc is null or not exists(select 1 from pg_proc where oid=grant_proc::oid and prosecdef and proowner='world_v2_industry_source_owner'::regrole)
+ if grant_proc is null or not exists(select 1 from pg_proc where oid=grant_proc::oid and prosecdef and proowner=to_regrole('world_v2_industry_source_owner'))
   or b.publisher_sql_sha256<>encode(sha256(convert_to(pg_get_functiondef(grant_proc::oid),'UTF8')),'hex')
-  or not has_function_privilege(b.publisher_oid,grant_proc::oid,'EXECUTE')
+  or not has_function_privilege(pub_role,grant_proc::oid,'EXECUTE')
   or has_function_privilege(t.worker_oid,grant_proc::oid,'EXECUTE')
   or to_regprocedure('world_v2.read_postwar_industry_work_publication_for_run(text,text,text,text)') is null
   or to_regprocedure('world_v2.read_continuous_industry_due_source(text,text,bigint,text)') is null
@@ -74,23 +78,20 @@ begin
  select count(*),encode(sha256(convert_to(string_agg(country_id||':'||facility_id||':'||source_ref||':'||source_sha256,E'\n' order by country_id collate "C",facility_id collate "C"),'UTF8')),'hex')
  into source_count,actual_scope from private.season1_continuous_industry_work_scope where world_id=p_world;
  if source_count<>b.count_sources or actual_scope is distinct from b.source_scope_sha256 then return false;end if;
- if to_regclass('world_v2.postwar_industry_first_day_source') is null or to_regclass('world_v2.postwar_industry_first_day_source_revocation') is null
-  or to_regclass('world_v2.postwar_industry_original_revocation') is null then return false;end if;
- for s in select * from private.season1_continuous_industry_work_scope where world_id=p_world order by country_id,facility_id loop
-  if p_lock then
-   select x.source_text,x.source_sha256,x.registration_ref into source_row from world_v2.postwar_industry_first_day_source x where x.world_id=p_world
-    and x.country_id=s.country_id and x.facility_id=s.facility_id and x.source_ref=s.source_ref and x.source_sha256=s.source_sha256
-    and x.seed_id=t.seed_id and x.seed_fingerprint=t.seed_fingerprint and x.admission_ref=t.admission_ref for share;
-  else
-   select x.source_text,x.source_sha256,x.registration_ref into source_row from world_v2.postwar_industry_first_day_source x where x.world_id=p_world
-    and x.country_id=s.country_id and x.facility_id=s.facility_id and x.source_ref=s.source_ref and x.source_sha256=s.source_sha256
-    and x.seed_id=t.seed_id and x.seed_fingerprint=t.seed_fingerprint and x.admission_ref=t.admission_ref;
-  end if;
-  if not found or source_row.source_sha256<>encode(sha256(convert_to(source_row.source_text,'UTF8')),'hex')
-    or exists(select 1 from world_v2.postwar_industry_first_day_source_revocation where world_id=p_world and source_ref=s.source_ref)
-    or exists(select 1 from world_v2.postwar_industry_original_revocation where world_id=p_world and registration_ref=source_row.registration_ref)
-    then return false;end if;
- end loop;
+ owner_proc:=to_regprocedure('world_v2.read_continuous_industry_source_digest(text,text,text,text)');
+ if owner_proc is null or not exists(select 1 from pg_proc p where p.oid=owner_proc::oid and p.prosecdef and p.proowner=to_regrole('world_v2_industry_source_owner'))
+  or not has_function_privilege('postgres',owner_proc::oid,'EXECUTE') or has_function_privilege(t.worker_oid,owner_proc::oid,'EXECUTE')
+  or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x where p.oid=owner_proc::oid and x.grantee=0)
+  or to_regclass('world_v2.postwar_source_revocation_fence') is null then return false;end if;
+ fence_proc:=to_regprocedure('world_v2.inspect_continuous_publication_fence(text,text,boolean)');
+ if fence_proc is null or not exists(select 1 from pg_proc p where p.oid=fence_proc::oid and p.prosecdef and p.proowner=to_regrole('world_v2_revocation_fence_owner'))
+  or not has_function_privilege('postgres',fence_proc::oid,'EXECUTE') or has_function_privilege(t.worker_oid,fence_proc::oid,'EXECUTE')
+  or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x where p.oid=fence_proc::oid and x.grantee=0)
+  then return false;end if;
+ if world_v2.inspect_continuous_publication_fence(p_world,'INDUSTRY',p_lock) is not true then return false;end if;
+ proof:=world_v2.read_continuous_industry_source_digest(p_world,t.seed_id,t.seed_fingerprint,t.admission_ref);
+ if proof->>'count' is distinct from b.count_sources::text or proof->>'matched' is distinct from b.count_sources::text
+  or proof->>'revoked' is distinct from '0' or proof->>'digest' is distinct from b.source_scope_sha256 then return false;end if;
  return true;
 end $fn$;
 revoke all on function world_v2.assert_continuous_industry_work_registration(text,text,text,boolean) from public,anon,authenticated,service_role;
@@ -102,10 +103,39 @@ revoke all on function world_v2.assert_continuous_industry_work_registration(tex
 -- Missing implementation/role/source/revocation proof of ANY family -> HOLD.
 create function world_v2.assert_continuous_due_consumer_ownership(p_world text,p_registration text,p_adapter text,p_lock boolean)
 returns boolean language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $fn$
-declare t private.season1_continuous_ticket; f private.season1_continuous_domain_family; family text; verifier text; proc regprocedure; ok boolean;
+declare t private.season1_continuous_ticket; f private.season1_continuous_domain_family; family text; verifier text; proc regprocedure; compact_proc regprocedure; recovery_proc regprocedure; recovery_sig text; ok boolean;
 begin
  select * into t from private.season1_continuous_ticket where world_id=p_world and registration_ref=p_registration;
  if not found or t.due_adapter_sha256 is distinct from p_adapter or private.continuous_live_sessions(t) is not true then return false;end if;
+ -- 140 simulated days can exceed the bounded hot scheduler. No launch without
+ -- independently installed archive protection and the exact worker RPC grant.
+ compact_proc:=to_regprocedure('world_v2.compact_completed_continuous_schedule(text,text,bigint,text)');
+ if compact_proc is null
+  or to_regclass('private.season1_runtime_completed_archive') is null
+  or to_regclass('private.season1_runtime_compact_fact') is null
+  or to_regprocedure('private.continuous_archived_schedule_append_allowed(text,jsonb)') is null
+  or not exists(select 1 from pg_proc p where p.oid=compact_proc::oid and p.prosecdef and p.proowner='postgres'::regrole)
+  or not has_function_privilege(t.worker_oid,compact_proc::oid,'EXECUTE')
+  or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a where p.oid=compact_proc::oid and a.grantee=0)
+  or has_table_privilege(t.worker_oid,'private.season1_runtime_completed_archive','INSERT')
+  or has_table_privilege(t.worker_oid,'private.season1_runtime_compact_fact','INSERT')
+ then return false;end if;
+ -- Exact durable consumer boundary must be installed with no direct table write privilege.
+ if to_regclass('private.season1_consumer_turn_begin') is null or to_regclass('private.season1_consumer_turn_end') is null
+  or has_table_privilege(t.worker_oid,'private.season1_consumer_turn_begin','INSERT,UPDATE,DELETE,TRUNCATE')
+  or has_table_privilege(t.worker_oid,'private.season1_consumer_turn_end','INSERT,UPDATE,DELETE,TRUNCATE') then return false;end if;
+ recovery_proc:=to_regprocedure('world_v2.confirm_continuous_derived_document(text,text,bigint,bigint)');
+ if recovery_proc is null or to_regrole('world_v2_postwar_projection_owner') is null or not exists(select 1 from pg_proc p where p.oid=recovery_proc::oid and p.prosecdef and p.proowner='world_v2_postwar_projection_owner'::regrole)
+  or not has_function_privilege('postgres',recovery_proc::oid,'EXECUTE') or has_function_privilege(t.worker_oid,recovery_proc::oid,'EXECUTE')
+  or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a where p.oid=recovery_proc::oid and a.grantee=0)
+  then return false;end if;
+ foreach recovery_sig in array array['world_v2.read_continuous_preparation_identity(text,text,text)','world_v2.read_continuous_registered_control(text,text)','world_v2.read_continuous_consumer_recovery(text,text)','world_v2.begin_continuous_consumer_turn(text,text)','world_v2.finish_continuous_consumer_turn(text,text,bigint,text,jsonb)'] loop
+  recovery_proc:=to_regprocedure(recovery_sig);
+  if recovery_proc is null or not exists(select 1 from pg_proc p where p.oid=recovery_proc::oid and p.prosecdef and p.proowner='postgres'::regrole)
+   or not has_function_privilege(t.worker_oid,recovery_proc::oid,'EXECUTE')
+   or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a where p.oid=recovery_proc::oid and a.grantee=0)
+   then return false;end if;
+ end loop;
  foreach family in array array['DAILY_SETTLEMENT','INDUSTRY_WORK','INDUSTRY_WAGE','SOCIAL_MATCH','BENEFICIAL_RENT','TRADE_DELIVERY'] loop
   if p_lock then select * into f from private.season1_continuous_domain_family where world_id=p_world and family_id=family for update;
   else select * into f from private.season1_continuous_domain_family where world_id=p_world and family_id=family;end if;

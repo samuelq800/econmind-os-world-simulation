@@ -51,6 +51,14 @@ export interface RegisteredPreopenLease {
     nextOrdinal: string,
     signal: AbortSignal,
   ): Promise<'COMMITTED' | 'REJECTED' | 'UNKNOWN'>;
+  /** Same writer's independently verified atomic START handoff; never called
+   * for UNKNOWN. Must bind the exact prior/successor lease and native fact. */
+  confirmHandoff?(
+    prior: PreopenFact,
+    nextOrdinal: string,
+    outcome: 'COMMITTED' | 'REJECTED',
+    signal: AbortSignal,
+  ): Promise<boolean>;
 }
 
 function sameAcquisitionState(a: Lease, b: Lease) {
@@ -72,6 +80,11 @@ export interface RegisteredResidentInput {
       at: string,
     ): Readonly<{ ready: boolean; lastConfirmedLease: Lease | null }>;
     renew(at: string): Promise<Lease>;
+    /** Native writer chooses fresh DB time, with independent fact/state readback. */
+    renewCommitted?(
+      at: string,
+      predecessor: Lease,
+    ): Promise<Readonly<{ lease: Lease; observedAtReal: string }>>;
     drain(): Promise<void>;
   };
   /** Must read the current, non-revoked registration and the durable recovery
@@ -279,11 +292,28 @@ export function createRegisteredResident(
       if (io.aborted) throw Error('REGISTERED_PREOPEN_IO_INTERRUPTED');
       outcome = 'UNKNOWN';
     }
-    if (outcome === 'REJECTED')
+    const knownHandoff = async (known: 'COMMITTED' | 'REJECTED') => {
+      if (!port.confirmHandoff || io.aborted) return false;
+      const accepted = await bounded(
+        port.confirmHandoff(before.fact, ordinal.toString(), known, io),
+      );
+      ensureLive();
+      return accepted === true;
+    };
+    if (outcome === 'REJECTED') {
+      if (await knownHandoff('REJECTED')) return 'HANDOFF' as const;
       throw Error('REGISTERED_PREOPEN_RENEWAL_REJECTED');
+    }
     // Only the readers can reconcile a lost acknowledgement. Even a matching
     // readback cannot restart the loop after an uncertain write.
-    const after = await readPair();
+    let after: Awaited<ReturnType<typeof readPair>>;
+    try {
+      after = await readPair();
+    } catch (e) {
+      if (outcome === 'COMMITTED' && (await knownHandoff('COMMITTED')))
+        return 'HANDOFF' as const;
+      throw e;
+    }
     ensureLive();
     const next = after.fact.lease;
     const remaining = instant(next.expiresAtReal) - after.at - margin;
@@ -384,7 +414,7 @@ export function createRegisteredResident(
           if (mode === 'ENDED') return;
           if (mode === 'PREOPEN' && preopen) {
             try {
-              deadline = await keepPreopen(
+              const renewal = await keepPreopen(
                 preopen,
                 current,
                 started,
@@ -392,6 +422,11 @@ export function createRegisteredResident(
                 signal,
                 () => generation === epoch && host.ready() === true,
               );
+              if (renewal === 'HANDOFF') {
+                preopenHeld = undefined;
+                continue;
+              }
+              deadline = renewal;
             } catch (error) {
               if (signal.aborted) return;
               throw error;
@@ -421,15 +456,43 @@ export function createRegisteredResident(
             confirmed.expiresAtReal !== prior.lease.expiresAtReal)
         )
           throw Error('REGISTERED_RESIDENT_STALE_OBSERVATION');
+        let renewalObservedAt = now;
+        let renewalStarted = started;
         if (renewNow) {
           until = 0;
-          const renewed = validateLease(
-            await lease.renew(current.observedAtReal),
-            now,
-          );
+          renewalStarted = performance.now();
+          let renewed: Lease;
+          if (lease.renewCommitted) {
+            const proof = await lease.renewCommitted(
+              current.observedAtReal,
+              confirmed,
+            );
+            renewalObservedAt = instant(proof.observedAtReal);
+            renewed = validateLease(proof.lease, renewalObservedAt);
+            if (
+              renewalObservedAt < now ||
+              renewalObservedAt >= instant(confirmed.expiresAtReal) ||
+              instant(renewed.renewedAtReal) < now ||
+              renewed.renewedAtReal <= confirmed.renewedAtReal ||
+              instant(renewed.renewedAtReal) >=
+                instant(confirmed.expiresAtReal) ||
+              performance.now() >=
+                Math.min(
+                  deadline,
+                  started + (instant(confirmed.expiresAtReal) - now),
+                )
+            )
+              throw Error('REGISTERED_RESIDENT_NATIVE_RENEWAL_UNCONFIRMED');
+          } else {
+            renewed = validateLease(
+              await lease.renew(current.observedAtReal),
+              now,
+            );
+            if (renewed.renewedAtReal !== current.observedAtReal)
+              throw Error('REGISTERED_RESIDENT_RENEWAL_MISMATCH');
+          }
           if (
             renewed.acquiredAtReal !== confirmed.acquiredAtReal ||
-            renewed.renewedAtReal !== current.observedAtReal ||
             renewed.expiresAtReal <= confirmed.expiresAtReal
           )
             throw Error('REGISTERED_RESIDENT_RENEWAL_MISMATCH');
@@ -439,7 +502,11 @@ export function createRegisteredResident(
         const leaseWindow = instant(confirmed.expiresAtReal) - now - margin;
         if (leaseWindow <= 0)
           throw Error('REGISTERED_RESIDENT_RENEWAL_WINDOW_INVALID');
-        const refreshAt = started + leaseWindow;
+        const refreshAt = Math.min(
+          started + leaseWindow,
+          renewalStarted +
+            (instant(confirmed.expiresAtReal) - renewalObservedAt - margin),
+        );
         deadline = Math.min(deadline, refreshAt + margin);
         until = Math.min(until, refreshAt);
         const beforeQueue = performance.now();

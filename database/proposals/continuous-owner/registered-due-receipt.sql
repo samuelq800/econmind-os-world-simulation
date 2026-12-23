@@ -97,7 +97,7 @@ begin
  if not found then
   if to_regprocedure('world_v2.stage_continuous_due_intent(text,text,text,jsonb,text)') is null then return jsonb_build_object('state','HOLD');end if;
   execute 'select world_v2.stage_continuous_due_intent($1,$2,$3,$4,$5)' into actual using p_world,p_registration,key,e,h->>'startReceiptId';
-  if actual is null then return jsonb_build_object('state','HOLD');end if;
+  if actual is null then return jsonb_build_object('state','HOLD','needsPublication',true);end if;
   if actual->>'dueKey' is distinct from key or actual->>'commandId' is null or actual->>'commandFingerprint' is null then raise exception 'DUE_OWNER_MAPPING_INVALID';end if;
   insert into private.season1_runtime_due_link values(p_world,h->>'startReceiptId',key,event_id_text,e,actual->>'commandId',actual->>'commandFingerprint') returning * into link;
  end if;

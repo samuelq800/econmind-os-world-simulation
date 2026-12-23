@@ -1,0 +1,164 @@
+name: Completed schedule archive review (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/continuous-compaction-review.yml'
+      - 'database/proposals/continuous-owner/completed-schedule-compaction.sql'
+      - 'apps/world-api/src/runtime/registered-continuous-schedule-compaction.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-resident-binding.ts'
+      - 'tests/support/continuous-schedule-compaction-pglite.mjs'
+      - 'tests/support/continuous-direct-worker-role-pg17.mjs'
+      - 'tests/support/continuous-pinned-worker-pg17.mjs'
+      - 'tests/support/continuous-preopen-bridge-pg17.mjs'
+      - 'tests/support/continuous-consumer-recovery-pg17.mjs'
+      - 'tests/support/continuous-due-publication-order.mjs'
+      - 'apps/world-api/src/runtime/registered-continuous-clock.ts'
+      - 'database/proposals/continuous-owner/registered-due-receipt.sql'
+      - 'database/proposals/continuous-owner/additional-schedule-registration.sql'
+      - 'apps/world-api/src/runtime/registered-consumer-recovery.ts'
+      - 'database/proposals/continuous-owner/registered-consumer-recovery.sql'
+      - 'database/proposals/continuous-owner/derived-persistence-bridge.sql'
+      - 'database/proposals/continuous-owner/registered-domain-coverage.sql'
+      - 'database/proposals/continuous-owner/industry-source-digest-bridge.sql'
+      - 'database/proposals/continuous-owner/additional-domain-coverage.sql'
+      - 'database/proposals/continuous-owner/additional-social-owner-splice.sql'
+      - 'database/proposals/continuous-owner/additional-fence-owner-splice.sql'
+      - 'tests/support/continuous-social-owner-coverage-pg17.mjs'
+      - 'packages/core/src/time/daily-settlement-boundary.ts'
+      - 'tests/world-core/daily-settlement-boundary.test.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-host-config.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-domain-publishers.ts'
+      - 'apps/world-worker/src/runtime-preparation/production-world-command-host-exports.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-preopen-keeper.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-host-entry.ts'
+      - 'apps/world-api/src/registered-main.ts'
+      - 'tests/world-api/registered-continuous-preopen-keeper.test.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-host-transport.ts'
+      - 'tests/world-api/registered-continuous-host-transport.test.ts'
+      - 'apps/world-worker/src/persistence/continuous-rent-frontier.ts'
+      - 'apps/world-worker/src/persistence/postwar-beneficial-housing-rent-runtime.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-rent-host-ports.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-rent-cohort.ts'
+      - 'database/proposals/continuous-owner/beneficial-rent-runtime-frontier-read.sql'
+      - 'tests/world-core/continuous-rent-frontier.test.ts'
+      - 'tests/world-api/continuous-rent-host-cohort.test.ts'
+      - 'tests/support/continuous-rent-runtime-frontier-pg17.mjs'
+      - 'apps/world-worker/src/time/registered-world-execution-state.ts'
+      - 'database/proposals/continuous-owner/registered-continuous-preparation-identity.sql'
+      - 'tests/support/continuous-preparation-identity-pg17.mjs'
+      - 'tests/support/continuous-industry-coverage-pg17.mjs'
+      - 'database/proposals/helpers/render-social-opening-match-chunked.mjs'
+      - 'tests/support/social-opening-match-chunked-pg17.mjs'
+      - 'database/proposals/continuous-owner/beneficial-rent-source-digest-bridge.sql'
+      - 'database/proposals/continuous-owner/beneficial-rent-domain-coverage.sql'
+      - 'tests/support/continuous-rent-coverage-pg17.mjs'
+      - 'tests/support/continuous-lease-control-pg17.mjs'
+      - 'tests/support/continuous-custody-handoff.mjs'
+      - 'apps/world-api/src/runtime/registered-continuous-custody-control.ts'
+      - 'apps/world-api/src/runtime/registered-preopen-postgres.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-control-read.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-lease-postgres.ts'
+      - 'apps/world-api/src/runtime/registered-resident-consumer.ts'
+      - 'database/proposals/continuous-owner/registered-resident-control.sql'
+      - 'database/proposals/continuous-owner/preopen-bridge.sql'
+      - 'database/proposals/preopen-owner/registered-preopen.sql'
+      - 'apps/world-api/src/runtime/registered-pinned-worker.ts'
+      - 'apps/world-api/src/runtime/registered-node-service.ts'
+      - 'apps/world-worker/src/persistence/postwar-social-position-runtime.ts'
+permissions:
+  contents: read
+jobs:
+  isolated-compaction:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile
+      - name: Verify actual Core, Worker and API types
+        run: |
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api typecheck
+          pnpm --filter @econmind/world-api build
+      - name: Exact earliest daily settlement E01 boundary and stage order
+        run: pnpm exec vitest run tests/world-core/daily-settlement-boundary.test.ts tests/world-api/registered-continuous-host-transport.test.ts tests/world-core/continuous-rent-frontier.test.ts tests/world-api/continuous-rent-host-cohort.test.ts tests/world-api/registered-continuous-preopen-keeper.test.ts
+      - name: Exact same-session custody and atomic START race contract
+        run: node tests/support/continuous-custody-handoff.mjs
+      - name: Existing due link never republished
+        run: node tests/support/continuous-due-publication-order.mjs
+      - name: PGlite compaction oracle
+        run: node tests/support/continuous-schedule-compaction-pglite.mjs
+      - name: Native PostgreSQL 17 loopback fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=continuous-compaction-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_continuous_disposable \
+            -c listen_addresses=127.0.0.1 -p 55483
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55483 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55483 node tests/support/continuous-schedule-compaction-pglite.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-direct-worker-role-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-pinned-worker-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-consumer-recovery-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-rent-coverage-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-rent-runtime-frontier-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-preparation-identity-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-industry-coverage-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/social-opening-match-chunked-pg17.mjs
+          FIXTURE_PORT=55483 node tests/support/continuous-lease-control-pg17.mjs
+      - name: Real protected owner bridge splice on isolated PostgreSQL 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 'https://github.com/samuelq800/econmind-os-world-simulation/releases/download/archive-season1-opening-20261204/EconMind-World-Season1-490-Production-Import.zip' -o "$RUNNER_TEMP/preopen-release.zip"
+          echo "8487d82da2ac02099e6e4c7d639bb9bce2d8e1d42b61a96afdd1dd3764aaefed  $RUNNER_TEMP/preopen-release.zip" | sha256sum -c
+          unzip -p "$RUNNER_TEMP/preopen-release.zip" season1-production-simulation.jsonl > "$RUNNER_TEMP/preopen-fixture.jsonl"
+          echo "8c2e002caeab7a59c866e653f29be039bbbd78e2b6f9911658db82c9c39c86ee  $RUNNER_TEMP/preopen-fixture.jsonl" | sha256sum -c
+          container=continuous-preopen-bridge-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres \
+            -e POSTGRES_PASSWORD=isolated-fixture-password-lease-only \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_preopen_disposable_fixture \
+            -c listen_addresses=127.0.0.1 -p 55484
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55484 -U supabase_admin; then break; fi
+            sleep 1
+          done
+          CONTINUOUS_PREOPEN_BRIDGE_TEST=1 PREOPEN_FIXTURE_JSONL="$RUNNER_TEMP/preopen-fixture.jsonl" FIXTURE_PORT=55484 node tests/support/continuous-preopen-bridge-pg17.mjs
+      - name: Native non-superuser day-zero Social coverage and owner fence
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=continuous-social-owner-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_continuous_social_disposable \
+            -c listen_addresses=127.0.0.1 -p 55489
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55489 -U supabase_admin; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55489 node tests/support/continuous-social-owner-coverage-pg17.mjs

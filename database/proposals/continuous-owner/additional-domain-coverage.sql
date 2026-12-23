@@ -50,45 +50,29 @@ begin
 end $fn$;
 revoke all on function private.assert_continuous_additional_publisher(text,text,text,text,text,text,text,regprocedure,boolean) from public,anon,authenticated,service_role;
 
--- Social: exactly 70 production country originals pinned by CHUNKED opening
--- source; existing per-country publisher and registration must be complete,
--- scoped by the current admission, and not revoked. Missing real registration
--- or real publisher function is HOLD, not qualification by sample/demo.
+-- Day-zero Social is explicitly the original bounded rule. No implication
+-- that the day-one minimum wage or future day settlement has been authorized.
 create function world_v2.assert_continuous_social_match_registration(p_world text,p_registration text,p_adapter text,p_lock boolean)
 returns boolean language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $fn$
-declare t private.season1_continuous_ticket;
+declare t private.season1_continuous_ticket; owner_proc regprocedure;fence_proc regprocedure;
 begin
  if not private.assert_continuous_additional_publisher(p_world,p_registration,p_adapter,'SOCIAL_MATCH','world_v2_social_source_publisher','world_v2_social_source_owner','world_v2_social_source_reader',
   to_regprocedure('world_v2.publish_social_operating_paged_match_due(text,text,text,text)'),p_lock) then return false;end if;
  select * into t from private.season1_continuous_ticket where world_id=p_world and registration_ref=p_registration;
- if not found or to_regclass('world_v2.opening_social_registration_index') is null
-  or to_regclass('world_v2.social_operating_source_registration') is null or to_regclass('world_v2.social_operating_match_publisher') is null
-  or to_regprocedure('private.continuous_social_match_due_source(text,jsonb)') is null
+ if not found or to_regprocedure('private.continuous_social_match_due_source(text,jsonb)') is null
   or to_regprocedure('private.continuous_social_match_publication_link(text,jsonb,text)') is null
   or to_regprocedure('world_v2.read_continuous_additional_due_source(text,text,bigint,text)') is null then return false;end if;
- -- Existing revokers lock the registration/grant row FOR UPDATE. At a
- -- protected activation/cutoff retain SHARE locks in their normal ordering;
- -- if the real role lacks the needed lock privilege, return HOLD rather than
- -- manufacture a privilege or certify against a race.
- if p_lock then
-  perform 1 from world_v2.social_operating_source_registration where world_id=p_world order by country_id collate "C" for share;
-  perform 1 from world_v2.social_operating_match_publisher where world_id=p_world order by country_id collate "C" for share;
- end if;
- if (select count(*) from world_v2.opening_social_registration_index where world_id=p_world)<>70
-  or (select count(*) from world_v2.social_operating_source_registration where world_id=p_world)<>70
-  or (select count(*) from world_v2.social_operating_match_publisher where world_id=p_world)<>70
-  or exists(select 1 from world_v2.opening_social_registration_index i
-   left join world_v2.social_operating_source_registration r on r.world_id=i.world_id and r.country_id=i.country_id
-   left join world_v2.social_operating_match_publisher g on g.world_id=i.world_id and g.country_id=i.country_id
-   where i.world_id=p_world and (r.registration_ref is null or g.grant_ref is null
-    or r.seed_fingerprint is distinct from t.seed_fingerprint or r.admission_ref is distinct from t.admission_ref
-    or r.source_id is distinct from i.source_id or r.source_payload_hash is distinct from i.source_payload_hash
-    or g.registration_ref is distinct from r.registration_ref or g.admission_ref is distinct from t.admission_ref
-    or g.rule_version is distinct from 'SOCIAL_JOB_MATCH_RULE_V1'
-    or exists(select 1 from world_v2.social_operating_source_revocation x where x.registration_ref=r.registration_ref)
-    or exists(select 1 from world_v2.social_operating_match_publisher_revocation x where x.grant_ref=g.grant_ref)))
+ owner_proc:=to_regprocedure('world_v2.inspect_continuous_social_day_zero_coverage(text,text,text)');
+ fence_proc:=to_regprocedure('world_v2.inspect_continuous_publication_fence(text,text,boolean)');
+ if owner_proc is null or fence_proc is null
+  or not exists(select 1 from pg_proc p where p.oid=owner_proc::oid and p.prosecdef and p.proowner=to_regrole('world_v2_social_source_owner'))
+  or not exists(select 1 from pg_proc p where p.oid=fence_proc::oid and p.prosecdef and p.proowner=to_regrole('world_v2_revocation_fence_owner'))
+  or not has_function_privilege('postgres',owner_proc::oid,'EXECUTE') or not has_function_privilege('postgres',fence_proc::oid,'EXECUTE')
+  or has_function_privilege(t.worker_oid,owner_proc::oid,'EXECUTE') or has_function_privilege(t.worker_oid,fence_proc::oid,'EXECUTE')
+  or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x where p.oid in(owner_proc::oid,fence_proc::oid) and x.grantee=0)
   then return false;end if;
- return true;
+ if world_v2.inspect_continuous_publication_fence(p_world,'SOCIAL',p_lock) is not true then return false;end if;
+ return world_v2.inspect_continuous_social_day_zero_coverage(p_world,t.seed_fingerprint,t.admission_ref) is true;
 exception when undefined_table or undefined_function or insufficient_privilege then return false;
 end $fn$;
 revoke all on function world_v2.assert_continuous_social_match_registration(text,text,text,boolean) from public,anon,authenticated,service_role;
@@ -97,7 +81,9 @@ revoke all on function world_v2.assert_continuous_social_match_registration(text
 -- separately attested exact existing wage publisher and source/link functions.
 create function world_v2.assert_continuous_industry_wage_registration(p_world text,p_registration text,p_adapter text,p_lock boolean)
 returns boolean language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $fn$
+declare owner_proc regprocedure;
 begin
+ owner_proc:=to_regprocedure('world_v2.inspect_continuous_industry_wage_original(text,text,text,text,text,text,text,text,text)');
  if not private.assert_continuous_additional_publisher(p_world,p_registration,p_adapter,'INDUSTRY_WAGE','world_v2_industry_source_publisher','world_v2_industry_source_owner','world_v2_industry_source_reader',
   to_regprocedure('world_v2.publish_postwar_industry_wage_due(text,text,text,text,text,text,timestamptz,text,text)'),p_lock)
   or world_v2.assert_continuous_industry_work_registration(p_world,p_registration,p_adapter,p_lock) is not true
@@ -105,6 +91,12 @@ begin
   or to_regprocedure('private.continuous_industry_wage_publication_link(text,jsonb,text)') is null
   or to_regprocedure('world_v2.read_continuous_additional_due_source(text,text,bigint,text)') is null
   or to_regprocedure('world_v2.read_postwar_industry_wage_publication(text,text,text,text)') is null
+  or owner_proc is null
+  or not exists(select 1 from pg_proc p where p.oid=owner_proc::oid and p.prosecdef and p.proowner=to_regrole('world_v2_industry_source_owner'))
+  or not has_function_privilege('postgres',owner_proc::oid,'EXECUTE')
+  or exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x where p.oid=owner_proc::oid and x.grantee=0)
+  or not exists(select 1 from pg_trigger g where g.tgrelid=to_regclass('world_v2.command_receipt') and g.tgname='capture_continuous_immediate_schedule'
+   and g.tgenabled in ('O','A') and g.tgfoid=to_regprocedure('private.capture_continuous_immediate_schedule()'))
   then return false;end if;
  return true;
 exception when undefined_table or undefined_function or insufficient_privilege then return false;

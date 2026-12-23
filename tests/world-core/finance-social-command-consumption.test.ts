@@ -32,6 +32,9 @@ const at = '2026-10-29T00:00:00.000Z';
 const workerRole = 'fixture_shared_boundary_worker';
 const workerIdentityQuery =
   "select current_user as role_name,r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,r.rolreplication,pg_has_role(current_user,'world_v2_social_source_reader','MEMBER')as source_member,pg_has_role(current_user,'world_v2_social_source_owner','MEMBER')as owner_member,pg_has_role(current_user,'world_v2_social_source_publisher','MEMBER')as publisher_member from pg_roles r where r.rolname=current_user";
+const roleSnapshotQuery =
+  "select session_user as session_name,current_setting('role') as role_setting";
+const roleSettingQuery = "select current_setting('role') as role_setting";
 const transactionProtocol = new Set([
   'begin',
   'commit',
@@ -40,6 +43,8 @@ const transactionProtocol = new Set([
   'set local role world_v2_social_source_reader',
   `set local role ${workerRole}`,
   workerIdentityQuery,
+  roleSnapshotQuery,
+  roleSettingQuery,
   POSTWAR_SOURCE_REVOCATION_FENCE_QUERY,
 ]);
 let serial = 0;
@@ -103,6 +108,13 @@ function harness(
   const query = vi.fn(
     async (sql: string, parameters: readonly unknown[] = []) => {
       statements.push({ sql, parameters });
+      if (sql === roleSnapshotQuery)
+        return {
+          rowCount: 1,
+          rows: [{ session_name: workerRole, role_setting: actualRole }],
+        };
+      if (sql === roleSettingQuery)
+        return { rowCount: 1, rows: [{ role_setting: actualRole }] };
       if (sql === workerIdentityQuery)
         return {
           rows: [

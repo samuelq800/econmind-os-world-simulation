@@ -188,6 +188,7 @@ export {
   aggregateBeneficialHousingLiquidClaim,
   createBeneficialHousingRentState,
   synchronizeBeneficialHousingRentState,
+  deriveGenuineBeneficialRentPaidCounts,
   prepareBeneficialHousingRent,
   settleBeneficialHousingRent,
   replayBeneficialHousingRent,
@@ -198,6 +199,7 @@ export {
   type BeneficialHousingReclassificationInput,
   type BeneficialHousingReclassificationReceipt,
   type BeneficialRentPaidReceipt,
+  type BeneficialRentPaidCount,
   type BeneficialHousingRentState,
   type BeneficialHousingRentDraft,
 } from './finance/beneficial-housing-rent.js';
@@ -215,3 +217,9 @@ export {
   type SocialPositionOfferReadFacts,
   type SocialPositionOfferPreparedOperation,
 } from './commands/social-employment-position-lifecycle.js';
+export {
+  DAILY_SETTLEMENT_BOUNDARY_VERSION,
+  planEarliestDailySettlementBoundary,
+  type DailySettlementStagePlan,
+  type DailySettlementBoundaryPlan,
+} from './time/daily-settlement-boundary.js';

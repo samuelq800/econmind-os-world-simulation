@@ -40,10 +40,22 @@ const waterGrantScopeUpgradeSha256 =
   '6f4dec7dbf60001e3c1953e326ce71e97d876b32c30e9e32c5100ccc486aa360';
 const waterGrantScopeKeyReplacement =
   /alter\s+table\s+world_v2\.postwar_industry_water_grant_publication\s+drop\s+constraint\s+postwar_industry_water_grant_publication_pkey\s*;\s*alter\s+table\s+world_v2\.postwar_industry_water_grant_publication\s+add\s+constraint\s+postwar_industry_water_grant_publication_pkey\s+primary\s+key\s*\(\s*world_id\s*,\s*schedule_command_id\s*\)\s*;/giu;
+// Compact rent source, protected registration and derived frontier are
+// separately reviewed components; none is a standalone ordinary migration.
+const protectedRentSourcePath =
+  /^database\/proposals\/beneficial-rent-(?:compact-[a-z0-9-]+|paid-frontier-verification)\.sql$/u;
+const protectedRentSourceSha256 = new Set([
+  'f5e846282d89068edecc1769b55ddc4bfbcddd8830f40897da7e5f6a5def5ed3',
+  '3a4b219e86768915558a98522c25f0b9f7fa0ff6f3cdfd416cc3ac048b02a7aa',
+  '76b01343d29ca44ca818f9dab04672befb0a336b4d99471032e9f2b11a5ecfc7',
+  '688191c95b8a20c5841afb9c1913fab35df832f3e193ebce3e4dc66bca52dd24',
+]);
 /** Conservative fixed-source classification, not a general SQL parser. Unknown
  * transaction shapes or unsafe commands stop packaging for explicit review. */
 export function classifyDeltaTransaction(bytes) {
   const sql = bytes.toString('utf8');
+  if (protectedRentSourceSha256.has(sha(bytes)))
+    throw Error('CONTINUOUS_RENT_REQUIRES_PROTECTED_SOURCE_INSTALLER');
   if (!Buffer.from(sql, 'utf8').equals(bytes) || sql.includes('\0'))
     throw Error('VALID_UTF8_SQL_REQUIRED');
   if (sha(bytes) === h0EnrollmentTemplateSha256)
@@ -96,6 +108,8 @@ export function createUnapprovedSchemaDeltaPlan(candidate, sources) {
     (p) =>
       p.id !== 'isolated-world-clock' && !p.disposition.startsWith('EXCLUDED_'),
   );
+  if (selected.some((p) => protectedRentSourcePath.test(p.path)))
+    throw Error('CONTINUOUS_RENT_REQUIRES_PROTECTED_SOURCE_INSTALLER');
   const selectedIds = new Set(selected.map((p) => p.id));
   if (selectedIds.size !== selected.length) throw Error('DUPLICATE_PROPOSAL');
   const baseline = new Set(manifest.migrations.map((m) => m.migration_id));

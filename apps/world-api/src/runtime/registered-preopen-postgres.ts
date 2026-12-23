@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { parseWorldWriterLease, type WorldWriterLease } from '@econmind/core';
 import type { RegisteredResidentHost } from './registered-resident-entry.js';
 import type { RegisteredPreopenLease } from './registered-resident-consumer.js';
+import { bindContinuousRunningLease } from './registered-continuous-lease-postgres.js';
 
 type Control = RegisteredResidentHost['control'];
 type Options = Pick<
@@ -53,6 +54,7 @@ export async function connectPreopenPostgres(options: Options) {
   const sessions = [writer, fact, state];
   let closing: Promise<void> | undefined;
   let stopped = false;
+  let runningBound = false;
   let writing = false;
   let confirmed: WorldWriterLease | null = null;
   let confirmedUntil = 0;
@@ -156,7 +158,20 @@ export async function connectPreopenPostgres(options: Options) {
         ]);
         if (signal.aborted || stopped) return 'UNKNOWN';
         return 'COMMITTED';
-      } catch {
+      } catch (error) {
+        // This exact server rejection occurs before the renewal write when the
+        // original authority was revoked by START. A trusted caller may verify
+        // the committed handoff on these same sessions. Transport errors and
+        // every other SQL error remain UNKNOWN and retire this writer.
+        if (
+          !signal.aborted &&
+          !stopped &&
+          error instanceof Error &&
+          'code' in error &&
+          error.code === '42501' &&
+          error.message === 'PREOPEN_CURRENT_AUTHORITY_REQUIRED'
+        )
+          return 'REJECTED';
         // Preserve readback until drain. No other backend can inherit this
         // registration, even after a crash or a lost commit acknowledgement.
         stopped = true;
@@ -240,10 +255,36 @@ export async function connectPreopenPostgres(options: Options) {
         };
       }),
     );
+    if (!writerSession) throw Error('PREOPEN_WRITER_IDENTITY_REQUIRED');
     return {
       writerSession,
       control,
       preopenLease,
+      /** In-process trusted caller only: bind the same three opened clients.
+       * The actual continuous ticket must pin this original writer identity. */
+      async bindRunningLease(continuousRegistrationRef: string) {
+        if (
+          stopped ||
+          runningBound ||
+          continuousRegistrationRef === registrationRef
+        )
+          throw Error('PREOPEN_CONTINUOUS_BINDING_CONFLICT');
+        runningBound = true;
+        try {
+          return await bindContinuousRunningLease({
+            writer,
+            fact,
+            state,
+            worldId,
+            workerId,
+            registrationRef: continuousRegistrationRef,
+            preopenWriterSession: writerSession,
+          });
+        } catch (e) {
+          await drain();
+          throw e;
+        }
+      },
       isReady: () =>
         !stopped && confirmed !== null && performance.now() < confirmedUntil,
     };

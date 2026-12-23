@@ -181,6 +181,114 @@ export function registeredWorldExecutionClockScope(
     ? (clocks.get(clock) ?? null)
     : null;
 }
+/** A separate DATA-only identity for cold startup. It cannot be supplied as
+ * a durable execution registration, and never returns a Clock or fence. */
+export interface RegisteredWorldPreparationIdentity {
+  readonly classification: 'DATA_ONLY_NOT_EXECUTION_AUTHORITY';
+  readonly mode: 'PREOPEN' | 'RUNNING' | 'MANUAL_FINITE';
+  readonly worldId: string;
+  readonly workerId: string;
+  readonly registrationRef: string;
+  readonly seedId: string;
+  readonly seedFingerprint: string;
+  readonly admissionRef: string;
+  readonly consumerRole: string;
+  readonly clockSourceRef: string;
+}
+export async function readRegisteredWorldPreparationFrom(
+  tx: SqlExecutor,
+  clock: DurableConsumptionClock,
+): Promise<Readonly<RegisteredWorldPreparationIdentity>> {
+  const scope = registeredWorldExecutionClockScope(clock);
+  if (!scope) throw Error('REGISTERED_PREPARATION_CLOCK_REQUIRED');
+  if (scope.mode === 'MANUAL_FINITE') {
+    const v = await readRegisteredWorldExecutionFrom(tx, clock);
+    return Object.freeze({
+      classification: 'DATA_ONLY_NOT_EXECUTION_AUTHORITY',
+      mode: 'MANUAL_FINITE',
+      worldId: v.worldId,
+      workerId: v.workerId,
+      registrationRef: v.registrationRef,
+      seedId: v.seedId,
+      seedFingerprint: v.seedFingerprint,
+      admissionRef: v.admissionRef,
+      consumerRole: v.consumerRole,
+      clockSourceRef: v.clockSourceRef,
+    });
+  }
+  const found = await tx.query<{
+    identity_text: string;
+    identity_sha256: string;
+  }>('select * from world_v2.read_continuous_preparation_identity($1,$2,$3)', [
+    scope.worldId,
+    scope.workerId,
+    scope.registrationRef,
+  ]);
+  const row = found.rows[0];
+  if (
+    found.rows.length !== 1 ||
+    !row ||
+    typeof row.identity_text !== 'string' ||
+    Buffer.byteLength(row.identity_text) > 16384 ||
+    sha(row.identity_text) !== row.identity_sha256
+  )
+    throw Error('REGISTERED_PREPARATION_EXACT_IDENTITY_REQUIRED');
+  const v = JSON.parse(
+    row.identity_text,
+  ) as RegisteredWorldPreparationIdentity & {
+    schemaVersion: string;
+    releaseSha256: string;
+  };
+  const keys = [
+    'schemaVersion',
+    'classification',
+    'mode',
+    'worldId',
+    'workerId',
+    'registrationRef',
+    'seedId',
+    'seedFingerprint',
+    'admissionRef',
+    'consumerRole',
+    'clockSourceRef',
+    'releaseSha256',
+  ]
+    .sort()
+    .join('|');
+  if (
+    !v ||
+    typeof v !== 'object' ||
+    Array.isArray(v) ||
+    Object.keys(v).sort().join('|') !== keys ||
+    canonicalSerialize(v) !== row.identity_text ||
+    v.schemaVersion !== 'world-continuous-preparation-identity-v1' ||
+    v.classification !== 'DATA_ONLY_NOT_EXECUTION_AUTHORITY' ||
+    (v.mode !== 'PREOPEN' && v.mode !== 'RUNNING') ||
+    v.worldId !== scope.worldId ||
+    v.workerId !== scope.workerId ||
+    v.registrationRef !== scope.registrationRef ||
+    ![v.seedId, v.admissionRef, v.clockSourceRef].every(
+      (x) => typeof x === 'string' && /^[A-Z][A-Z0-9_-]{0,255}$/u.test(x),
+    ) ||
+    !/^sha256:[a-f0-9]{64}$/u.test(v.seedFingerprint) ||
+    !/^[a-z][a-z0-9_]{0,62}$/u.test(v.consumerRole) ||
+    !/^[a-f0-9]{64}$/u.test(v.releaseSha256)
+  )
+    throw Error('REGISTERED_PREPARATION_EXACT_IDENTITY_REQUIRED');
+  return Object.freeze({
+    classification: v.classification,
+    mode: v.mode,
+    worldId: v.worldId,
+    workerId: v.workerId,
+    registrationRef: v.registrationRef,
+    seedId: v.seedId,
+    seedFingerprint: v.seedFingerprint,
+    admissionRef: v.admissionRef,
+    consumerRole: v.consumerRole,
+    clockSourceRef: v.clockSourceRef,
+  });
+}
+
 export async function readRegisteredWorldExecutionFrom(
   tx: SqlExecutor,
   clock: DurableConsumptionClock,

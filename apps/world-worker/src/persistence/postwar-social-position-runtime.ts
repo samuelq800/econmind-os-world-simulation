@@ -365,6 +365,23 @@ export function createPostwarSocialSourceRoleScope(configuration: {
       consume: () => Promise<Result>,
     ): Promise<Result> {
       await assertWorker(tx);
+      const roleState = await tx.query<{
+        session_name: string;
+        role_setting: string;
+      }>(
+        "select session_user as session_name,current_setting('role') as role_setting",
+      );
+      const original = roleState.rows[0];
+      if (
+        roleState.rows.length !== 1 ||
+        !original ||
+        !(
+          (original.role_setting === 'none' &&
+            original.session_name === role) ||
+          original.role_setting === role
+        )
+      )
+        invalid('original worker session role setting required');
       await tx.query(`set local role ${SOCIAL_OPERATING_CUSTODY_ROLES.reader}`);
       let outcome: { ok: true; value: Result } | { ok: false; error: unknown };
       try {
@@ -375,8 +392,22 @@ export function createPostwarSocialSourceRoleScope(configuration: {
       // Always restore after either synchronous/asynchronous consumer failure.
       // Propagate only after restoration, preserving both errors if it fails.
       try {
-        await tx.query(`set local role ${role}`);
+        // A direct registered worker starts with role=none. Restoring
+        // SET LOCAL ROLE worker would change that exact native session proof.
+        await tx.query(
+          original.role_setting === 'none'
+            ? 'reset role'
+            : `set local role ${role}`,
+        );
         await assertWorker(tx);
+        const restored = await tx.query<{ role_setting: string }>(
+          "select current_setting('role') as role_setting",
+        );
+        if (
+          restored.rows.length !== 1 ||
+          restored.rows[0]?.role_setting !== original.role_setting
+        )
+          invalid('original worker role setting was not restored');
       } catch (restore) {
         if (!outcome.ok)
           throw new AggregateError(
