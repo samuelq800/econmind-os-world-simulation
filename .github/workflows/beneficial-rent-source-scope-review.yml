@@ -1,0 +1,33 @@
+name: Beneficial rent official source scope (review only)
+on:
+  pull_request:
+    paths:
+      - .github/workflows/beneficial-rent-source-scope-review.yml
+      - tests/support/derive-beneficial-rent-chunked-review.py
+permissions:
+  contents: read
+jobs:
+  immutable-source-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Derive the exact archived source twice without database access
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          curl --fail --silent --show-error --location --retry 2 'https://github.com/samuelq800/econmind-os-world-simulation/releases/download/archive-season1-opening-20261204/EconMind-World-Season1-Opening-20261204.zip' -o "$RUNNER_TEMP/original.zip"
+          echo "2101f72431484957742d087070dd434b8c78c09ff994e723ca7e61e6ec52ad72  $RUNNER_TEMP/original.zip" | sha256sum -c
+          python3 tests/support/derive-beneficial-rent-chunked-review.py --archive "$RUNNER_TEMP/original.zip" --output "$RUNNER_TEMP/scope-a.json"
+          python3 tests/support/derive-beneficial-rent-chunked-review.py --archive "$RUNNER_TEMP/original.zip" --output "$RUNNER_TEMP/scope-b.json"
+          cmp "$RUNNER_TEMP/scope-a.json" "$RUNNER_TEMP/scope-b.json"
+          echo "9c796c057cc7f9c0506ffe996db69d6e31c77c1b068838ff4cc762c42fb30656  $RUNNER_TEMP/scope-a.json" | sha256sum -c
+          printf 'not the reviewed archive' > "$RUNNER_TEMP/wrong.zip"
+          if python3 tests/support/derive-beneficial-rent-chunked-review.py --archive "$RUNNER_TEMP/wrong.zip" --output "$RUNNER_TEMP/wrong-output.json"; then
+            echo "Wrong archive accepted" >&2; exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/wrong-output.json"
+          rm -f "$RUNNER_TEMP/original.zip" "$RUNNER_TEMP/scope-a.json" "$RUNNER_TEMP/scope-b.json" "$RUNNER_TEMP/wrong.zip"
