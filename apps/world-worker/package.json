@@ -24,6 +24,10 @@
       "types": "./dist/runtime-preparation/social-runtime-connection.d.ts",
       "default": "./dist/runtime-preparation/social-runtime-connection.js"
     },
+    "./social-match-publisher": {
+      "types": "./dist/persistence/postwar-social-mixed-match-publisher.d.ts",
+      "default": "./dist/persistence/postwar-social-mixed-match-publisher.js"
+    },
     "./finance-social-runtime-connection": {
       "types": "./dist/runtime-preparation/finance-social-runtime-connection.d.ts",
       "default": "./dist/runtime-preparation/finance-social-runtime-connection.js"
