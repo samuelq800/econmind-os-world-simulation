@@ -11,6 +11,7 @@ import {
 import {
   prepareFinanceNativeBudgetTransition,
   prepareFinanceNativeBudgetFinancialReplay,
+  readPostwarNarrowGoodsLifecycleFrontier,
   type FinanceNativeBudgetPolicy,
   type FinanceNativeBudgetCanonicalFrame,
   type FinanceNativeBudgetSource,
@@ -506,6 +507,57 @@ async function chain() {
   return { f, frames, reserve, shipment, delivery };
 }
 describe('complete Budget/FX/Goods current ledger replay (TEST_ONLY economic originals)', () => {
+  it('derives only actual unfinished Goods lifecycle from genuine complete mixed replay; does not fabricate due time or route', async () => {
+    const { f, frames, reserve, shipment } = await chain();
+    const frontier = (n: number) => {
+      const exact = frames.slice(0, n);
+      const x = f.replay(exact);
+      return readPostwarNarrowGoodsLifecycleFrontier({
+        evidence: x.mixedPrefixEvidence,
+        worldId: world,
+        frames: exact,
+        sha256Hex: sha,
+      });
+    };
+    expect(frontier(2)).toEqual([]);
+    const reserved = frontier(3);
+    expect(reserved).toHaveLength(1);
+    expect(reserved[0]).toMatchObject({
+      transferCommandId: reserve.command.commandId,
+      transferFingerprint: reserve.command.fingerprint,
+      nextOperation: 'SHIPMENT',
+      shipmentId: null,
+      quantity: { amount: '2' },
+    });
+    const shipped = frontier(4);
+    expect(shipped).toHaveLength(1);
+    expect(shipped[0]).toMatchObject({
+      transferCommandId: reserve.command.commandId,
+      nextOperation: 'DELIVERY',
+      shipmentId: JSON.parse(shipment.command.canonicalPayload).shipmentId,
+    });
+    expect(frontier(5)).toEqual([]);
+    const x = f.replay(frames.slice(0, 3));
+    expect(() =>
+      readPostwarNarrowGoodsLifecycleFrontier({
+        evidence: x.mixedPrefixEvidence,
+        worldId: world,
+        frames: frames.slice(0, 4),
+        sha256Hex: sha,
+      }),
+    ).toThrow();
+    expect(() =>
+      readPostwarNarrowGoodsLifecycleFrontier({
+        evidence: {} as never,
+        worldId: world,
+        frames: frames.slice(0, 3),
+        sha256Hex: sha,
+      }),
+    ).toThrow();
+    expect('dueSimTime' in shipped[0]!).toBe(false);
+    expect('destination' in shipped[0]!).toBe(false);
+  });
+
   it('actually replays Budget→FX→Reserve→Ship→Deliver with exact current inventory and GCU balances', async () => {
     const { f, frames } = await chain(),
       current = f.replay(frames);
