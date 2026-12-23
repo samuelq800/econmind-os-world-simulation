@@ -6,10 +6,12 @@ on:
       - '.github/workflows/continuous-owner-review.yml'
       - 'database/proposals/continuous-owner/**'
       - 'database/proposals/season1-runtime-clock-*.sql'
+      - 'apps/world-api/src/runtime.ts'
       - 'apps/world-api/src/runtime/registered-continuous-*.ts'
       - 'apps/world-api/src/runtime/registered-node-service.ts'
       - 'apps/world-api/src/integration/season1-admin-launch-route.ts'
       - 'apps/world-worker/src/time/registered-world-execution-state.ts'
+      - 'tests/support/h0-standby-liveness.test.mjs'
       - 'tests/support/continuous-*-pg17.mjs'
       - 'tests/support/season1-runtime-clock-continuous-pglite.mjs'
       - 'tests/world-api/season1-*.test.ts'
@@ -38,9 +40,11 @@ jobs:
           pnpm --filter @econmind/core build
           pnpm --filter @econmind/world-worker build
           pnpm --filter @econmind/world-api typecheck
+          pnpm --filter @econmind/world-api build
       - name: Run targeted clock and admin-route tests
         run: |
           pnpm exec vitest run tests/world-api/season1-admin-launch-route.test.ts tests/world-api/season1-runtime-clock-start.test.ts
+          node --test tests/support/h0-standby-liveness.test.mjs
           node tests/support/season1-runtime-clock-continuous-pglite.mjs
       - name: Fresh local PostgreSQL 17 owner and due fixtures
         shell: bash
