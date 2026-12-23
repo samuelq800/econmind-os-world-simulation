@@ -754,7 +754,9 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
   );
   await admin.query(`create role world_v2_industry_source_owner nologin;
  create role world_v2_industry_source_reader nologin;
- create role world_v2_industry_source_publisher login noinherit password '${password}';
+ create role world_v2_industry_source_publisher nologin noinherit;
+ create role fixture_industry_publisher_login login noinherit password '${password}';
+ grant world_v2_industry_source_publisher to fixture_industry_publisher_login with admin false,inherit false,set true;
  grant world_v2_industry_source_reader to business_worker;
  create function world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text)
  returns text language sql security definer as $$select 'FIXTURE_ONLY_NOT_QUALIFICATION'::text$$;
@@ -765,7 +767,7 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
  create table world_v2.postwar_industry_first_day_source(world_id text,country_id text,facility_id text,source_ref text,source_sha256 text,source_text text,registration_ref text,seed_id text,seed_fingerprint text,admission_ref text);
  create table world_v2.postwar_industry_first_day_source_revocation(world_id text,source_ref text);
  create table world_v2.postwar_industry_original_revocation(world_id text,registration_ref text);`);
-  industryPublisher = c('world_v2_industry_source_publisher');
+  industryPublisher = c('fixture_industry_publisher_login');
   await industryPublisher.connect();
   const pi = await ident(industryPublisher);
   const ph = (
@@ -801,6 +803,36 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
         [world, 'e'.repeat(64)],
       )
     ).rows[0].ok;
+  assert.equal(await family(), true);
+  await admin.query('alter role world_v2_industry_source_publisher login');
+  assert.equal(await family(), false);
+  await admin.query('alter role world_v2_industry_source_publisher nologin');
+  await admin.query(
+    'grant world_v2_industry_source_publisher to fixture_industry_publisher_login with admin false,inherit true,set true',
+  );
+  assert.equal(await family(), false);
+  await admin.query(
+    'grant world_v2_industry_source_publisher to fixture_industry_publisher_login with admin false,inherit false,set false',
+  );
+  assert.equal(await family(), false);
+  await admin.query(
+    'grant world_v2_industry_source_publisher to fixture_industry_publisher_login with admin false,inherit false,set true',
+  );
+  assert.equal(await family(), true);
+  await admin.query(
+    'grant execute on function world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text) to fixture_industry_publisher_login',
+  );
+  assert.equal(await family(), false);
+  await admin.query(
+    'revoke execute on function world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text) from fixture_industry_publisher_login',
+  );
+  await admin.query(
+    'grant world_v2_industry_source_publisher to business_worker with admin false,inherit false,set true',
+  );
+  assert.equal(await family(), false);
+  await admin.query(
+    'revoke world_v2_industry_source_publisher from business_worker',
+  );
   assert.equal(await family(), true);
   const vh = (
     await admin.query(

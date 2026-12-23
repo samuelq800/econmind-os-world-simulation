@@ -48,20 +48,34 @@ begin
  else select * into b from private.season1_continuous_industry_work_custody where world_id=p_world;end if;
  if not found or b.registration_ref<>p_registration or b.server_start<>t.server_start or b.publisher_pid in(t.worker_pid,t.writer_pid)
   or b.publisher_oid in(t.worker_oid,t.writer_oid) then return false;end if;
+ -- The source role is deliberately NOLOGIN. The protected custody row binds
+ -- the real distinct login backend's OID/PID; that login may SET exactly the
+ -- fixed source publisher role through its original reviewed membership, not
+ -- inherit it or become the source owner/reader. This verifier grants nothing.
  if not exists(select 1 from pg_stat_activity a join pg_roles r on r.oid=a.usesysid where a.pid=b.publisher_pid
   and a.backend_start=b.publisher_backend_start and a.datname=current_database() and a.usesysid=b.publisher_oid
-  and a.usename='world_v2_industry_source_publisher' and a.backend_type='client backend' and r.rolcanlogin
+  and a.usename=r.rolname and a.backend_type='client backend' and r.rolcanlogin
   and not(r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication)) then return false;end if;
  if to_regrole('world_v2_industry_source_owner') is null or to_regrole('world_v2_industry_source_reader') is null
+  or not exists(select 1 from pg_roles r where r.rolname='world_v2_industry_source_publisher' and not(r.rolcanlogin or r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication))
+  then return false;end if;
+ if b.publisher_oid='world_v2_industry_source_publisher'::regrole::oid
+  or (select count(*) from pg_auth_members m where m.roleid='world_v2_industry_source_publisher'::regrole and m.member=b.publisher_oid)<>1
+  or not exists(select 1 from pg_auth_members m where m.roleid='world_v2_industry_source_publisher'::regrole and m.member=b.publisher_oid and m.set_option and not m.inherit_option and not m.admin_option)
+  or not pg_has_role(b.publisher_oid,'world_v2_industry_source_publisher','SET')
+  or pg_has_role(b.publisher_oid,'world_v2_industry_source_publisher','USAGE')
+  or pg_has_role(t.worker_oid,'world_v2_industry_source_publisher','MEMBER')
   or pg_has_role(t.worker_oid,'world_v2_industry_source_reader','MEMBER') is not true
   or pg_has_role(t.worker_oid,'world_v2_industry_source_owner','MEMBER')
   or pg_has_role(t.worker_oid,b.publisher_oid,'MEMBER') or pg_has_role(b.publisher_oid,'world_v2_industry_source_owner','MEMBER')
+  or pg_has_role(b.publisher_oid,'world_v2_industry_source_reader','MEMBER')
   or has_schema_privilege(t.worker_oid,'world_v2','CREATE') or has_schema_privilege(b.publisher_oid,'world_v2','CREATE')
   then return false;end if;
  grant_proc:=to_regprocedure('world_v2.publish_postwar_industry_work_due(text,text,text,text,text,timestamptz,text,text,text)');
  if grant_proc is null or not exists(select 1 from pg_proc where oid=grant_proc::oid and prosecdef and proowner='world_v2_industry_source_owner'::regrole)
   or b.publisher_sql_sha256<>encode(sha256(convert_to(pg_get_functiondef(grant_proc::oid),'UTF8')),'hex')
-  or not has_function_privilege(b.publisher_oid,grant_proc::oid,'EXECUTE')
+  or not has_function_privilege('world_v2_industry_source_publisher',grant_proc::oid,'EXECUTE')
+  or has_function_privilege(b.publisher_oid,grant_proc::oid,'EXECUTE')
   or has_function_privilege(t.worker_oid,grant_proc::oid,'EXECUTE')
   or to_regprocedure('world_v2.read_postwar_industry_work_publication_for_run(text,text,text,text)') is null
   or to_regprocedure('world_v2.read_continuous_industry_due_source(text,text,bigint,text)') is null
