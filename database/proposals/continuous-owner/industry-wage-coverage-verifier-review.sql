@@ -14,6 +14,8 @@ CREATE TABLE private.season1_continuous_industry_wage_custody (
  cutoff_sql_sha256 text NOT NULL CHECK(cutoff_sql_sha256~'^[a-f0-9]{64}$'),
  wage_source_sql_sha256 text NOT NULL CHECK(wage_source_sql_sha256~'^[a-f0-9]{64}$'),
  wage_link_sql_sha256 text NOT NULL CHECK(wage_link_sql_sha256~'^[a-f0-9]{64}$'),
+ wage_owner_source_sql_sha256 text NOT NULL CHECK(wage_owner_source_sql_sha256~'^[a-f0-9]{64}$'),
+ wage_owner_link_sql_sha256 text NOT NULL CHECK(wage_owner_link_sql_sha256~'^[a-f0-9]{64}$'),
  capture_sql_sha256 text NOT NULL CHECK(capture_sql_sha256~'^[a-f0-9]{64}$'),
  drain_sql_sha256 text NOT NULL CHECK(drain_sql_sha256~'^[a-f0-9]{64}$'),
  stage_sql_sha256 text NOT NULL CHECK(stage_sql_sha256~'^[a-f0-9]{64}$'),
@@ -53,8 +55,10 @@ BEGIN
  FOR checkrow IN SELECT * FROM (VALUES
  ('world_v2.publish_postwar_industry_wage_due(text,text,text,text,text,text,timestamptz,text,text)','world_v2_industry_source_owner',b.publisher_sql_sha256),
  ('world_v2.lock_postwar_industry_wage_publication(text,text,text)','world_v2_industry_source_owner',b.cutoff_sql_sha256),
- ('private.continuous_industry_wage_due_source(text,jsonb)','world_v2_industry_source_owner',b.wage_source_sql_sha256),
- ('private.continuous_industry_wage_due_publication(text,jsonb)','world_v2_industry_source_owner',b.wage_link_sql_sha256),
+ ('private.continuous_industry_wage_due_source(text,jsonb)','postgres',b.wage_source_sql_sha256),
+ ('private.continuous_industry_wage_due_publication(text,jsonb)','postgres',b.wage_link_sql_sha256),
+ ('world_v2.read_continuous_industry_wage_source_owner(text,jsonb)','world_v2_industry_source_owner',b.wage_owner_source_sql_sha256),
+ ('world_v2.read_continuous_industry_wage_publication_owner(text,jsonb)','world_v2_industry_source_owner',b.wage_owner_link_sql_sha256),
  ('private.capture_continuous_industry_wage_schedule()','postgres',b.capture_sql_sha256),
  ('world_v2.register_next_continuous_industry_schedule(text,text,bigint,text)','postgres',b.drain_sql_sha256),
  ('world_v2.stage_continuous_due_intent(text,text,text,jsonb,text)','postgres',b.stage_sql_sha256),
@@ -67,13 +71,14 @@ BEGIN
    OR EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl WHERE p.oid=proc::oid AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
    OR has_function_privilege('anon',proc::oid,'EXECUTE') OR has_function_privilege('authenticated',proc::oid,'EXECUTE') OR has_function_privilege('service_role',proc::oid,'EXECUTE')
    THEN RETURN false;END IF;
-  -- The two private source bridge functions may be executed by postgres
-  -- (the protected clock owner) or their isolated owner only. No worker,
-  -- publisher, reader or broad inherited ACL.
-  IF checkrow.signature IN('private.continuous_industry_wage_due_source(text,jsonb)','private.continuous_industry_wage_due_publication(text,jsonb)')
+  -- The two bounded world_v2 source-owner bridges may be executed by
+  -- postgres (clock owner) or isolated owner only; private schema remains closed.
+  IF checkrow.signature IN('world_v2.read_continuous_industry_wage_source_owner(text,jsonb)','world_v2.read_continuous_industry_wage_publication_owner(text,jsonb)')
    AND (NOT has_function_privilege('postgres',proc::oid,'EXECUTE')
     OR EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl WHERE p.oid=proc::oid AND (acl.grantee NOT IN(p.proowner,'postgres'::regrole::oid) OR acl.is_grantable)))
    THEN RETURN false;END IF;
+  IF checkrow.signature IN('private.continuous_industry_wage_due_source(text,jsonb)','private.continuous_industry_wage_due_publication(text,jsonb)')
+   AND EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl WHERE p.oid=proc::oid AND (acl.grantee<>p.proowner OR acl.is_grantable)) THEN RETURN false;END IF;
  END LOOP;
  pub:=to_regprocedure('world_v2.publish_postwar_industry_wage_due(text,text,text,text,text,text,timestamptz,text,text)');
  cutoff:=to_regprocedure('world_v2.lock_postwar_industry_wage_publication(text,text,text)');
@@ -90,7 +95,7 @@ BEGIN
   OR has_function_privilege(t.worker_oid,stage::oid,'EXECUTE') OR has_function_privilege(b.publisher_oid,stage::oid,'EXECUTE')
   THEN RETURN false;END IF;
  wage_table:=to_regclass('world_v2.postwar_industry_wage_publication');
- IF wage_table IS NULL THEN RETURN false;END IF;
+ IF wage_table IS NULL OR has_schema_privilege('world_v2_industry_source_owner','private','USAGE') OR has_schema_privilege('world_v2_industry_source_owner','private','CREATE') OR has_schema_privilege('world_v2_industry_source_owner','world_v2','CREATE') THEN RETURN false;END IF;
  IF NOT EXISTS(SELECT FROM pg_class c
   WHERE c.oid=wage_table AND c.relkind='r' AND c.relrowsecurity AND c.relforcerowsecurity AND c.relowner='world_v2_industry_source_owner'::regrole)
   OR EXISTS(SELECT FROM (VALUES(t.worker_oid),(b.publisher_oid),('world_v2_industry_source_reader'::regrole::oid),('world_v2_industry_source_publisher'::regrole::oid))p(role_oid)
