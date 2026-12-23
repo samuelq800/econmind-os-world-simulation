@@ -8,6 +8,7 @@ on:
       - 'database/proposals/continuous-owner/preopen-bridge.sql'
       - 'tests/support/continuous-preopen-bridge-pg17.mjs'
       - 'tests/support/preopen-database-transport.test.mjs'
+      - 'tests/support/preopen-reader-witness.test.mjs'
       - 'apps/world-api/src/runtime/registered-preopen-*.ts'
 permissions:
   contents: read
@@ -27,7 +28,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24.20.0
-      - run: node --test tests/support/preopen-database-transport.test.mjs
+      - run: node --test tests/support/preopen-database-transport.test.mjs tests/support/preopen-reader-witness.test.mjs
       - run: pnpm install --frozen-lockfile
       - name: Real protected owner bridge splice on isolated PostgreSQL 17
         shell: bash
