@@ -8,6 +8,11 @@ on:
       - 'database/proposals/helpers/render-industry-fresh-original.mjs'
       - 'database/proposals/postwar-industry-production-source.sql'
       - 'tests/support/industry-fresh-original-review.test.mjs'
+      - 'database/proposals/helpers/industry-owner-boundary-review.mjs'
+      - 'database/proposals/helpers/industry-owner-transfer-review.mjs'
+      - 'tests/support/industry-owner-boundary-review.test.mjs'
+      - 'tests/support/industry-owner-transfer-review.test.mjs'
+      - 'tests/support/industry-fresh-owner-catalog-review.mjs'
       - 'tools/office-connection/postwar-schema-delta.mjs'
 permissions:
   contents: read
@@ -26,3 +31,20 @@ jobs:
         with:
           node-version: 24.20.0
       - run: node --test tests/support/industry-fresh-original-review.test.mjs
+
+  disposable-owner-catalog-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node --test tests/support/industry-owner-boundary-review.test.mjs tests/support/industry-owner-transfer-review.test.mjs
+      - run: node tests/support/industry-fresh-owner-catalog-review.mjs
