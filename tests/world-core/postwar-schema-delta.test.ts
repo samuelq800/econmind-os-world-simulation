@@ -22,6 +22,19 @@ const sha = (v: Buffer) => createHash('sha256').update(v).digest('hex');
 const EXCLUDED_CLOCK_PROPOSALS = Object.freeze([
   'isolated-world-clock.sql',
   'postwar-test-only-finite-clock-observation.sql',
+  'season1-runtime-clock-start.sql',
+  'season1-runtime-clock-continuous.sql',
+]);
+const PROTECTED_CONTINUOUS_CLOCK_PROPOSALS = Object.freeze([
+  'season1-runtime-clock-start.sql',
+  'season1-runtime-clock-continuous.sql',
+  'continuous-owner/industry-due-publication-link.sql',
+  'continuous-owner/industry-schedule-registration.sql',
+  'continuous-owner/preopen-bridge.sql',
+  'continuous-owner/registered-continuous-owner.sql',
+  'continuous-owner/registered-domain-coverage.sql',
+  'continuous-owner/registered-due-receipt.sql',
+  'continuous-owner/registered-host-attestation.sql',
 ]);
 const COMPANION_SEASON_PROPOSALS = Object.freeze([
   'season1-country-navigation-registration.sql',
@@ -43,6 +56,9 @@ const PROTECTED_CHUNKED_SOURCE_PROPOSALS = Object.freeze([
   'social-prefix-compact-source-bridge.sql',
 ]);
 const PROTECTED_CHUNKED_NESTED_PROPOSALS = Object.freeze([
+  'industry-chunked-opening/industry-compact-opening-custody.sql',
+  'industry-chunked-opening/industry-chunked-register-adapter.sql',
+  'industry-chunked-opening/industry-fresh-catalog-readback-review.sql',
   'chunked-source-consumer/inventory-index-reader.sql',
   'chunked-source-consumer/legacy-index-readers.sql',
   'chunked-source-consumer/legacy-publication-guard.sql',
@@ -463,6 +479,26 @@ describe('unapproved postwar schema delta package boundary', () => {
       expect(() =>
         createUnapprovedSchemaDeltaPlan(f.candidate, f.sources),
       ).toThrow('CHUNKED_OPENING_REQUIRES_PROTECTED_SOURCE_INSTALLER');
+    },
+  );
+  it.each(PROTECTED_CONTINUOUS_CLOCK_PROPOSALS)(
+    'refuses %s bytes and ordinary-path packaging of the protected continuous Clock family',
+    async (name) => {
+      const path = `database/proposals/${name}`;
+      const bytes = await readFile(new URL(`../../${path}`, import.meta.url));
+      expect(() => classifyDeltaTransaction(bytes)).toThrow(
+        'CLOCK_PROPOSAL_REQUIRES_PROTECTED_CONTINUOUS_INSTALLER',
+      );
+      const f = fixture('select 1;');
+      f.candidate.pins.proposals[0] = {
+        ...f.candidate.pins.proposals[0]!,
+        id: name.slice(0, -4),
+        path,
+      };
+      f.sources.set(path, Buffer.from('select 1;'));
+      expect(() =>
+        createUnapprovedSchemaDeltaPlan(f.candidate, f.sources),
+      ).toThrow('CLOCK_PROPOSAL_REQUIRES_PROTECTED_CONTINUOUS_INSTALLER');
     },
   );
   it.each([

@@ -18,6 +18,9 @@ const h0EnrollmentTemplateSha256 =
 const chunkedProtectedPath =
   /^database\/proposals\/chunked-opening-[a-z0-9-]+\.sql$/u;
 const chunkedProtectedAdditionalPaths = new Set([
+  'database/proposals/industry-chunked-opening/industry-compact-opening-custody.sql',
+  'database/proposals/industry-chunked-opening/industry-chunked-register-adapter.sql',
+  'database/proposals/industry-chunked-opening/industry-fresh-catalog-readback-review.sql',
   'database/proposals/central-bank-omo-chunked-opening-header.sql',
   'database/proposals/chunked-opening-office-projection-adapter.template.sql',
   'database/proposals/postwar-day-one-fx-chunked-source-proof.sql',
@@ -28,6 +31,10 @@ const chunkedProtectedAdditionalPaths = new Set([
   'database/proposals/chunked-source-consumer/legacy-publication-guard.sql',
 ]);
 const chunkedProtectedSourceSha256 = new Set([
+  '8b692226fdb7c2e288fe8d28b3eec4f3dc8a68acead5691c8e3dcb5f0db448e4',
+  '5f511eca7a40bd9b08fb5dd042220fc97738e94ebf7479b57084baa02642bfd9',
+  '1b5c81a10cb19bf50af1658ef1bf03215b6a928cbaecfceab6de83ac8e6a36e3',
+  'cf76bfd24b2a88c9a2a44aaa3b5a0fe3c4d31d1b9d33df25e50716d3a9074134',
   '35eee018869b85bd9308c6df84956578521c5ef637074562f162653928d7d3e0',
   'daf9ff3f6edb973e056dd54d9878c570e18b9564269cb750f23be4f47a729f2b',
   '672a083b3ecdfdf513bf98ea38e645304c0dbb578b59859bd111884c371a9f66',
@@ -41,6 +48,33 @@ const chunkedProtectedSourceSha256 = new Set([
   '4daf444b6f280eacccad0569a1a7e38e1c60ea91c4f269dac4d7cc12faf6b8df',
   'df8af432b87d3fccc40727123dd4db0332c663f24f88ee03b9156b7289f80132',
   '8992f7b93e9023c7af34c9a402c693222d4311d7be4e41d5b7f3109f6aacf5b7',
+]);
+
+// Season 1 start/continuous Clock is a separate protected family. It must
+// never appear in the ordinary, explicitly non-Clock schema packaging path,
+// including when the exact approved source bytes are mislabeled or moved.
+const protectedContinuousClockPaths = new Set([
+  'database/proposals/season1-runtime-clock-start.sql',
+  'database/proposals/season1-runtime-clock-continuous.sql',
+  'database/proposals/continuous-owner/industry-due-publication-link.sql',
+  'database/proposals/continuous-owner/industry-schedule-registration.sql',
+  'database/proposals/continuous-owner/preopen-bridge.sql',
+  'database/proposals/continuous-owner/registered-continuous-owner.sql',
+  'database/proposals/continuous-owner/registered-domain-coverage.sql',
+  'database/proposals/continuous-owner/registered-due-receipt.sql',
+  'database/proposals/continuous-owner/registered-host-attestation.sql',
+]);
+const protectedContinuousClockSourceSha256 = new Set([
+  '1805249e6a3abe0aa06849d2a5e02e3d121b890c4eeb3fc6d74eeac1003ac477',
+  'a7824c5932ba3001e7bb6b4682c628a943be273bcc8e74961a97d4a6c73279f6',
+  '2615bcd40c8435a8c4b03eb4a61ff58a5a925efca4da70b1bcfa5b1611034cd7',
+  '713b0154156fe09d7d02059b1043eadc08cda98e917e259b18b3ede1f014518d',
+  '24797efb935bb623a7a2f57b0b7ba6562f70b8008c63dd2bf979e0c69a7b5438',
+  '2acd0ac53399e3cf5eb274bad70e925e8461db0586d88e32316af1f76fa5d19d',
+  '31769743a9307448e937e546b8a27a34a4c3bbfd23138d721b531a62512d12c0',
+  '166bb277376403601b4f2589f3cf6e869aaa24bb40360ff4acfd51c53f06beb6',
+  '0769c5f4526612b49a39a5d9e5e850e9714b5c20c5180a2465f81c1a1a233015',
+  '84ad9ed72028e94e6a4dd6647fd96ff88c0efe329023f9d5d8f1a8e287f47335',
 ]);
 
 const forbidden =
@@ -66,6 +100,8 @@ export function classifyDeltaTransaction(bytes) {
     throw Error('VALID_UTF8_SQL_REQUIRED');
   if (sha(bytes) === h0EnrollmentTemplateSha256)
     throw Error('H0_ENROLLMENT_COMPANION_REQUIRES_PROTECTED_INSTALLER');
+  if (protectedContinuousClockSourceSha256.has(sha(bytes)))
+    throw Error('CLOCK_PROPOSAL_REQUIRES_PROTECTED_CONTINUOUS_INSTALLER');
   if (chunkedProtectedSourceSha256.has(sha(bytes)))
     throw Error('CHUNKED_OPENING_REQUIRES_PROTECTED_SOURCE_INSTALLER');
   const classified =
@@ -121,6 +157,8 @@ export function createUnapprovedSchemaDeltaPlan(candidate, sources) {
     functions = new Map(),
     chunks = [];
   for (const p of selected) {
+    if (protectedContinuousClockPaths.has(p.path))
+      throw Error('CLOCK_PROPOSAL_REQUIRES_PROTECTED_CONTINUOUS_INSTALLER');
     if (p.path === h0EnrollmentTemplatePath)
       throw Error('H0_ENROLLMENT_COMPANION_REQUIRES_PROTECTED_INSTALLER');
     if (

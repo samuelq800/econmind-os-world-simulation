@@ -5,6 +5,8 @@ import { parseWorldWriterLease, type WorldWriterLease } from '@econmind/core';
 import type { RegisteredResidentHost } from './registered-resident-entry.js';
 import type { RegisteredPreopenLease } from './registered-resident-consumer.js';
 
+import { samePreopenIdentity } from './registered-preopen-database-config.js';
+
 type Control = RegisteredResidentHost['control'];
 type Options = Pick<
   Control,
@@ -19,9 +21,10 @@ type Options = Pick<
   readonly fact: ClientConfig;
   readonly state: ClientConfig;
   readonly checkInMs: number;
+  readonly verifySessionAffinity?: boolean;
 };
 
-const identity = `select session_user::text as login, system_user as auth,
+const identity = `select session_user::text as login, current_user::text as effective_login, system_user as auth,
   (select oid::text from pg_roles where rolname = session_user) as login_oid,
   pg_backend_pid() as session_pid, pg_postmaster_start_time()::text as server_start,
   backend_start::text as backend_start, current_setting('transaction_read_only') as read_only
@@ -232,6 +235,14 @@ export async function connectPreopenPostgres(options: Options) {
           row.read_only !== (i === 0 ? 'off' : 'on')
         )
           throw Error('PREOPEN_DIRECT_SESSION_REQUIRED');
+        if (options.verifySessionAffinity) {
+          const second = await c.query(identity); // a separate autocommit transaction
+          if (
+            second.rowCount !== 1 ||
+            !samePreopenIdentity(row, second.rows[0], expected)
+          )
+            throw Error('PREOPEN_STABLE_BACKEND_IDENTITY_REQUIRED');
+        }
         return row as {
           login_oid: string;
           session_pid: number;
