@@ -1,0 +1,49 @@
+name: Continuous Social day-zero owner and exact stage link (review only)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/continuous-social-day-zero-owner-link-review.yml
+      - database/proposals/continuous-owner/social-match-day-zero-*-link-review.sql
+      - database/proposals/helpers/render-social-match-day-zero-publication-link-review.mjs
+      - tests/support/test-social-match-day-zero-owner-link-review.mjs
+      - apps/world-api/src/runtime/registered-continuous-resident-binding.ts
+      - tools/office-connection/postwar-schema-delta.mjs
+      - tests/world-core/postwar-schema-delta.test.ts
+permissions:
+  contents: read
+jobs:
+  exact-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Actual non-super source owner role, committed capture and stage mapping
+        run: node tests/support/test-social-match-day-zero-owner-link-review.mjs
+      - shell: bash
+        run: |
+          set -euo pipefail
+          container=econmind-social-owner-link-disposable
+          docker run --rm -d --name "$container" --network host -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres -e POSTGRES_PASSWORD=disposable-social-owner-link-fixture -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c cluster_name=econmind_social_owner_link_fixture -c listen_addresses=127.0.0.1 -p 55498
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55498 -U supabase_admin; then break; fi
+            sleep 1
+          done
+          ECONMIND_SOCIAL_OWNER_LINK_PG17=1 FIXTURE_PORT=55498 node tests/support/test-social-match-day-zero-owner-link-review.mjs
+      - run: pnpm exec vitest run tests/world-core/postwar-schema-delta.test.ts tests/world-core/continuous-social-day-zero-publisher-review.test.ts
+      - run: |
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api build
