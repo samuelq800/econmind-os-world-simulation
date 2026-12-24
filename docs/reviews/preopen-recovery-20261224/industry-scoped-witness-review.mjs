@@ -6,7 +6,7 @@ const sha = (s) => createHash('sha256').update(s).digest('hex');
 const q = (s) => "'" + s.replaceAll("'", "''") + "'";
 const guard = `declare effective name;begin
  effective:=case when current_setting('role')='none' then session_user else current_setting('role')::name end;
- if effective<>'postgres' or current_setting('transaction_read_only')<>'on' then
+ if session_user<>'postgres' or current_setting('role')<>'none' or effective<>'postgres' or current_setting('transaction_read_only')<>'on' then
   raise exception 'INDUSTRY_H0_WITNESS_RESTRICTED_READ_ONLY_ADMIN_REQUIRED' using errcode='42501';
  end if;`;
 const definitions = Object.freeze([

@@ -40,6 +40,8 @@ test('only source-exact guarded fixed-world witness; never privileged raw reader
     (x.witnessDdl.match(/revoke create on schema/g) || []).length,
     2,
   );
+  assert.equal((x.witnessDdl.match(/session_user<>'postgres'/g) || []).length, 2);
+  assert.equal((x.witnessDdl.match(/current_setting\('role'\)<>'none'/g) || []).length, 2);
   assert.match(x.postflight, /READ ONLY/);
   assert.match(x.postflight, /function_exact_count/);
   assert.match(x.postflight, /function_acl_count/);
