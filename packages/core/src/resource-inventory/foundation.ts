@@ -441,6 +441,9 @@ export function replayResourcePoolTransitions(input: {
   readonly initialState: ResourcePoolState;
   readonly transitions: readonly ResourcePoolTransition[];
 }): ResourcePoolReplayResult {
+  assertResourcePoolState(input.initialState);
+  if (!Array.isArray(input.transitions))
+    kernelInvalid('Resource transitions must be an array');
   let state = input.initialState;
   const records: ResourcePoolTransitionRecord[] = [];
   for (const transition of input.transitions) {
