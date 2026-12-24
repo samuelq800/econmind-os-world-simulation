@@ -215,6 +215,10 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     const read=async()=>[(await fact.query('select * from world_v2.read_preopen_epoch_fact($1)',[world])).rows[0],(await state.query('select * from world_v2.read_preopen_epoch_current($1)',[world])).rows[0]];
     const extend='select world_v2.extend_preopen_epoch_held($1,$2,$3,$4,$5,$6,$7,$8,$9)';
     const args=f=>[world,f.holder_id,f.registration_ref,f.revision,String(Number(f.ordinal)+1),f.acquired,f.renewed,f.expiry,f.fencing_token];
+    // Native approval whose host died before registration must not burn the fence.
+    const dead=(await writer.query('select pg_backend_pid() pid,pg_postmaster_start_time()::text started,backend_start::text backend,usesysid::text oid from pg_stat_activity where pid=pg_backend_pid()')).rows[0];
+    await admin.query(`insert into world_v2.preopen_epoch_ticket(world_id,registration_ref,holder_id,batch_id,admission_ref,capacity_binding_sha256,target_sha256,release_sha256,witness_sha256,instance_sha256,login_oid,session_pid,server_start,backend_start,revision,ttl_ms,valid_from,valid_until,authority_epoch,native_run_id,authority_sha256,authority_until) values($1,'TEST_EXPIRED_REG_1','TEST_DEAD_HOLDER',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,7,3000,clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute',1,8001,$13,clock_timestamp()+interval '1 hour')`,[world,batch,admission,cap,t,hex,witness,hex,dead.oid,dead.pid,dead.started,dead.backend,'d'.repeat(64)]);
+    await assert.rejects(release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_EXPIRED_REG_1']));
     await issue(writer,1);
     await assert.rejects(writer.query('select * from world_v2.preopen_epoch_ticket'),{code:'42501'});
     await release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_1']);
@@ -239,8 +243,8 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await writer2.query(extend,args(f2));
     const [final]=await read();assert.equal(final.fencing_token,'2');assert.equal(final.ordinal,'2');
     await assert.rejects(admin.query('select count(*) from world_v2.preopen_epoch_registration'),{code:'42501'});
-    const counts=(await superuser.query('select (select count(*)::int from world_v2.preopen_epoch_registration) registrations,(select count(*)::int from world_v2.preopen_epoch_lease_fact) facts,(select count(*)::int from world_v2.preopen_ticket) old_permits,(select world_version::int from world_v2.world_head) world_version,(select event_sequence::int from world_v2.world_head) event_sequence')).rows[0];
-    assert.deepEqual(counts,{registrations:2,facts:4,old_permits:0,world_version:0,event_sequence:0});
+    const counts=(await superuser.query('select (select count(*)::int from world_v2.preopen_epoch_registration) registrations,(select count(*)::int from world_v2.preopen_epoch_lease_fact) facts,(select count(*)::int from world_v2.preopen_epoch_ticket) permits,(select count(*)::int from world_v2.preopen_ticket) old_permits,(select world_version::int from world_v2.world_head) world_version,(select event_sequence::int from world_v2.world_head) event_sequence')).rows[0];
+    assert.deepEqual(counts,{registrations:2,facts:4,permits:3,old_permits:0,world_version:0,event_sequence:0});
     console.log('EXACT_SOURCE_TWO_EPOCH_PASS',JSON.stringify(counts));
   } finally { await Promise.allSettled(all.map(x=>x.end())); }
 })().catch(e=>{console.error(e.message,e.code,e.where,e.position);process.exitCode=1;});

@@ -89,15 +89,15 @@ create table world_v2.preopen_epoch_ticket (
  native_run_id bigint unique not null check(native_run_id>0),
  authority_sha256 text unique not null check(authority_sha256 ~ '^[a-f0-9]{64}$'),
  authority_until timestamptz not null,
- primary key(world_id,authority_epoch), unique(registration_ref),
+ primary key(world_id,authority_epoch,registration_ref), unique(registration_ref),
  check(isfinite(authority_until) and authority_until>=valid_until and authority_until<=valid_from+interval '24 hours'),
  check(valid_until<=valid_from+interval '5 minutes')
 );
 revoke all on world_v2.preopen_epoch_ticket from public;
-grant select,references(world_id,authority_epoch) on world_v2.preopen_epoch_ticket to world_v2_preopen_epoch_owner;
+grant select,references(world_id,authority_epoch,registration_ref) on world_v2.preopen_epoch_ticket to world_v2_preopen_epoch_owner;
 create trigger preopen_epoch_ticket_immutable before update or delete or truncate on world_v2.preopen_epoch_ticket
  for each statement execute function world_v2.reject_authoritative_history_mutation();
-create function world_v2.preopen_epoch_scope_current(p_world text,p_epoch bigint,p_verify_rows boolean)
+create function world_v2.preopen_epoch_scope_current(p_world text,p_epoch bigint,p_ref text,p_verify_rows boolean)
 returns boolean language plpgsql security definer
 set search_path = pg_catalog, pg_temp set row_security = off as $$
 declare
@@ -105,7 +105,7 @@ declare
   source_row world_v2.opening_seed_simulation_source;
   matches boolean;
 begin
-  select * into strict t from world_v2.preopen_epoch_ticket where world_id = p_world and authority_epoch=p_epoch;
+  select * into strict t from world_v2.preopen_epoch_ticket where world_id = p_world and authority_epoch=p_epoch and registration_ref=p_ref;
   if exists (select from world_v2.preopen_ticket where world_id=p_world) or pg_is_in_recovery() or t.server_start <> pg_postmaster_start_time()
     or not exists (select from pg_stat_activity where pid = t.session_pid
       and backend_start = t.backend_start and datname = current_database()
@@ -146,8 +146,8 @@ begin
   end if;
   return true;
 end $$;
-revoke all on function world_v2.preopen_epoch_scope_current(text,bigint,boolean) from public;
-grant execute on function world_v2.preopen_epoch_scope_current(text,bigint,boolean) to world_v2_preopen_epoch_owner;
+revoke all on function world_v2.preopen_epoch_scope_current(text,bigint,text,boolean) from public;
+grant execute on function world_v2.preopen_epoch_scope_current(text,bigint,text,boolean) to world_v2_preopen_epoch_owner;
 
 
 set local role world_v2_preopen_epoch_owner;
@@ -155,7 +155,7 @@ create table world_v2.preopen_epoch_registration (
  world_id text not null, authority_epoch bigint not null, registration_ref text unique not null,
  binding bytea not null check(octet_length(binding)=32), native_run_id bigint unique not null,
  primary key(world_id,authority_epoch), unique(world_id,authority_epoch,registration_ref,binding),
- foreign key(world_id,authority_epoch) references world_v2.preopen_epoch_ticket(world_id,authority_epoch)
+ foreign key(world_id,authority_epoch,registration_ref) references world_v2.preopen_epoch_ticket(world_id,authority_epoch,registration_ref)
 );
 create table world_v2.preopen_epoch_revocation (
  world_id text not null, authority_epoch bigint not null, revoked_at timestamptz not null,
@@ -203,7 +203,7 @@ begin
   if world_v2.preopen_admission_scope(t.world_id,t.admission_ref,p_lock) is not true
     or world_v2.preopen_capacity_scope(t.world_id,t.admission_ref,t.capacity_binding_sha256,p_lock) is not true
   then return false; end if;
-  return world_v2.preopen_epoch_scope_current(t.world_id,t.authority_epoch,p_verify);
+  return world_v2.preopen_epoch_scope_current(t.world_id,t.authority_epoch,t.registration_ref,p_verify);
 end $$;
 
 create function world_v2.register_preopen_epoch(p_world text,p_ref text)
@@ -220,7 +220,7 @@ begin
    if t.authority_epoch<>1 or l.world_id is not null then raise exception 'PREOPEN_EPOCH_UNRECOGNIZED_LINEAGE'; end if;
  else
    select * into strict prior from world_v2.preopen_epoch_lease_fact where world_id=p_world and authority_epoch=r.authority_epoch order by ordinal desc limit 1;
-   select * into strict p from world_v2.preopen_epoch_ticket where world_id=p_world and authority_epoch=r.authority_epoch;
+   select * into strict p from world_v2.preopen_epoch_ticket where world_id=p_world and authority_epoch=r.authority_epoch and registration_ref=r.registration_ref;
    if (t.authority_epoch=r.authority_epoch+1 and l.fencing_token=r.authority_epoch and l.holder_id=prior.holder_id
        and (l.acquired_at_real,l.renewed_at_real,l.lease_expires_at_real)=(prior.acquired_at_real,prior.renewed_at_real,prior.lease_expires_at_real)
        and r.binding=sha256(convert_to(to_jsonb(p)::text,'UTF8')) and prior.binding=r.binding
@@ -231,7 +231,7 @@ begin
  if (h.world_version=0 and h.event_sequence=0 and world_v2.preopen_epoch_authority_current(t,true,true)) is not true then raise exception 'PREOPEN_EPOCH_OPENING_REQUIRED'; end if;
  observed:=date_trunc('milliseconds',clock_timestamp()); deadline:=observed+t.ttl_ms*interval '1 millisecond';
  if (observed>=t.valid_from and observed<t.valid_until and deadline<=t.authority_until and
-     (l.world_id is null or l.lease_expires_at_real<=observed)) is not true then raise exception 'PREOPEN_EPOCH_WINDOW_OR_PRIOR_ACTIVE'; end if;
+     not exists(select from world_v2.preopen_epoch_ticket other where other.world_id=p_world and other.authority_epoch=t.authority_epoch and other.registration_ref<>t.registration_ref and other.valid_from<=observed and other.valid_until>observed) and (l.world_id is null or l.lease_expires_at_real<=observed)) is not true then raise exception 'PREOPEN_EPOCH_WINDOW_OR_PRIOR_ACTIVE'; end if;
  digest:=sha256(convert_to(to_jsonb(t)::text,'UTF8'));
  select * into strict result from world_v2.acquire_world_writer_lease(p_world,t.holder_id,observed,t.ttl_ms);
  if (result.fencing_token=t.authority_epoch and result.acquisition_kind in ('ACQUIRED','TAKEN_OVER')
@@ -260,7 +260,7 @@ begin
  perform world_v2.preopen_epoch_login('world_v2_preopen_writer');
  perform pg_advisory_xact_lock(hashtextextended('econmind.preopen.epoch:'||p_world,0));
  select * into strict r from world_v2.preopen_epoch_registration where world_id=p_world order by authority_epoch desc limit 1;
- select * into strict t from world_v2.preopen_epoch_ticket where world_id=p_world and authority_epoch=r.authority_epoch;
+ select * into strict t from world_v2.preopen_epoch_ticket where world_id=p_world and authority_epoch=r.authority_epoch and registration_ref=r.registration_ref;
  if (r.authority_epoch=p_epoch and r.registration_ref=p_registration and t.registration_ref=p_registration
   and t.holder_id=p_holder and t.revision=p_revision and t.login_oid=(select oid from pg_roles where rolname=session_user)
   and t.session_pid=pg_backend_pid() and t.server_start=pg_postmaster_start_time()
@@ -308,7 +308,7 @@ begin
  or world_v2.preopen_epoch_authority_current(t,false,false) is not true,
  world_v2.preopen_epoch_time(date_trunc('milliseconds',clock_timestamp())),
  l.holder_id,l.fencing_token::text,world_v2.preopen_epoch_time(l.acquired_at_real),world_v2.preopen_epoch_time(l.renewed_at_real),world_v2.preopen_epoch_time(l.lease_expires_at_real)
- from world_v2.preopen_epoch_registration r join world_v2.preopen_epoch_ticket t using(world_id,authority_epoch)
+ from world_v2.preopen_epoch_registration r join world_v2.preopen_epoch_ticket t using(world_id,authority_epoch,registration_ref)
  join world_v2.world_writer_lease l using(world_id) join world_v2.world_head h using(world_id)
  where r.world_id=p_world order by r.authority_epoch desc limit 1;
 end $$;
