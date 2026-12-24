@@ -1,8 +1,8 @@
-import { assertWorldDecimalResult } from '../numeric/world-decimal.js';
+import { assertWorldDecimalResult } from "../numeric/world-decimal.js";
 import {
   canonicalHashInput,
   canonicalSerialize,
-} from '../serialization/canonical.js';
+} from "../serialization/canonical.js";
 
 import {
   foundationFactBinding,
@@ -11,7 +11,7 @@ import {
   type FoundationFactBinding,
   type FoundationSnapshotBinding,
   type FoundationTraceRequest,
-} from './foundation-provenance.js';
+} from "./foundation-provenance.js";
 import {
   kernelInvalid,
   money,
@@ -20,10 +20,10 @@ import {
   type ExactMoney,
   type ExactQuantity,
   type WorldDecimalValue,
-} from './common.js';
+} from "./common.js";
 
 /** Preparation only: V23.1 cannot own a product GDP state before its gates. */
-export const NATIONAL_ACCOUNTS_PRODUCTION_STATUS = 'PREPARATION_ONLY' as const;
+export const NATIONAL_ACCOUNTS_PRODUCTION_STATUS = "PREPARATION_ONLY" as const;
 
 export interface NationalAccountsBasis {
   readonly countryRef: string;
@@ -35,7 +35,7 @@ export interface NationalAccountsBasis {
 }
 
 export interface PeriodCompletenessStatement {
-  readonly kind: 'PERIOD_SOURCES_COMPLETE';
+  readonly kind: "PERIOD_SOURCES_COMPLETE";
   readonly basis: NationalAccountsBasis;
   readonly closureReceiptRef: string;
   readonly sectorFactRefs: readonly string[];
@@ -44,7 +44,7 @@ export interface PeriodCompletenessStatement {
 }
 
 export interface SectorProductionStatement {
-  readonly kind: 'SETTLED_REAL_PRODUCTION';
+  readonly kind: "SETTLED_REAL_PRODUCTION";
   readonly basis: NationalAccountsBasis;
   readonly sectorRef: string;
   readonly grossOutputValue: ExactMoney;
@@ -54,7 +54,7 @@ export interface SectorProductionStatement {
 }
 
 export interface ProductFiscalStatement {
-  readonly kind: 'SETTLED_PRODUCT_TAX' | 'SETTLED_PRODUCT_SUBSIDY';
+  readonly kind: "SETTLED_PRODUCT_TAX" | "SETTLED_PRODUCT_SUBSIDY";
   readonly basis: NationalAccountsBasis;
   readonly amount: ExactMoney;
   readonly receiptRef: string;
@@ -77,7 +77,7 @@ export interface ProductFiscalLine {
 }
 
 export interface NationalAccountsProductionProof {
-  readonly module: 'V23_1_PRODUCTION_GDP';
+  readonly module: "V23_1_PRODUCTION_GDP";
   readonly traceRef: string;
   readonly calculationVersion: string;
   readonly snapshot: FoundationSnapshotBinding;
@@ -111,23 +111,23 @@ export interface NationalAccountsProductionResult {
   readonly proof: NationalAccountsProductionProof;
 }
 
-export type ExpenditureCategory = 'C' | 'I' | 'G' | 'X' | 'M';
+export type ExpenditureCategory = "C" | "I" | "G" | "X" | "M";
 
 export interface ExpenditureComponent {
   readonly category: ExpenditureCategory;
   readonly amount: ExactMoney;
   readonly receiptRef: string;
-  readonly realization: 'FINAL_USE_SETTLED' | 'DELIVERED_OWNERSHIP_TRANSFER';
+  readonly realization: "FINAL_USE_SETTLED" | "DELIVERED_OWNERSHIP_TRANSFER";
 }
 
 export interface ExpenditureStatement {
-  readonly kind: 'SETTLED_EXPENDITURE_RECONCILIATION';
+  readonly kind: "SETTLED_EXPENDITURE_RECONCILIATION";
   readonly basis: NationalAccountsBasis;
   readonly components: readonly ExpenditureComponent[];
 }
 
 export interface NationalAccountsReconciliationResult {
-  readonly status: 'RECONCILED';
+  readonly status: "RECONCILED";
   readonly basis: NationalAccountsBasis;
   readonly productionGdp: ExactMoney;
   readonly expenditureGdp: ExactMoney;
@@ -138,7 +138,7 @@ export interface NationalAccountsReconciliationResult {
 }
 
 export class NationalAccountsReconciliationError extends Error {
-  readonly code = 'NATIONAL_ACCOUNTS_RECONCILIATION_ERROR';
+  readonly code = "NATIONAL_ACCOUNTS_RECONCILIATION_ERROR";
   constructor(
     readonly productionGdp: ExactMoney,
     readonly expenditureGdp: ExactMoney,
@@ -147,48 +147,48 @@ export class NationalAccountsReconciliationError extends Error {
     super(
       `Production GDP ${productionGdp.amount} ${productionGdp.currency} differs from expenditure GDP ${expenditureGdp.amount} ${expenditureGdp.currency} by ${difference.amount}; neither value was overwritten or averaged`,
     );
-    this.name = 'NationalAccountsReconciliationError';
+    this.name = "NationalAccountsReconciliationError";
   }
 }
 
 const STABLE_REFERENCE = /^[A-Za-z][A-Za-z0-9._:-]{0,127}$/u;
-const CATEGORIES: readonly ExpenditureCategory[] = ['C', 'I', 'G', 'X', 'M'];
+const CATEGORIES: readonly ExpenditureCategory[] = ["C", "I", "G", "X", "M"];
 
 function reference(value: string, label: string): string {
-  if (!STABLE_REFERENCE.test(value))
+  if (typeof value !== "string" || !STABLE_REFERENCE.test(value))
     kernelInvalid(`${label} must be a stable reference`);
   return value;
 }
 
 function tick(value: ExactQuantity, label: string): WorldDecimalValue {
-  const amount = nonNegativeQuantity(value, 'sim_millisecond', label).amount;
+  const amount = nonNegativeQuantity(value, "sim_millisecond", label).amount;
   if (!amount.isInteger())
     kernelInvalid(`${label} must be an integer simulation tick`);
   return amount;
 }
 
 function checkedBasis(value: NationalAccountsBasis): NationalAccountsBasis {
-  const start = tick(value.startInclusive, 'period start');
-  const end = tick(value.endExclusive, 'period end');
+  const start = tick(value.startInclusive, "period start");
+  const end = tick(value.endExclusive, "period end");
   if (!end.greaterThan(start))
-    kernelInvalid('National accounts period must be non-empty');
+    kernelInvalid("National accounts period must be non-empty");
   if (!/^[A-Z]{3}$/u.test(value.currency))
-    kernelInvalid('National accounts currency must be canonical');
+    kernelInvalid("National accounts currency must be canonical");
   return Object.freeze({
-    countryRef: reference(value.countryRef, 'countryRef'),
-    periodRef: reference(value.periodRef, 'periodRef'),
+    countryRef: reference(value.countryRef, "countryRef"),
+    periodRef: reference(value.periodRef, "periodRef"),
     startInclusive: Object.freeze({
       amount: start.toFixed(),
-      unit: 'sim_millisecond',
+      unit: "sim_millisecond",
     }),
     endExclusive: Object.freeze({
       amount: end.toFixed(),
-      unit: 'sim_millisecond',
+      unit: "sim_millisecond",
     }),
     currency: value.currency,
     accountingVersionRef: reference(
       value.accountingVersionRef,
-      'accountingVersionRef',
+      "accountingVersionRef",
     ),
   });
 }
@@ -270,46 +270,46 @@ export function prepareProductionGdp(
   const closure = foundationFactPayload(
     input.trace,
     input.completenessFact,
-    'period completeness',
+    "period completeness",
   );
-  if (closure.kind !== 'PERIOD_SOURCES_COMPLETE')
-    kernelInvalid('A complete period source statement is required');
+  if (closure.kind !== "PERIOD_SOURCES_COMPLETE")
+    kernelInvalid("A complete period source statement is required");
   const basis = checkedBasis(closure.basis);
   if (
-    tick(basis.endExclusive, 'period end').greaterThan(
-      tick(input.trace.snapshotAt, 'snapshot tick'),
+    tick(basis.endExclusive, "period end").greaterThan(
+      tick(input.trace.snapshotAt, "snapshot tick"),
     )
   )
     kernelInvalid(
-      'National accounts period cannot end after the source snapshot',
+      "National accounts period cannot end after the source snapshot",
     );
   if (input.sectorFacts.length === 0)
     kernelInvalid(
-      'Production GDP needs a non-empty declared sector source set',
+      "Production GDP needs a non-empty declared sector source set",
     );
   declarationMatches(
     closure.sectorFactRefs,
-    factRefs(input.sectorFacts, 'sector fact'),
-    'sector declaration',
+    factRefs(input.sectorFacts, "sector fact"),
+    "sector declaration",
   );
   declarationMatches(
     closure.productTaxFactRefs,
-    factRefs(input.productTaxFacts, 'tax fact'),
-    'tax declaration',
+    factRefs(input.productTaxFacts, "tax fact"),
+    "tax declaration",
   );
   declarationMatches(
     closure.productSubsidyFactRefs,
-    factRefs(input.productSubsidyFacts, 'subsidy fact'),
-    'subsidy declaration',
+    factRefs(input.productSubsidyFacts, "subsidy fact"),
+    "subsidy declaration",
   );
   declarationMatches(
     input.completenessFact.predecessorFactRefs,
     [
-      ...factRefs(input.sectorFacts, 'sector fact'),
-      ...factRefs(input.productTaxFacts, 'tax fact'),
-      ...factRefs(input.productSubsidyFacts, 'subsidy fact'),
+      ...factRefs(input.sectorFacts, "sector fact"),
+      ...factRefs(input.productTaxFacts, "tax fact"),
+      ...factRefs(input.productSubsidyFacts, "subsidy fact"),
     ].sort(),
-    'closure predecessors',
+    "closure predecessors",
   );
   const facts: readonly FoundationFact<unknown>[] = [
     input.completenessFact,
@@ -323,8 +323,8 @@ export function prepareProductionGdp(
     ),
   );
   if (new Set(bindings.map((fact) => fact.factRef)).size !== bindings.length)
-    kernelInvalid('Production facts overlap across source classes');
-  reference(closure.closureReceiptRef, 'closure receipt');
+    kernelInvalid("Production facts overlap across source classes");
+  reference(closure.closureReceiptRef, "closure receipt");
   const grossReceipts = new Set<string>();
   const intermediateReceipts = new Set<string>();
   const taxReceipts = new Set<string>();
@@ -334,25 +334,25 @@ export function prepareProductionGdp(
       const payload = foundationFactPayload(
         input.trace,
         fact,
-        'sector production',
+        "sector production",
       );
-      if (payload.kind !== 'SETTLED_REAL_PRODUCTION')
+      if (payload.kind !== "SETTLED_REAL_PRODUCTION")
         kernelInvalid(
-          'Only settled real production can enter sector value added',
+          "Only settled real production can enter sector value added",
         );
-      sameBasis(basis, payload.basis, 'sector production');
+      sameBasis(basis, payload.basis, "sector production");
       const gross = nonNegativeMoney(
         payload.grossOutputValue,
         basis.currency,
-        'gross output',
+        "gross output",
       );
       const intermediate = nonNegativeMoney(
         payload.intermediateConsumptionValue,
         basis.currency,
-        'intermediate consumption',
+        "intermediate consumption",
       );
       return Object.freeze({
-        sectorRef: reference(payload.sectorRef, 'sectorRef'),
+        sectorRef: reference(payload.sectorRef, "sectorRef"),
         grossOutputValue: renderMoney(gross, basis.currency),
         intermediateConsumptionValue: renderMoney(intermediate, basis.currency),
         valueAdded: renderMoney(
@@ -363,21 +363,21 @@ export function prepareProductionGdp(
         grossOutputReceiptRef: uniqueReceipt(
           payload.grossOutputReceiptRef,
           grossReceipts,
-          'gross output receipt',
+          "gross output receipt",
         ),
         intermediateConsumptionReceiptRef: uniqueReceipt(
           payload.intermediateConsumptionReceiptRef,
           intermediateReceipts,
-          'intermediate consumption receipt',
+          "intermediate consumption receipt",
         ),
       });
     })
     .sort((left, right) => left.sectorRef.localeCompare(right.sectorRef));
   if (new Set(sectors.map((row) => row.sectorRef)).size !== sectors.length)
-    kernelInvalid('Sector value added must have one row per sector');
+    kernelInvalid("Sector value added must have one row per sector");
   const fiscal = (
     factsToCheck: readonly FoundationFact<ProductFiscalStatement>[],
-    expected: ProductFiscalStatement['kind'],
+    expected: ProductFiscalStatement["kind"],
     usedReceipts: Set<string>,
   ): readonly ProductFiscalLine[] =>
     Object.freeze(
@@ -398,22 +398,22 @@ export function prepareProductionGdp(
     );
   const taxes = fiscal(
     input.productTaxFacts,
-    'SETTLED_PRODUCT_TAX',
+    "SETTLED_PRODUCT_TAX",
     taxReceipts,
   );
   const subsidies = fiscal(
     input.productSubsidyFacts,
-    'SETTLED_PRODUCT_SUBSIDY',
+    "SETTLED_PRODUCT_SUBSIDY",
     subsidyReceipts,
   );
   const sum = (amounts: readonly ExactMoney[]): WorldDecimalValue =>
     amounts.reduce(
       (total, item) =>
-        assertWorldDecimalResult(total.plus(money(item, 'sum').amount)),
+        assertWorldDecimalResult(total.plus(money(item, "sum").amount)),
       nonNegativeMoney(
-        { amount: '0', currency: basis.currency },
+        { amount: "0", currency: basis.currency },
         basis.currency,
-        'zero',
+        "zero",
       ),
     );
   const valueAddedTotal = sum(sectors.map((row) => row.valueAdded));
@@ -435,11 +435,11 @@ export function prepareProductionGdp(
     ),
   });
   const proofBody = Object.freeze({
-    module: 'V23_1_PRODUCTION_GDP' as const,
-    traceRef: reference(input.trace.traceRef, 'traceRef'),
+    module: "V23_1_PRODUCTION_GDP" as const,
+    traceRef: reference(input.trace.traceRef, "traceRef"),
     calculationVersion: reference(
       input.trace.calculationVersion,
-      'calculationVersion',
+      "calculationVersion",
     ),
     snapshot: bindings[0]!.snapshot,
     snapshotAt: bindings[0]!.observedAt,
@@ -465,7 +465,7 @@ export function assertProductionGdpReplay(
   const actual = prepareProductionGdp(input).proof;
   if (canonicalSerialize(actual) !== canonicalSerialize(expected))
     kernelInvalid(
-      'Production GDP replay evidence does not match supplied facts',
+      "Production GDP replay evidence does not match supplied facts",
     );
 }
 
@@ -479,38 +479,38 @@ export function compareExpenditureGdp(
   const expenditure = foundationFactPayload(
     input.trace,
     input.expenditureFact,
-    'expenditure',
+    "expenditure",
   );
-  if (expenditure.kind !== 'SETTLED_EXPENDITURE_RECONCILIATION')
+  if (expenditure.kind !== "SETTLED_EXPENDITURE_RECONCILIATION")
     kernelInvalid(
-      'Expenditure reconciliation requires settled aggregate evidence',
+      "Expenditure reconciliation requires settled aggregate evidence",
     );
-  sameBasis(production.basis, expenditure.basis, 'expenditure');
+  sameBasis(production.basis, expenditure.basis, "expenditure");
   const binding = foundationFactBinding(
     input.trace,
     input.expenditureFact,
-    'expenditure',
+    "expenditure",
   );
   if (
     production.proof.inputFacts.some((fact) => fact.factRef === binding.factRef)
   )
-    kernelInvalid('Expenditure fact must differ from production facts');
+    kernelInvalid("Expenditure fact must differ from production facts");
   if (expenditure.components.length !== CATEGORIES.length)
-    kernelInvalid('Expenditure reconciliation requires C, I, G, X and M');
+    kernelInvalid("Expenditure reconciliation requires C, I, G, X and M");
   const components = new Map<ExpenditureCategory, WorldDecimalValue>();
   for (const component of expenditure.components) {
     if (
       !CATEGORIES.includes(component.category) ||
       components.has(component.category)
     )
-      kernelInvalid('Expenditure categories must each appear exactly once');
+      kernelInvalid("Expenditure categories must each appear exactly once");
     const expectedRealization =
-      component.category === 'X' || component.category === 'M'
-        ? 'DELIVERED_OWNERSHIP_TRANSFER'
-        : 'FINAL_USE_SETTLED';
+      component.category === "X" || component.category === "M"
+        ? "DELIVERED_OWNERSHIP_TRANSFER"
+        : "FINAL_USE_SETTLED";
     if (component.realization !== expectedRealization)
       kernelInvalid(
-        'Expenditure flow has not reached the required final-use or delivery boundary',
+        "Expenditure flow has not reached the required final-use or delivery boundary",
       );
     components.set(
       component.category,
@@ -520,33 +520,33 @@ export function compareExpenditureGdp(
         component.category,
       ),
     );
-    reference(component.receiptRef, 'expenditure receipt');
+    reference(component.receiptRef, "expenditure receipt");
   }
   if (CATEGORIES.some((category) => !components.has(category)))
-    kernelInvalid('Expenditure reconciliation has a missing category');
+    kernelInvalid("Expenditure reconciliation has a missing category");
   const amount = assertWorldDecimalResult(
     components
-      .get('C')!
-      .plus(components.get('I')!)
-      .plus(components.get('G')!)
-      .plus(components.get('X')!)
-      .minus(components.get('M')!),
+      .get("C")!
+      .plus(components.get("I")!)
+      .plus(components.get("G")!)
+      .plus(components.get("X")!)
+      .minus(components.get("M")!),
   );
   const expenditureGdp = renderMoney(amount, production.basis.currency);
   const difference = renderMoney(
     assertWorldDecimalResult(
-      money(production.productionGdp, 'production GDP').amount.minus(amount),
+      money(production.productionGdp, "production GDP").amount.minus(amount),
     ),
     production.basis.currency,
   );
-  if (!money(difference, 'GDP difference').amount.isZero())
+  if (!money(difference, "GDP difference").amount.isZero())
     throw new NationalAccountsReconciliationError(
       production.productionGdp,
       expenditureGdp,
       difference,
     );
   const body = Object.freeze({
-    status: 'RECONCILED' as const,
+    status: "RECONCILED" as const,
     basis: production.basis,
     productionGdp: production.productionGdp,
     expenditureGdp,
