@@ -41,6 +41,28 @@ export function boundedOfficeRecoveryBindingQuery(
     : OFFICE_COMMAND_CURRENT_BINDING_QUERY;
 }
 
+// A committed transition can advance both counters between verified reads.
+// Never return data from different heads or turn an authorization change into
+// a transient error. Only a strictly forward pair permits another read.
+function advanced(
+  previous: { readonly worldVersion: string; readonly eventSequence: string },
+  worldVersion: string | undefined,
+  eventSequence: string | undefined,
+): boolean {
+  const counter = (s: unknown): s is string =>
+    typeof s === 'string' &&
+    /^(?:0|[1-9][0-9]{0,18})$/u.test(s) &&
+    BigInt(s) <= 9223372036854775807n;
+  return (
+    counter(previous.worldVersion) &&
+    counter(previous.eventSequence) &&
+    counter(worldVersion) &&
+    counter(eventSequence) &&
+    BigInt(worldVersion) > BigInt(previous.worldVersion) &&
+    BigInt(eventSequence) > BigInt(previous.eventSequence)
+  );
+}
+
 export function createBoundedOfficeCommandRecoveryService(
   config: AuthenticatedOfficeCommandServiceConfig | null = null,
 ) {
@@ -159,11 +181,20 @@ export function createBoundedOfficeCommandRecoveryService(
               actual.admission_ref !== before.seed.admissionRef ||
               actual.seed_fingerprint !== before.seed.contentHash ||
               actual.seed_id !== before.seed.seedRef ||
-              actual.model_version !== before.identity.modelVersion ||
+              actual.model_version !== before.identity.modelVersion
+            )
+              return { status: 'DENIED' as const };
+            if (
               actual.world_version !== before.readback.worldVersion ||
               actual.event_sequence !== before.readback.eventSequence
             )
-              return { status: 'DENIED' as const };
+              return advanced(
+                before.readback,
+                actual.world_version,
+                actual.event_sequence,
+              )
+                ? { status: 'HEAD_MOVED' as const }
+                : { status: 'DENIED' as const };
             return {
               status: 'READ' as const,
               state: await readManualRecoveryFrom(
@@ -177,10 +208,22 @@ export function createBoundedOfficeCommandRecoveryService(
         );
         if (result?.status === 'DENIED')
           return fail(403, 'CURRENT_BINDING_CHANGED');
-        if (!result) return fail(503, 'UPSTREAM_UNAVAILABLE', true);
+        if (!result || result.status === 'HEAD_MOVED')
+          return fail(503, 'UPSTREAM_UNAVAILABLE', true);
         const after = await binding.resolve(selector);
-        if (!after || canonicalSerialize(before) !== canonicalSerialize(after))
+        if (!after) return fail(403, 'CURRENT_BINDING_CHANGED');
+        if (canonicalSerialize(before) !== canonicalSerialize(after)) {
+          const { worldVersion, eventSequence } = after.readback;
+          if (
+            advanced(before.readback, worldVersion, eventSequence) &&
+            canonicalSerialize({
+              ...before,
+              readback: { ...before.readback, worldVersion, eventSequence },
+            }) === canonicalSerialize(after)
+          )
+            return fail(503, 'UPSTREAM_UNAVAILABLE', true);
           return fail(403, 'CURRENT_BINDING_CHANGED');
+        }
         return result.state
           ? {
               httpStatus: 200,
