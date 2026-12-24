@@ -182,6 +182,97 @@ export function parseRegisteredNodeConfiguration(
   });
 }
 
+/** PREOPEN does not consume source/intake/worker/actor or install choices.
+ * Keep its read-only resident contract separate from full runtime authority.
+ * Legacy fully bound configurations remain accepted by the same old parser;
+ * only the explicitly selected PREOPEN resident action can use the new schema.
+ */
+export type RegisteredPreopenResidentConfiguration = Readonly<
+  Pick<
+    RegisteredNodeConfiguration,
+    | 'environment'
+    | 'workerId'
+    | 'executionRegistrationRef'
+    | 'port'
+    | 'seedPath'
+    | 'seedFileSha256'
+    | 'beneficialRent'
+    | 'read'
+  > & {
+    schemaVersion:
+      'registered-postwar-node-v1' | 'registered-preopen-resident-v1';
+  }
+>;
+
+export function parseRegisteredPreopenResidentConfiguration(
+  text: string,
+): RegisteredPreopenResidentConfiguration {
+  if (Buffer.byteLength(text) > 65536)
+    throw Error('NODE_CONFIGURATION_TOO_LARGE');
+  const c = JSON.parse(text) as RegisteredPreopenResidentConfiguration;
+  if (c?.schemaVersion === 'registered-postwar-node-v1')
+    return parseRegisteredNodeConfiguration(text);
+  if (
+    !c ||
+    typeof c !== 'object' ||
+    Array.isArray(c) ||
+    !exactKeys(c, [
+      'schemaVersion',
+      'environment',
+      'workerId',
+      'executionRegistrationRef',
+      'port',
+      'seedPath',
+      'seedFileSha256',
+      'read',
+      ...(Object.hasOwn(c, 'beneficialRent') ? ['beneficialRent'] : []),
+    ]) ||
+    c.schemaVersion !== 'registered-preopen-resident-v1' ||
+    !['staging', 'production'].includes(c.environment) ||
+    !ref(c.workerId) ||
+    !ref(c.executionRegistrationRef) ||
+    !Number.isSafeInteger(c.port) ||
+    c.port < 1024 ||
+    c.port > 65535 ||
+    !artifactPath(c.seedPath) ||
+    !hash(c.seedFileSha256) ||
+    !c.read ||
+    typeof c.read !== 'object' ||
+    !exactKeys(c.read, [
+      'modelVersion',
+      'readerRole',
+      'authorizationPublisherRole',
+      'endpointPins',
+      'admittedWorldPins',
+      'auth',
+      'routeOptions',
+    ]) ||
+    !role(c.read.readerRole) ||
+    !role(c.read.authorizationPublisherRole) ||
+    c.read.readerRole === c.read.authorizationPublisherRole ||
+    !c.read.auth ||
+    !exactKeys(c.read.auth, [
+      'projectRef',
+      'expectedIssuer',
+      'jwksUrl',
+      'audience',
+    ]) ||
+    !snapshotServerMetadata(c.read)
+  )
+    throw Error('PREOPEN_EXACT_RESIDENT_CONFIGURATION_REQUIRED');
+  return Object.freeze({
+    ...c,
+    ...(Object.hasOwn(c, 'beneficialRent')
+      ? {
+          beneficialRent: validateRegisteredNodeBeneficialRentArtifacts(
+            c.beneficialRent,
+          ),
+        }
+      : {}),
+    read: Object.freeze({ ...c.read, ...snapshotServerMetadata(c.read)! }),
+  });
+}
+
 export const REGISTERED_NODE_DATABASE_VARIABLES = Object.freeze({
   read: 'WORLD_NODE_READ_DATABASE_URL',
   intake: 'WORLD_NODE_INTAKE_DATABASE_URL',
