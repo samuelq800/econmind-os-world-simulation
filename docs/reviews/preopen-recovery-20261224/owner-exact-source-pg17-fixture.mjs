@@ -210,7 +210,10 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     const issue = async (client,epoch) => {
       const ident=(await client.query('select pg_backend_pid() pid,pg_postmaster_start_time()::text started,backend_start::text backend,usesysid::text oid,system_user auth from pg_stat_activity where pid=pg_backend_pid()')).rows[0];
       assert.equal(ident.auth,'scram-sha-256:'+conf.w);
-      await admin.query(`insert into world_v2.preopen_epoch_ticket(world_id,registration_ref,holder_id,batch_id,admission_ref,capacity_binding_sha256,target_sha256,release_sha256,witness_sha256,instance_sha256,login_oid,session_pid,server_start,backend_start,revision,ttl_ms,valid_from,valid_until,authority_epoch,native_run_id,authority_sha256,authority_until) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,7,3000,date_trunc('milliseconds',clock_timestamp())-interval '1 second',date_trunc('milliseconds',clock_timestamp())+interval '30 seconds',$15,$16,$17,date_trunc('milliseconds',clock_timestamp())+interval '1 hour')`,[world,'TEST_REG_'+epoch,'TEST_HOLDER_'+epoch,batch,admission,cap,t,hex,witness,hex,ident.oid,ident.pid,ident.started,ident.backend,epoch,9000+epoch,String(epoch).repeat(64)]);
+      const times=(await admin.query("select (date_trunc('milliseconds',clock_timestamp())-interval '1 second')::text valid_from,(date_trunc('milliseconds',clock_timestamp())+interval '30 seconds')::text valid_until,(date_trunc('milliseconds',clock_timestamp())+interval '1 hour')::text authority_until")).rows[0];
+      const expected={world_id:world,registration_ref:'TEST_REG_'+epoch,holder_id:'TEST_HOLDER_'+epoch,batch_id:batch,admission_ref:admission,capacity_binding_sha256:cap,target_sha256:t,release_sha256:hex,witness_sha256:witness,instance_sha256:hex,login_oid:ident.oid,session_pid:ident.pid,server_start:ident.started,backend_start:ident.backend,revision:7,ttl_ms:3000,...times,authority_epoch:epoch,native_run_id:9000+epoch,authority_sha256:String(epoch).repeat(64)};
+      await admin.query('insert into world_v2.preopen_epoch_ticket select (jsonb_populate_record(null::world_v2.preopen_epoch_ticket,$1::jsonb)).*',[JSON.stringify(expected)]);
+      return expected;
     };
     const read=async()=>[(await fact.query('select * from world_v2.read_preopen_epoch_fact($1)',[world])).rows[0],(await state.query('select * from world_v2.read_preopen_epoch_current($1)',[world])).rows[0]];
     const extend='select world_v2.extend_preopen_epoch_held($1,$2,$3,$4,$5,$6,$7,$8,$9)';
@@ -235,7 +238,7 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await admin.query(`insert into world_v2.preopen_epoch_ticket(world_id,registration_ref,holder_id,batch_id,admission_ref,capacity_binding_sha256,target_sha256,release_sha256,witness_sha256,instance_sha256,login_oid,session_pid,server_start,backend_start,revision,ttl_ms,valid_from,valid_until,authority_epoch,native_run_id,authority_sha256,authority_until) values($1,'TEST_EXPIRED_REG_1','TEST_DEAD_HOLDER',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,7,3000,date_trunc('milliseconds',clock_timestamp())-interval '2 minutes',date_trunc('milliseconds',clock_timestamp())-interval '1 minute',1,8001,$13,date_trunc('milliseconds',clock_timestamp())+interval '1 hour')`,[world,batch,admission,cap,t,hex,witness,hex,dead.oid,dead.pid,dead.started,dead.backend,'d'.repeat(64)]);
     await assert.rejects(release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_EXPIRED_REG_1']));
     const expired=await checkpoint(1);assert.equal(expired.expiredAttempt.registrationRef,'TEST_EXPIRED_REG_1');assert.equal(expired.expiredAttempt.registered,false);assert.match(expired.expiredAttempt.validUntil,/\.\d{3}Z$/);
-    await issue(writer,1);
+    const expected1=await issue(writer,1);
     const readbackSql='select world_v2.verify_preopen_epoch_issued_permit($1,$2,$3,$4,$5,$6) exact';
     const permitArgs=(epoch,prior)=>[world,epoch,'TEST_REG_'+epoch,9000+epoch,String(epoch).repeat(64),prior];
     const reconcile=async(args)=>{
@@ -246,6 +249,14 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await assert.rejects(admin.query(readbackSql,permitArgs(1,null)),{code:'42501'});
     await assert.rejects(writer.query(readbackSql,permitArgs(1,null)),{code:'42501'});
     assert.equal(await reconcile(permitArgs(1,null)),true);
+    const fullSql='select world_v2.verify_preopen_epoch_issued_permit_full($1,$2,$3,$4,$5,$6,$7) exact';
+    const full=async(args,expected)=>{await admin.query('begin read only');try{return (await admin.query(fullSql,[...args,JSON.stringify(expected)])).rows[0].exact}finally{await admin.query('rollback')}};
+    assert.equal(await full(permitArgs(1,null),expected1),true);
+    for(const key of Object.keys(expected1))assert.equal(await full(permitArgs(1,null),{...expected1,[key]:null}),false,key);
+    assert.equal(await full(permitArgs(1,null),{...expected1,extra:'x'}),false);
+    await assert.rejects(admin.query(fullSql,[...permitArgs(1,null),JSON.stringify(expected1)]),{code:'42501'});
+    await assert.rejects(writer.query(fullSql,[...permitArgs(1,null),JSON.stringify(expected1)]),{code:'42501'});
+    console.log('FULL_PERMIT_22_FIELDS_PG17_PASS',Object.keys(expected1).length);
     const wrong=permitArgs(1,null);wrong[4]='f'.repeat(64);
     assert.equal(await reconcile(wrong),false);
     assert.equal(await reconcile([world,1,'TEST_ABSENT',9001,'1'.repeat(64),null]),false);
@@ -267,11 +278,13 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await assert.rejects(writer.query(extend,args(f)));
     await assert.rejects(checkpoint(2));
     const writer2=c(conf.w);await writer2.connect();all.push(writer2);
-    await issue(writer2,2);
+    const expected2=await issue(writer2,2);
     await assert.rejects(release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_2']));
     await new Promise(r=>setTimeout(r,Math.max(0,Date.parse(renewed.expiry)-Date.now())+250));
     const previous={authorityEpoch:'1',authoritySha256:'1'.repeat(64),fencingToken:'1',nativeRunId:'9001',registrationRef:'TEST_REG_1'};
     assert.equal(await reconcile(permitArgs(2,previous)),true);
+    assert.equal(await full(permitArgs(2,previous),expected2),true);
+    assert.equal(await full(permitArgs(2,previous),{...expected2,session_pid:999999}),false);
     assert.equal(await reconcile(permitArgs(2,{...previous,nativeRunId:'9000'})),false);
     await release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_2']);
     assert.equal(await reconcile(permitArgs(2,previous)),false);
