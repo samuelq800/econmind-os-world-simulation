@@ -57,6 +57,7 @@ const COMPANION_SEASON_PROPOSALS = Object.freeze([
 ]);
 // Exact source-import components, never standalone ordinary SQL.
 const PROTECTED_CHUNKED_SOURCE_PROPOSALS = Object.freeze([
+  'postwar-complete-inventory-chunked-reader-v2.sql',
   'postwar-complete-inventory-chunked-capsule-v2.sql',
   'chunked-opening-compact-indexes.sql',
   'chunked-opening-inventory-index-adapter.sql',
