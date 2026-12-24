@@ -136,7 +136,7 @@ function example(fencingToken = '1') {
 describe('trusted PREOPEN extension only', () => {
   it('renews an explicitly pinned recovered epoch without starting commands', async () => {
     const f = example('2');
-    f.observe.mockResolvedValueOnce(f.control()).mockResolvedValueOnce(f.control('ENDED', '2'));
+    f.observe.mockImplementationOnce(async () => f.control()).mockImplementationOnce(async () => f.control('ENDED', '2'));
     await f.run();
     expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
     expect((await f.port.readCurrent()).lease.fencingToken).toBe('2');

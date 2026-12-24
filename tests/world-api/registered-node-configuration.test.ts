@@ -271,6 +271,15 @@ describe('explicit PREOPEN-only resident configuration', () => {
       read: c.read,
     };
   }
+  it('requires and preserves a bounded explicit v2 recovery fence without changing v1', () => {
+    const v2 = { ...preopen(), schemaVersion: 'registered-preopen-resident-v2' };
+    expect(parseRegisteredPreopenResidentConfiguration(JSON.stringify({...v2, expectedFencingToken: '2'})).expectedFencingToken).toBe('2');
+    for (const token of [undefined, null, 2, '0', '02', '-1', '9223372036854775808']) {
+      expect(() => parseRegisteredPreopenResidentConfiguration(JSON.stringify({...v2, expectedFencingToken: token}))).toThrow();
+    }
+    expect(() => parseRegisteredPreopenResidentConfiguration(JSON.stringify({...preopen(), expectedFencingToken: '2'}))).toThrow();
+    expect(parseRegisteredPreopenResidentConfiguration(JSON.stringify(preopen())).expectedFencingToken).toBeUndefined();
+  });
   it('accepts current read-only pins without unused full runtime roles', () => {
     const c = parseRegisteredPreopenResidentConfiguration(
       JSON.stringify(preopen()),
