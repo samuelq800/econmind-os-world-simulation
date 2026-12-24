@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'tools/derive-complete-opening-inventory-chunked.py'
+      - 'tools/render-complete-inventory-chunked-reader-v2.py'
+      - 'database/proposals/postwar-complete-inventory-chunked-reader-v2.sql'
+      - 'tests/support/complete-inventory-chunked-reader-fixture.py'
       - 'database/proposals/postwar-complete-inventory-chunked-capsule-v2.sql'
       - 'tests/support/complete-opening-inventory-chunked-fixture.py'
       - '.github/workflows/complete-opening-inventory-chunked-review.yml'
@@ -30,4 +33,6 @@ jobs:
             if docker exec "$container" pg_isready -U postgres; then break; fi
             sleep 1
           done
-          docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U postgres < "$d/fixture.sql"
+          python3 tools/render-complete-inventory-chunked-reader-v2.py --check
+          python3 tests/support/complete-inventory-chunked-reader-fixture.py --base-fixture "$d/fixture.sql" --output "$d/reader-fixture.sql"
+          docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U postgres < "$d/reader-fixture.sql"
