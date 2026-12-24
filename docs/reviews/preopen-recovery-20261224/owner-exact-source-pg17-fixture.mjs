@@ -219,6 +219,13 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     const extend='select world_v2.extend_preopen_epoch_held($1,$2,$3,$4,$5,$6,$7,$8,$9)';
     const args=f=>[world,f.holder_id,f.registration_ref,f.revision,String(Number(f.ordinal)+1),f.acquired,f.renewed,f.expiry,f.fencing_token];
     const checkpoint=async epoch=>(await admin.query('select world_v2.review_preopen_epoch_issuer_checkpoint($1,$2) state',[world,epoch])).rows[0].state;
+    // Cross-repo native installer catalog plan, generated from the exact
+    // reviewed SQL; all observations occur in a disposable read-only transaction.
+    const catalog=fs.readFileSync(path.join(root,'docs/reviews/preopen-recovery-20261224/epoch-install-catalog-pg17-fixture.sql'),'utf8');
+    const inspectCatalog=async()=>{await admin.query('begin read only');try{return (await admin.query(catalog)).rows[0]}finally{await admin.query('rollback')}};
+    const cat=await inspectCatalog();
+    assert.deepEqual(cat,{exact_functions:true,isolated_owner:true,exact_v1_cutover:true,no_ticket:true,no_lease:true,h0:true});
+    console.log('EXACT_INSTALL_CATALOG_PG17_PASS',JSON.stringify(cat));
     // A stale native V1 workflow must fail even before a V2 permit exists.
     await assert.rejects(admin.query('insert into world_v2.preopen_ticket default values'),{code:'55000'});
     await assert.rejects(writer.query('insert into world_v2.preopen_ticket default values'),{code:'42501'});
@@ -243,6 +250,7 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await assert.rejects(release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_EXPIRED_REG_1']));
     const expired=await checkpoint(1);assert.equal(expired.expiredAttempt.registrationRef,'TEST_EXPIRED_REG_1');assert.equal(expired.expiredAttempt.registered,false);assert.match(expired.expiredAttempt.validUntil,/\.\d{3}Z$/);
     const expected1=await issue(writer,1);
+    assert.equal((await inspectCatalog()).no_ticket,false);
     const readbackSql='select world_v2.verify_preopen_epoch_issued_permit($1,$2,$3,$4,$5,$6) exact';
     const permitArgs=(epoch,prior)=>[world,epoch,'TEST_REG_'+epoch,9000+epoch,String(epoch).repeat(64),prior];
     const reconcile=async(args)=>{
@@ -267,6 +275,7 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await assert.rejects(checkpoint(1));
     await assert.rejects(writer.query('select * from world_v2.preopen_epoch_ticket'),{code:'42501'});
     await release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_1']);
+    assert.equal((await inspectCatalog()).no_lease,false);
     assert.equal(await reconcile(permitArgs(1,null)),false);
     let [f,s]=await read();
     assert.equal(f.fencing_token,'1');assert.equal(f.ordinal,'1');assert.equal(s.revoked,false);assert.equal(f.expiry,s.expiry);
