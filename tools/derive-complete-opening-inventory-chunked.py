@@ -23,6 +23,7 @@ SOURCES = {
     FINANCIAL: "sha256:3e2c610a5884857e3075db8214848b8405176f6e5e9b6234f15c7a8b96db332e",
     SUPPLY: "sha256:3df2e5ffc29cf305fd6dd735551cf37caa87e4fddcad619fdbf17beaa208a799",
 }
+ADOPTION_CONTEXT = {"SOURCE_POSTWAR_OPERATING_V1": "sha256:ba9ad8f6117d8bb8535cd6572b9092d25779add30e8050b35186606ec860e1cc"}
 COUNTRIES = tuple(f"COUNTRY_{n:02d}" for n in range(1, 71))
 
 def require(condition, reason):
@@ -60,12 +61,13 @@ def derive(root):
     sources = root["sources"]
     source_map = {s["sourceId"]: s for s in sources}
     require(len(sources) == len(source_map) == 74, "SOURCE_ROSTER")
-    for sid, expected in SOURCES.items():
+    for sid, expected in (SOURCES | ADOPTION_CONTEXT).items():
         s = source_map[sid]
         payload = s["canonicalPayload"]
         require(isinstance(payload, str), "SOURCE_PAYLOAD_TYPE")
         require(s["payloadHash"] == expected and "sha256:" + sha(('SHA-256\n{"payload":' + payload + '}').encode("utf-8")) == expected, "SOURCE_PAYLOAD_MISMATCH")
         require(encode(load(payload)) == payload, "SOURCE_CANONICAL_MISMATCH")
+    # Operating adoption context is independently verified but is not a direct row source.
     rows = root["inventoryEntries"]
     require(len(rows) == 863, "COMPLETE_ENTRY_COUNT")
     ids = [r["entryId"] for r in rows]

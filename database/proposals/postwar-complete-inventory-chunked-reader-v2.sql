@@ -24,6 +24,16 @@ BEGIN
    AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')=checkp.body_sha)
   THEN RAISE EXCEPTION 'COMPLETE_V2_READER_EXACT_DEPENDENCY_REQUIRED:%',checkp.signature; END IF;
  END LOOP;
+ -- Private helper must be owner-only including effective inherited or SET role
+ -- access. Built-in superusers are outside the application ACL boundary.
+ IF NOT EXISTS(SELECT FROM pg_roles r WHERE r.rolname='world_v2_postwar_projection_owner'
+  AND NOT(r.rolcanlogin OR r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication))
+ OR NOT EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure('world_v2.read_complete_inventory_v2(text,text,text)')
+  AND p.proacl::text='{world_v2_postwar_projection_owner=X/world_v2_postwar_projection_owner}')
+ OR EXISTS(SELECT FROM pg_roles r CROSS JOIN pg_roles o
+  WHERE o.rolname='world_v2_postwar_projection_owner' AND r.oid<>o.oid AND NOT r.rolsuper
+  AND (pg_has_role(r.oid,o.oid,'USAGE') OR pg_has_role(r.oid,o.oid,'SET')))
+ THEN RAISE EXCEPTION 'COMPLETE_V2_READER_PRIVATE_HELPER_ACL_OR_ROLE_GRAPH'; END IF;
  -- Preserve exact OID, ACL, security definer, owner and config. Existing seat and
  -- immutable parent check run before the new branch; noninventory code untouched.
  replacement:=$newbody$
@@ -48,7 +58,7 @@ declare s record;d world_v2.postwar_office_projection_document%rowtype;p world_v
   returned:=jsonb_array_length(selected);
   return query select case when returned=0 then'EMPTY'else'PAGE'end,
   jsonb_build_object('worldId',s.world_id,'countryId',s.country_id,'officeId',s.office_id,'authSubject',s.auth_subject,'teamId',s.team_id,'authorizationVersion',s.authorization_revision,'scopeKey',s.scope_key,'seatRef',s.seat_ref),
-  jsonb_build_object('dataNature','DERIVED_RAW_FROM_ADMITTED_H0_NOT_AUTHORITY','sourceVersion',inventory_version,'sourceRevision',d.source_revision,'seedId',d.seed_id,'seedFingerprint',d.seed_fingerprint,'admissionRef',d.admission_ref,'modelVersion',d.model_version,'replayBinding',d.replay_binding,'sourceBundleSha256',d.source_bundle_sha256,'canonicalSeedSha256',d.canonical_seed_sha256,'worldVersion','0','eventSequence','0','pageHash',inventory_hash,'returnedRowsHash',encode(sha256(convert_to(selected::text,'UTF8')),'hex'),'hashAlgorithm','POSTGRES_JSONB_TEXT_UTF8_SHA256','sourcePointer',jsonb_build_object('schemaVersion','postwar-complete-opening-inventory-chunked-review-v1','parentDocumentRef',d.document_ref,'parentDocumentSha256',d.document_sha256,'inventorySources',jsonb_build_array(jsonb_build_object('sourceId','SOURCE_POSTWAR_FINANCIAL_V1','sourcePayloadHash','sha256:3e2c610a5884857e3075db8214848b8405176f6e5e9b6234f15c7a8b96db332e'),jsonb_build_object('sourceId','POSTWAR_SUPPLY_SOURCE_02C3D68F539B5E945DFA99AA9BC4536FC4ACAD34','sourcePayloadHash','sha256:3df2e5ffc29cf305fd6dd735551cf37caa87e4fddcad619fdbf17beaa208a799')))),
+  jsonb_build_object('dataNature','DERIVED_RAW_FROM_ADMITTED_H0_NOT_AUTHORITY','sourceVersion',inventory_version,'sourceRevision',d.source_revision,'seedId',d.seed_id,'seedFingerprint',d.seed_fingerprint,'admissionRef',d.admission_ref,'modelVersion',d.model_version,'replayBinding',d.replay_binding,'sourceBundleSha256',d.source_bundle_sha256,'canonicalSeedSha256',d.canonical_seed_sha256,'worldVersion','0','eventSequence','0','pageHash',inventory_hash,'returnedRowsHash',encode(sha256(convert_to(selected::text,'UTF8')),'hex'),'hashAlgorithm','POSTGRES_JSONB_TEXT_UTF8_SHA256','sourcePointer',jsonb_build_object('schemaVersion','postwar-inventory-source-pointer-v2','sourceRole','MULTIPLE_DIRECT_ROW_SOURCES','sourceId','SOURCE_POSTWAR_FINANCIAL_V1','sourcePayloadHash','sha256:3e2c610a5884857e3075db8214848b8405176f6e5e9b6234f15c7a8b96db332e','decode','seed.inventoryEntries[]','path','seed.inventoryEntries[account.countryId]','countryId',s.country_id,'adoptionContextSourceRole','OPERATING_ADOPTION_CONTEXT','adoptionContextSourceId','SOURCE_POSTWAR_OPERATING_V1','adoptionContextSourcePayloadHash','sha256:ba9ad8f6117d8bb8535cd6572b9092d25779add30e8050b35186606ec860e1cc','legacyDocumentRef',d.document_ref,'legacySourceVersion',d.source_version,'legacyPointerSemantics','LEGACY_ADOPTION_CONTEXT_POINTER_NOT_DIRECT_ROW_SOURCE','parentDocumentSha256',d.document_sha256,'inventorySources',jsonb_build_array(jsonb_build_object('sourceId','SOURCE_POSTWAR_FINANCIAL_V1','sourcePayloadHash','sha256:3e2c610a5884857e3075db8214848b8405176f6e5e9b6234f15c7a8b96db332e'),jsonb_build_object('sourceId','POSTWAR_SUPPLY_SOURCE_02C3D68F539B5E945DFA99AA9BC4536FC4ACAD34','sourcePayloadHash','sha256:3df2e5ffc29cf305fd6dd735551cf37caa87e4fddcad619fdbf17beaa208a799')))),
   jsonb_build_object('offset',p_offset,'limit',p_limit,'returned',returned,'total',inventory_total,'nextOffset',case when p_offset+returned<inventory_total then p_offset+returned else null end),selected::text;
   return;
  end if;
@@ -68,7 +78,7 @@ end;$newbody$;
  IF afterp.proowner IS DISTINCT FROM f.proowner OR afterp.proacl IS DISTINCT FROM f.proacl
  OR afterp.proconfig IS DISTINCT FROM f.proconfig OR afterp.prosecdef IS DISTINCT FROM f.prosecdef
  OR afterp.provolatile IS DISTINCT FROM f.provolatile OR afterp.prorettype IS DISTINCT FROM f.prorettype
- OR encode(sha256(convert_to(afterp.prosrc,'UTF8')),'hex')<>'06223bd3257b513d1776193957c35270712c42bd8e96263615d840e90a9da167'
+ OR encode(sha256(convert_to(afterp.prosrc,'UTF8')),'hex')<>'85ffa7d644035c5767f4903d287ce912fe22c3d4408f301c1cf1baeb95f19d7e'
  THEN RAISE EXCEPTION 'COMPLETE_V2_READER_NEW_BODY_OR_ACL_MISMATCH'; END IF;
 END $adapt$;
 COMMIT;

@@ -62,6 +62,22 @@ DO $$ DECLARE exp record; r record; page record; o text; v text; n int:=0; BEGIN
   FOREACH o IN ARRAY ARRAY['INDUSTRY','TRADE'] LOOP
    SELECT * INTO STRICT r FROM world_v2.read_postwar_office_projection_page('WORLD_POSTWAR_GCU_OPENING_20261029_V1',o,'opening-inventory-entries',0,100,NULL);
    IF r.status<>'PAGE' OR r.scope_json->>'countryId'<>exp.country OR r.rows_text::jsonb IS DISTINCT FROM exp.full_rows OR (r.page_json->>'total')::int<>exp.n OR r.source_json->>'pageHash'<>exp.sha THEN RAISE EXCEPTION 'READER_EXACT_FULL_MISMATCH'; END IF;
+   IF r.source_json#>>'{sourcePointer,schemaVersion}' IS DISTINCT FROM 'postwar-inventory-source-pointer-v2'
+    OR r.source_json#>>'{sourcePointer,sourceRole}' IS DISTINCT FROM 'MULTIPLE_DIRECT_ROW_SOURCES'
+    OR r.source_json#>>'{sourcePointer,countryId}' IS DISTINCT FROM exp.country
+    OR r.source_json#>>'{sourcePointer,sourceId}' IS DISTINCT FROM 'SOURCE_POSTWAR_FINANCIAL_V1'
+    OR r.source_json#>>'{sourcePointer,sourcePayloadHash}' IS DISTINCT FROM 'sha256:3e2c610a5884857e3075db8214848b8405176f6e5e9b6234f15c7a8b96db332e'
+    OR r.source_json#>>'{sourcePointer,adoptionContextSourceRole}' IS DISTINCT FROM 'OPERATING_ADOPTION_CONTEXT'
+    OR r.source_json#>>'{sourcePointer,adoptionContextSourceId}' IS DISTINCT FROM 'SOURCE_POSTWAR_OPERATING_V1'
+    OR r.source_json#>>'{sourcePointer,adoptionContextSourcePayloadHash}' IS DISTINCT FROM 'sha256:ba9ad8f6117d8bb8535cd6572b9092d25779add30e8050b35186606ec860e1cc'
+    OR r.source_json#>>'{sourcePointer,legacySourceVersion}' IS DISTINCT FROM 'sha256:legacy-fixture'
+    OR r.source_json#>>'{sourcePointer,legacyDocumentRef}' IS DISTINCT FROM exp.country||o
+    OR r.source_json#>>'{sourcePointer,decode}' IS DISTINCT FROM 'seed.inventoryEntries[]'
+    OR jsonb_array_length(r.source_json#>'{sourcePointer,inventorySources}') IS DISTINCT FROM 2
+    OR NOT EXISTS(SELECT FROM jsonb_array_elements(r.source_json#>'{sourcePointer,inventorySources}') x WHERE x->>'sourceId'='POSTWAR_SUPPLY_SOURCE_02C3D68F539B5E945DFA99AA9BC4536FC4ACAD34' AND x->>'sourcePayloadHash'='sha256:3df2e5ffc29cf305fd6dd735551cf37caa87e4fddcad619fdbf17beaa208a799')
+    OR NOT EXISTS(SELECT FROM jsonb_array_elements(r.source_json#>'{sourcePointer,inventorySources}') x WHERE x->>'sourceId'='SOURCE_POSTWAR_FINANCIAL_V1' AND x->>'sourcePayloadHash'='sha256:3e2c610a5884857e3075db8214848b8405176f6e5e9b6234f15c7a8b96db332e')
+    OR EXISTS(SELECT FROM jsonb_array_elements(r.rows_text::jsonb) x WHERE x->'account'->>'countryId' IS DISTINCT FROM exp.country OR x->>'sourceId' IS NULL OR x->>'sourceId' NOT IN ('SOURCE_POSTWAR_FINANCIAL_V1','POSTWAR_SUPPLY_SOURCE_02C3D68F539B5E945DFA99AA9BC4536FC4ACAD34'))
+    THEN RAISE EXCEPTION 'READER_SOURCE_POINTER_MISMATCH'; END IF;
    v:=r.source_json->>'sourceVersion';
    SELECT * INTO STRICT page FROM world_v2.read_postwar_office_projection_page('WORLD_POSTWAR_GCU_OPENING_20261029_V1',o,'opening-inventory-entries',1,2,v);
    IF page.status<>'PAGE' OR page.rows_text::jsonb IS DISTINCT FROM jsonb_build_array(exp.full_rows->1,exp.full_rows->2) THEN RAISE EXCEPTION 'READER_PAGINATION'; END IF;
@@ -102,9 +118,28 @@ ROLLBACK;
 SELECT 'COMPLETE_V2_H0_EXISTING_READER_NATIVE_PASS 140 exact authorized office reads, pagination, stale version, empty, no seat denied, unchanged ACL';
 """
  missing="BEGIN READ ONLY;\n-- Genuine empty capsule prior to isolated publication, no destructive reset.\nSET SESSION AUTHORIZATION fixture_reader;\nDO $$ DECLARE r record;BEGIN\n PERFORM set_config('request.jwt.claim.sub','COUNTRY_01',true);\n SELECT * INTO STRICT r FROM world_v2.read_postwar_office_projection_page('WORLD_POSTWAR_GCU_OPENING_20261029_V1','INDUSTRY','opening-inventory-entries',0,100,NULL);\n IF r.status<>'UNAVAILABLE' OR r.rows_text<>'[]' THEN RAISE EXCEPTION 'READER_LEGACY_FALLBACK'; END IF;\n SELECT * INTO STRICT r FROM world_v2.read_postwar_office_projection_page('WORLD_POSTWAR_GCU_OPENING_20261029_V1','INDUSTRY','regional-source-capacity',0,100,NULL);\n IF r.status<>'UNAVAILABLE' OR r.rows_text<>'[]' THEN RAISE EXCEPTION 'READER_UNRELATED_SCOPE'; END IF;\nEND $$;\nRESET SESSION AUTHORIZATION;\nROLLBACK;\n"
+ # Only synthetic grants on the disposable database; exact adapter must
+ # reject them rather than allow direct helper access around seat authorization.
+ adapt=adapter.replace(sentinel,'')
+ assert adapt.count('BEGIN;')==1 and adapt.count('COMMIT;')==1
+ body=adapt[adapt.index('DO $adapt$'):adapt.rindex('COMMIT;')]
+ reject="""DO $acltest$ BEGIN
+  BEGIN EXECUTE $candidate$"""+body+"""$candidate$; RAISE EXCEPTION 'UNEXPECTED_ADAPTER_ALLOW';
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM<>'COMPLETE_V2_READER_PRIVATE_HELPER_ACL_OR_ROLE_GRAPH' THEN RAISE; END IF;
+  END;
+ END $acltest$;\n"""
+ negative=("BEGIN;\nGRANT EXECUTE ON FUNCTION world_v2.read_complete_inventory_v2(text,text,text) TO fixture_reader;\n"+reject+
+ "REVOKE EXECUTE ON FUNCTION world_v2.read_complete_inventory_v2(text,text,text) FROM fixture_reader;\n"
+ "GRANT world_v2_postwar_projection_owner TO fixture_reader WITH INHERIT FALSE, SET TRUE;\n"+reject+
+ "REVOKE world_v2_postwar_projection_owner FROM fixture_reader;\n"
+ "CREATE ROLE fixture_helper_bridge NOLOGIN;\n"
+ "GRANT world_v2_postwar_projection_owner TO fixture_helper_bridge WITH INHERIT TRUE, SET FALSE;\n"
+ "GRANT fixture_helper_bridge TO fixture_reader WITH INHERIT TRUE, SET FALSE;\n"+reject+
+ "ROLLBACK;\nSELECT 'PRIVATE_HELPER_UNEXPECTED_EXECUTE_AND_SET_INHERIT_REJECTED';\n")
  fixture=a.base_fixture.read_text(encoding='utf8')
  marker='BEGIN ISOLATION LEVEL SERIALIZABLE;\n SET LOCAL ROLE fixture_publisher;'
  assert fixture.count(marker)==1
  before,after=fixture.split(marker)
- with a.output.open('x',encoding='utf8',newline='\n') as f:f.write(before+'\n'+setup+'\n'+ '\n'.join([allowed,seat,doc,v1,wrapper])+'\n'+grants+'\n'+adapter.replace(sentinel,'')+'\n'+missing+'\n'+marker+after+'\n'+checks)
+ with a.output.open('x',encoding='utf8',newline='\n') as f:f.write(before+'\n'+setup+'\n'+ '\n'.join([allowed,seat,doc,v1,wrapper])+'\n'+grants+'\n'+negative+'\n'+adapter.replace(sentinel,'')+'\n'+missing+'\n'+marker+after+'\n'+checks)
 if __name__=='__main__':main()

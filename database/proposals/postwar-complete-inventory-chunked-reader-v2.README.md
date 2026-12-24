@@ -23,3 +23,12 @@ with no network, 512 MiB / one CPU as a synthetic nonprivileged reader login.
 empty offset, missing seat, missing capsule, peer parent revocation and non-H0
 deny/fail closed; original V1 ACL and function OID are preserved. No production
 read or publication is represented by the fixture.
+
+The private helper must retain exact owner-only EXECUTE and have no other
+non-superuser effective SET/INHERIT route to the owner. Disposable tests add
+unexpected EXECUTE, direct SET, and indirect INHERIT, verify installation
+rejects all three, then roll back all fixture-only grants. The source pointer
+uses the existing API v2 shape, identifies both direct inventory sources
+separately from operating adoption context, and binds country and prior
+source version/document. SQL-level source metadata is tested for all 140
+responses; this is not a substitute for a production API acceptance test.
