@@ -20,4 +20,3 @@ jobs:
           package-manager-cache: false
       - name: Verify exact source review guards
         run: node --test docs/reviews/preopen-recovery-20261224/*.test.mjs
-
