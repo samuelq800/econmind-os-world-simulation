@@ -1,4 +1,4 @@
-import pg from '../../../apps/world-api/node_modules/pg/lib/index.js';
+const { default:pg }=await import(process.env.FIXTURE_PG_MODULE??'../../../apps/world-api/node_modules/pg/lib/index.js');
 const {Client}=pg;
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
