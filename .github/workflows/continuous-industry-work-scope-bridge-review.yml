@@ -1,0 +1,45 @@
+name: Continuous Industry work scope bridge (review only)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/continuous-industry-work-scope-bridge-review.yml
+      - database/proposals/continuous-owner/industry-work-scope-bridge-review.sql
+      - database/proposals/helpers/render-continuous-work-scope-bridge-review.mjs
+      - tests/support/test-continuous-work-scope-bridge-review.mjs
+      - tools/office-connection/postwar-schema-delta.mjs
+      - tests/world-core/postwar-schema-delta.test.ts
+permissions:
+  contents: read
+jobs:
+  exact-bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Exact source-owner scope bridge, no private schema/raw access
+        run: node tests/support/test-continuous-work-scope-bridge-review.mjs database/proposals/continuous-owner/registered-domain-coverage.sql database/proposals/continuous-owner/industry-work-scope-bridge-review.sql
+      - name: Actual native PG17 non-super installer and narrow source checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=industry-work-scope-bridge-disposable
+          docker run --rm -d --name "$container" --network host -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres -e POSTGRES_PASSWORD=disposable-work-scope-bridge-fixture-password -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c cluster_name=econmind_work_scope_bridge_fixture -c listen_addresses=127.0.0.1 -p 55494
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55494 -U supabase_admin; then break; fi
+            sleep 1
+          done
+          ECONMIND_WORK_SCOPE_PG17=1 FIXTURE_PORT=55494 node tests/support/test-continuous-work-scope-bridge-review.mjs database/proposals/continuous-owner/registered-domain-coverage.sql database/proposals/continuous-owner/industry-work-scope-bridge-review.sql
+      - name: Preserve ordinary non-Clock schema source inventory
+        run: pnpm exec vitest run tests/world-core/postwar-schema-delta.test.ts

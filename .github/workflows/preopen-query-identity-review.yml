@@ -1,0 +1,41 @@
+name: PREOPEN query identity scope (review only)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/preopen-query-identity-review.yml
+      - database/proposals/preopen-owner/preopen-query-identity-review.sql
+      - database/proposals/preopen-owner/inspect-enrollment-catalog.sql
+      - tests/support/preopen-query-identity-review.mjs
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Disposable embedded identity scope check
+        run: node tests/support/preopen-query-identity-review.mjs
+      - name: Actual PostgreSQL 17 isolated role graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=preopen-query-disposable-fixture
+          docker run --rm -d --name "$container" --network host             -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres             -e POSTGRES_PASSWORD=disposable-preopen-query-fixture-password             -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17             -c cluster_name=econmind_preopen_query_disposable_fixture             -c listen_addresses=127.0.0.1 -p 55489
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55489 -U supabase_admin; then break; fi
+            sleep 1
+          done
+          ECONMIND_PREOPEN_QUERY_PG17_TEST=1 FIXTURE_PORT=55489 node tests/support/preopen-query-identity-review.mjs

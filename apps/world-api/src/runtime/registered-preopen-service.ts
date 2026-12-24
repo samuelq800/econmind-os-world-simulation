@@ -2,7 +2,7 @@
  * admission publication, seat creation or registration authority is present. */
 import { readFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
-import { Pool, type ClientConfig } from 'pg';
+import { Pool } from 'pg';
 import { readApiRuntimeConfig, startApiRuntime } from '../runtime.js';
 import { parseRegisteredNodeConfiguration } from './registered-node-configuration.js';
 import {
@@ -12,53 +12,13 @@ import {
 import { connectPreopenPostgres } from './registered-preopen-postgres.js';
 import { createRegisteredResident } from './registered-resident-consumer.js';
 
-const names = [
-  'WORLD_NODE_READ_DATABASE_URL',
-  'WORLD_NODE_PREOPEN_WRITER_DATABASE_URL',
-  'WORLD_NODE_PREOPEN_FACT_DATABASE_URL',
-  'WORLD_NODE_PREOPEN_STATE_DATABASE_URL',
-] as const;
-export function preopenDatabaseConfig(
-  env: NodeJS.ProcessEnv,
-  projectRef: string,
-): readonly ClientConfig[] {
-  const seen = new Set<string>();
-  return names.map((name, i) => {
-    let u: URL;
-    try {
-      u = new URL(env[name] ?? '');
-    } catch {
-      throw Error('PREOPEN_DATABASE_BINDING_REQUIRED:' + name);
-    }
-    const login = decodeURIComponent(u.username);
-    if (
-      !['postgres:', 'postgresql:'].includes(u.protocol) ||
-      u.hostname !== 'db.' + projectRef + '.supabase.co' ||
-      u.port !== '5432' ||
-      !login ||
-      !u.password ||
-      u.pathname.length <= 1 ||
-      [...u.searchParams.keys()].length !== 0 ||
-      seen.has(login) ||
-      (i > 0 &&
-        login !==
-          [
-            '',
-            'world_v2_preopen_writer',
-            'world_v2_preopen_fact',
-            'world_v2_preopen_state',
-          ][i]) ||
-      ['postgres', 'service_role', 'anon', 'authenticated'].includes(login)
-    )
-      throw Error('PREOPEN_VERIFIED_DIRECT_DATABASE_REQUIRED:' + name);
-    seen.add(login);
-    return {
-      connectionString: env[name]!,
-      ssl: { rejectUnauthorized: true },
-      application_name: 'econmind-preopen-resident',
-    };
-  });
-}
+import {
+  preopenDatabaseConfig,
+  requirePreopenReadPin,
+  verifyPreopenReadPool,
+} from './registered-preopen-database-config.js';
+export { preopenDatabaseConfig } from './registered-preopen-database-config.js';
+
 export async function runConfiguredPreopenService(
   configurationPath: string,
   env: NodeJS.ProcessEnv,
@@ -84,6 +44,7 @@ export async function runConfiguredPreopenService(
     env,
     c.read.auth.projectRef,
   );
+  const verifyLinkedReader = requirePreopenReadPin(env, c.read.readerRole);
   const pool = new Pool({ ...read, max: 2, connectionTimeoutMillis: 10000 });
   let runtime: Awaited<ReturnType<typeof startApiRuntime>> | undefined;
   let connection:
@@ -92,6 +53,9 @@ export async function runConfiguredPreopenService(
     Awaited<ReturnType<typeof loadRegisteredNodeStartupArtifacts>> | undefined;
   let alive = false;
   try {
+    signal.throwIfAborted();
+    if (verifyLinkedReader)
+      await verifyPreopenReadPool(pool, c.read.readerRole);
     signal.throwIfAborted();
     loaded = await loadRegisteredNodeStartupArtifacts({
       seedPath: c.seedPath,
@@ -109,6 +73,8 @@ export async function runConfiguredPreopenService(
       idleMaxMs: 3000,
       renewBeforeMs: 10000,
       checkInMs: 5000,
+      verifySessionAffinity:
+        env.WORLD_PREOPEN_DATABASE_TRANSPORT === 'linked-session-v1',
       writer: writer!,
       fact: fact!,
       state: state!,

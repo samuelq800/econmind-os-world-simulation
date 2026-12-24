@@ -1,0 +1,49 @@
+name: Continuous rent exact SQL-Core due original agreement
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/continuous-beneficial-rent-due-original-review.yml
+      - database/proposals/continuous-owner/continuous-beneficial-rent-due-original-review.sql
+      - tests/support/test-continuous-beneficial-rent-due-original-review.mjs
+      - tests/world-core/continuous-beneficial-rent-due-agreement.test.ts
+      - apps/world-worker/src/persistence/assert-continuous-rent-due-original.ts
+      - apps/world-worker/src/persistence/postwar-beneficial-housing-rent-runtime.ts
+      - tools/office-connection/postwar-schema-delta.mjs
+      - tests/world-core/postwar-schema-delta.test.ts
+permissions:
+  contents: read
+jobs:
+  exact-rent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node tests/support/test-continuous-beneficial-rent-due-original-review.mjs
+      - shell: bash
+        run: |
+          set -euo pipefail
+          container=econmind-rent-due-original-disposable
+          docker run --rm -d --name "$container" --network host -e POSTGRES_USER=supabase_admin -e POSTGRES_DB=postgres -e POSTGRES_PASSWORD=disposable-rent-due-original -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c cluster_name=econmind_rent_due_original_fixture -c listen_addresses=127.0.0.1 -p 55505
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55505 -U supabase_admin; then break; fi
+            sleep 1
+          done
+          ECONMIND_RENT_DUE_ORIGINAL_PG17=1 node tests/support/test-continuous-beneficial-rent-due-original-review.mjs
+      - run: |
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api build
+      - run: pnpm exec vitest run tests/world-core/postwar-schema-delta.test.ts tests/world-core/continuous-beneficial-rent-due-agreement.test.ts

@@ -8,6 +8,8 @@ on:
       - 'database/proposals/central-bank-omo-chunked-opening-header.sql'
       - 'database/proposals/helpers/render-central-bank-omo-chunked.mjs'
       - 'tests/support/central-bank-omo-chunked-header-pg17.mjs'
+      - 'database/proposals/helpers/render-cb-omo-fresh-owner-review.mjs'
+      - 'tests/support/cb-omo-fresh-owner-review.mjs'
 permissions:
   contents: read
 jobs:
@@ -27,6 +29,8 @@ jobs:
         with:
           node-version: 24.20.0
       - run: pnpm install --frozen-lockfile
+      - name: Review fresh CB OMO owner graph in disposable embedded PostgreSQL
+        run: node tests/support/cb-omo-fresh-owner-review.mjs
       - name: Native non-superuser readonly source compatibility
         shell: bash
         run: |
