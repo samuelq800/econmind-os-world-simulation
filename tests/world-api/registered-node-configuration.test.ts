@@ -3,6 +3,7 @@ import { WORLD_MODEL_VERSION } from '@econmind/core';
 import {
   parseRegisteredNodeConfiguration,
   parseRegisteredPreopenResidentConfiguration,
+  preopenExpectedFence,
   preopenSeatBoundReadConfiguration,
   registeredNodeDatabaseUrls,
   REGISTERED_NODE_DATABASE_VARIABLES,
@@ -322,6 +323,43 @@ describe('explicit PREOPEN-only resident configuration', () => {
     expect(
       preopenSeatBoundReadConfiguration(bound)?.authorizationPublisherRole,
     ).toBe('test_publisher');
+  });
+  it('accepts only an explicitly pinned versioned epoch/fence; does not extend full runtime authority', () => {
+    const candidate = {
+      ...preopen(),
+      schemaVersion: 'registered-preopen-resident-v2',
+      preopenAuthorityEpoch: '2',
+      expectedFencingToken: '2',
+    };
+    const c = parseRegisteredPreopenResidentConfiguration(
+      JSON.stringify(candidate),
+    );
+    expect(preopenExpectedFence(c)).toBe('2');
+    expect(
+      preopenExpectedFence(
+        parseRegisteredPreopenResidentConfiguration(JSON.stringify(preopen())),
+      ),
+    ).toBe('1');
+    expect(() =>
+      parseRegisteredNodeConfiguration(JSON.stringify(candidate)),
+    ).toThrow();
+    for (const patch of [
+      { preopenAuthorityEpoch: undefined },
+      { expectedFencingToken: undefined },
+      { expectedFencingToken: '1' },
+      { preopenAuthorityEpoch: '02', expectedFencingToken: '02' },
+      {
+        preopenAuthorityEpoch: '9223372036854775808',
+        expectedFencingToken: '9223372036854775808',
+      },
+      { preopenAuthorityEpoch: 2, expectedFencingToken: 2 },
+      { schemaVersion: 'registered-preopen-resident-v1' },
+    ])
+      expect(() =>
+        parseRegisteredPreopenResidentConfiguration(
+          JSON.stringify({ ...candidate, ...patch }),
+        ),
+      ).toThrow();
   });
   it('retains the existing full parser for a genuinely fully bound legacy manifest', () => {
     expect(
