@@ -114,7 +114,7 @@ export function maximum(
 }
 
 function checkedCurrency(currency: string): string {
-  if (!/^[A-Z]{3}$/u.test(currency))
+  if (typeof currency !== 'string' || !/^[A-Z]{3}$/u.test(currency))
     kernelInvalid('Money currency must be canonical');
   return currency;
 }
@@ -177,7 +177,10 @@ export function quantity(
   value: ExactQuantity,
   label: string,
 ): { amount: WorldDecimalValue; unit: string } {
-  if (!/^[A-Za-z][A-Za-z0-9 _/-]{0,63}$/u.test(value.unit)) {
+  if (
+    typeof value.unit !== 'string' ||
+    !/^[A-Za-z][A-Za-z0-9 _/-]{0,63}$/u.test(value.unit)
+  ) {
     kernelInvalid(`${label} unit must be canonical`);
   }
   return { amount: decimal(value.amount, label), unit: value.unit };
