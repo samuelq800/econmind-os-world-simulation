@@ -298,19 +298,39 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
       if not exists(select from pg_roles where rolname='authenticated') then create role authenticated nologin;end if;
       if not exists(select from pg_roles where rolname='service_role') then create role service_role nologin;end if;
     end $$`);
-    const clockSource=fs.readFileSync(path.join(root,'database/proposals/season1-runtime-clock-start.sql'),'utf8');
-    const clockDdl=clockSource.slice(clockSource.indexOf('create table private.season1_runtime_clock_binding'),clockSource.indexOf('alter table private.season1_runtime_clock_binding')).replace('check(fence=1)','check(fence>0)');
-    const continuousSource=fs.readFileSync(path.join(root,'database/proposals/continuous-owner/registered-continuous-owner.sql'),'utf8');
-    const continuousDdl=continuousSource.slice(continuousSource.indexOf('create table private.season1_continuous_ticket'),continuousSource.indexOf('alter table private.season1_continuous_ticket')).replace(' preopen_ref text',' preopen_epoch bigint not null check(preopen_epoch>0),\n preopen_ref text');
-    await admin.query(clockDdl+continuousDdl);
-    const verifiedReceiptSource=fs.readFileSync(path.join(root,'docs/reviews/preopen-recovery-20261224/continuous-epoch-start-receipt-review.sql'),'utf8');
+    // The complete rendered C owner and clock SQL is parsed and installed
+    // only on the checked disposable PG17 fixture. The published artifact
+    // itself must fail at its unconditional abort; no real endpoint is called.
+    const {renderContinuousEpochReview,readPinnedSources}=await import('./continuous-epoch-owner-renderer.mjs');
+    const rendered=renderContinuousEpochReview(readPinnedSources(root));
+    const envelope="begin;\ndo $review$ begin raise exception 'CONTINUOUS_EPOCH_REVIEW_ONLY'; end $review$;\n";
+    assert.equal(rendered.canInstall,false);
+    await assert.rejects(admin.query(rendered.sql),e=>{if(e.position) console.error('REVIEW_SQL_PARSE_CONTEXT',e.position,rendered.sql.slice(Number(e.position)-130,Number(e.position)+130));return /CONTINUOUS_EPOCH_REVIEW_ONLY/.test(e.message);});
+    await admin.query('rollback');
     const consume='select world_v2.consume_continuous_preopen_epoch_predecessor($1,$2,$3,$4,$5)';
     const verify='select world_v2.verify_continuous_epoch_start_receipt($1,$2,$3,$4,$5) ok';
     const readiness='e'.repeat(64);
     const receipt=(await admin.query("select 'START_'||upper(encode(sha256(convert_to($1||chr(10)||$2,'UTF8')),'hex')) id",[world,readiness])).rows[0].id;
     const params=[world,'TEST_REG_2',2,successor.bindingSha256,receipt];
     await assert.rejects(admin.query(consume,params),{code:'42501'});
-    await admin.query(verifiedReceiptSource);
+    const oldBridge=fs.readFileSync(path.join(root,'database/proposals/continuous-owner/preopen-bridge.sql'),'utf8');
+    const {createHash}=await import('node:crypto');
+    assert.equal(createHash('sha256').update(oldBridge).digest('hex'),'24797efb935bb623a7a2f57b0b7ba6562f70b8008c63dd2bf979e0c69a7b5438');
+    const bridgeHelper=oldBridge.slice(oldBridge.indexOf('create function world_v2.continuous_opening_authority'),oldBridge.indexOf('revoke all on function world_v2.inspect_continuous_preopen_predecessor'));
+    await admin.query(bridgeHelper);
+    // Explicit test fixture gate: verified cluster marker, loopback,
+    // exact pinned source, and no production connection or user credentials.
+    assert.equal(rendered.sql.split(envelope).length,2);
+    assert.ok(rendered.sql.endsWith('\nrollback;\n'));
+    await superuser.query('grant usage,create on schema public to postgres');
+    // Exact OS launch-check table shape from migration 20261204050000, no attestation row.
+
+    await admin.query("create table public.season1_world_launch_check (\r\n  season_code text primary key check (season_code = 'season-1'),\r\n  world_id text not null check (world_id ~ '^[A-Z][A-Z0-9_-]{0,99}$'),\r\n  candidate_sha256 text not null check (candidate_sha256 ~ '^[a-f0-9]{64}$' and candidate_sha256 !~ '^0+$'),\r\n  evidence_sha256 text not null check (evidence_sha256 ~ '^[a-f0-9]{64}$' and evidence_sha256 !~ '^0+$'),\r\n  database_connected boolean not null,\r\n  opening_verified boolean not null,\r\n  runtime_authorized boolean not null,\r\n  checked_at timestamptz not null default clock_timestamp()\r\n);");
+    const fixtureSQL=rendered.sql.replace(envelope,'begin;\n').replace(/\nrollback;\n$/,'\ncommit;\n');
+    await admin.query(fixtureSQL);
+    const installed=await admin.query("select count(*)::int n from pg_proc where proname in ('season1_continuous_execution_authority','commit_continuous_season1_start','verify_continuous_epoch_start_receipt','start_world_season1_runtime')");
+    assert.equal(installed.rows[0].n,4);
+    console.log('COMPLETE_C_EPOCH_OWNER_DDL_PG17_PASS',{guardAbort:true,fixtureOnly:true,installed:4});
     await assert.rejects(writer2.query(consume,params),{code:'42501'});
     await assert.rejects(writer2.query(verify,params),{code:'42501'});
     await assert.rejects(admin.query(consume,params),{code:'42501'});
