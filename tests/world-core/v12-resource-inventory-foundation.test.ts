@@ -71,6 +71,32 @@ function transition(
 }
 
 describe('V12 E08 geological pools and causal lineage', () => {
+  it('validates the opening state even for a zero-transition replay', () => {
+    const initial = oilState();
+    const malformed = {
+      ...initial,
+      geologicalEndowment: BARRELS('101'),
+    };
+    expect(() =>
+      replayResourcePoolTransitions({
+        initialState: malformed,
+        transitions: [],
+      }),
+    ).toThrow('Resource layers must equal the fixed initial endowment');
+    expect(() =>
+      replayResourcePoolTransitions({
+        initialState: initial,
+        transitions: '' as never,
+      }),
+    ).toThrow('Resource transitions must be an array');
+    const empty = replayResourcePoolTransitions({
+      initialState: initial,
+      transitions: [],
+    });
+    expect(empty.state).toEqual(initial);
+    expect(empty.records).toEqual([]);
+  });
+
   it('rejects coerced and inherited resource transition actions before route lookup', () => {
     const initial = oilState();
     for (const invalid of [
