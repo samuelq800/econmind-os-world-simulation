@@ -3,6 +3,7 @@ import { WORLD_MODEL_VERSION } from '@econmind/core';
 import {
   parseRegisteredNodeConfiguration,
   parseRegisteredPreopenResidentConfiguration,
+  preopenSeatBoundReadConfiguration,
   registeredNodeDatabaseUrls,
   REGISTERED_NODE_DATABASE_VARIABLES,
 } from '../../apps/world-api/src/runtime/registered-node-configuration.js';
@@ -281,6 +282,46 @@ describe('explicit PREOPEN-only resident configuration', () => {
     expect(() =>
       parseRegisteredNodeConfiguration(JSON.stringify(preopen())),
     ).toThrow();
+  });
+  it('accepts explicitly disabled publisher only on the exact PREOPEN reader and closes seat-bound configuration', () => {
+    const candidate = preopen();
+    const read = {
+      ...candidate.read,
+      readerRole: 'world_v2_preopen_query',
+      authorizationPublisherRole: null,
+    };
+    const c = parseRegisteredPreopenResidentConfiguration(
+      JSON.stringify({ ...candidate, read }),
+    );
+    expect(c.read.authorizationPublisherRole).toBeNull();
+    expect(preopenSeatBoundReadConfiguration(c)).toBeNull();
+    expect(() =>
+      parseRegisteredNodeConfiguration(
+        JSON.stringify({ ...configuration(), read }),
+      ),
+    ).toThrow();
+    expect(() =>
+      parseRegisteredPreopenResidentConfiguration(
+        JSON.stringify({
+          ...candidate,
+          read: { ...read, readerRole: 'other_reader' },
+        }),
+      ),
+    ).toThrow();
+    expect(() =>
+      parseRegisteredPreopenResidentConfiguration(
+        JSON.stringify({
+          ...candidate,
+          read: { ...candidate.read, authorizationPublisherRole: undefined },
+        }),
+      ),
+    ).toThrow();
+    const bound = parseRegisteredPreopenResidentConfiguration(
+      JSON.stringify(candidate),
+    );
+    expect(
+      preopenSeatBoundReadConfiguration(bound)?.authorizationPublisherRole,
+    ).toBe('test_publisher');
   });
   it('retains the existing full parser for a genuinely fully bound legacy manifest', () => {
     expect(

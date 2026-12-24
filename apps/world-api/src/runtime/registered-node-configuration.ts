@@ -197,8 +197,13 @@ export type RegisteredPreopenResidentConfiguration = Readonly<
     | 'seedPath'
     | 'seedFileSha256'
     | 'beneficialRent'
-    | 'read'
   > & {
+    readonly read: Omit<
+      RegisteredNodeConfiguration['read'],
+      'authorizationPublisherRole'
+    > & {
+      readonly authorizationPublisherRole: string | null;
+    };
     schemaVersion:
       'registered-postwar-node-v1' | 'registered-preopen-resident-v1';
   }
@@ -248,8 +253,11 @@ export function parseRegisteredPreopenResidentConfiguration(
       'routeOptions',
     ]) ||
     !role(c.read.readerRole) ||
-    !role(c.read.authorizationPublisherRole) ||
+    (c.read.authorizationPublisherRole !== null &&
+      !role(c.read.authorizationPublisherRole)) ||
     c.read.readerRole === c.read.authorizationPublisherRole ||
+    (c.read.authorizationPublisherRole === null &&
+      c.read.readerRole !== 'world_v2_preopen_query') ||
     !c.read.auth ||
     !exactKeys(c.read.auth, [
       'projectRef',
@@ -271,6 +279,16 @@ export function parseRegisteredPreopenResidentConfiguration(
       : {}),
     read: Object.freeze({ ...c.read, ...snapshotServerMetadata(c.read)! }),
   });
+}
+
+/** Null keeps all seat-bound API routes disconnected. Never substitute a
+ * fictitious role or instantiate an authorization publisher in PREOPEN. */
+export function preopenSeatBoundReadConfiguration(
+  c: RegisteredPreopenResidentConfiguration,
+): RegisteredNodeConfiguration['read'] | null {
+  const publisher = c.read.authorizationPublisherRole;
+  if (publisher === null) return null;
+  return { ...c.read, authorizationPublisherRole: publisher };
 }
 
 export const REGISTERED_NODE_DATABASE_VARIABLES = Object.freeze({
