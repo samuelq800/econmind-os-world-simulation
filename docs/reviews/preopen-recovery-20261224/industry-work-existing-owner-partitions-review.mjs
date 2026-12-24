@@ -5,14 +5,14 @@ import {createHash} from 'node:crypto';
 import {reviewIndustryFoundation} from './industry-foundation-source-review.mjs';
 import {reviewFirstDayExistingOwner} from './industry-first-day-existing-owner-review.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex'),owner='world_v2_industry_source_owner';
-const guard="DO $review_only$ BEGIN RAISE EXCEPTION 'INDUSTRY_WORK_SCOPE_REVIEW_ONLY_UNBOUND'; END $review_only$;\n";
+const guard="BEGIN;\nDO $review_only$ BEGIN RAISE EXCEPTION 'INDUSTRY_WORK_SCOPE_REVIEW_ONLY_UNBOUND'; END $review_only$;\n";
 const need=(x,c)=>{if(!x)throw Error('INDUSTRY_WORK_SCOPE_REVIEW_'+c)};
 const split=(s,starts)=>{
  const indices=starts.map(a=>{need(s.split(a).length===2,'AMBIGUOUS_ANCHOR');return s.indexOf(a)});
  need(indices.every((n,i)=>i===0||n>indices[i-1]),'ORDER');
  return indices.slice(0,-1).map((n,i)=>s.slice(n,indices[i+1]));
 };
-const phase=(role,body)=>Object.freeze({role,bodySha256:sha(body),sourceReviewSql:guard+body});
+const phase=(role,body)=>Object.freeze({role,bodySha256:sha(body),sourceReviewSql:guard+body+"\nROLLBACK;\n"});
 export function reviewIndustryWorkOwnerPartitions(sources){
  const original=reviewIndustryFoundation(sources),firstday=reviewFirstDayExistingOwner(sources);
  const end='revoke create on schema world_v2 from '+owner+';';

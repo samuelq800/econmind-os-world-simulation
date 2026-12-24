@@ -4,8 +4,8 @@ const root=new URL('../../../database/proposals/',import.meta.url);const src=Obj
 test('fixed direct/owner phases only, original body retained, transfer last, review sentinel on every phase',()=>{
  const r=reviewIndustryWorkOwnerPartitions(src),owner='world_v2_industry_source_owner';
  assert.deepEqual(r.phases.map(x=>x.role),['postgres',owner,'postgres','postgres',owner]);
- for(const p of r.phases){assert.match(p.sourceReviewSql,/^DO \$review_only\$ BEGIN RAISE EXCEPTION/);assert.equal(Object.isFrozen(p),true);}
- const body=p=>p.sourceReviewSql.split('\n').slice(1).join('\n');
+ for(const p of r.phases){assert.match(p.sourceReviewSql,/^BEGIN;\nDO \$review_only\$ BEGIN RAISE EXCEPTION/);assert.equal(Object.isFrozen(p),true);}
+ const body=p=>{assert(p.sourceReviewSql.endsWith('\nROLLBACK;\n'));return p.sourceReviewSql.split('\n').slice(2,-3).join('\n')+'\n';};
  assert.equal(body(r.phases[0])+body(r.phases[1]),src.custody.slice(src.custody.indexOf('grant select on world_v2.command_queue'),src.custody.indexOf('revoke create on schema')));
  const transfer='alter table world_v2.postwar_industry_work_publication owner to '+owner+';\n';
  const prefix=src.publication.slice(src.publication.indexOf('create table world_v2.postwar_industry_work_publication('),src.publication.indexOf('grant insert on world_v2.command_submission'));

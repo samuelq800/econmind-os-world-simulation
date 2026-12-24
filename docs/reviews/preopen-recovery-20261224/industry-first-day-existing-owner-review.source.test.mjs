@@ -8,9 +8,9 @@ const root=new URL('../../../database/proposals/',import.meta.url);
 const src=Object.fromEntries(Object.entries(files).map(([k,v])=>[k,readFileSync(new URL(v,root),'utf8')]));
 test('exact first-day source body is retained byte-for-byte; plan cannot execute or authorize',()=>{
  const r=reviewFirstDayExistingOwner(src);
- const [sentinel,...lines]=r.sourceReviewSql.split('\n');
+ const [begin,sentinel,...lines]=r.sourceReviewSql.split('\n');assert.equal(begin,'BEGIN;');assert.deepEqual(lines.slice(-2),['ROLLBACK;','']);
  assert.match(sentinel,/RAISE EXCEPTION 'INDUSTRY_FIRST_DAY_REVIEW_ONLY_UNBOUND'/);
- const body=lines.join('\n'),expected=src.firstday.slice(src.firstday.indexOf('create table world_v2.postwar_industry_first_day_source('),src.firstday.indexOf('revoke create on schema world_v2 from world_v2_industry_source_owner;'));
+ const body=lines.slice(0,-3).join('\n')+'\n',expected=src.firstday.slice(src.firstday.indexOf('create table world_v2.postwar_industry_first_day_source('),src.firstday.indexOf('revoke create on schema world_v2 from world_v2_industry_source_owner;'));
  assert.equal(body,expected);assert.equal(r.bodySha256,createHash('sha256').update(expected).digest('hex'));
  assert.equal(r.expectedTableCount,2);assert.equal(r.expectedFunctionCount,4);
  for(const k of ['canInstall','canChangePermissions','canPublish','canStart'])assert.equal(r[k],false);
