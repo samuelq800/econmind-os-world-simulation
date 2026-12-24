@@ -22,6 +22,7 @@ type Options = Pick<
   readonly fact: ClientConfig;
   readonly state: ClientConfig;
   readonly checkInMs: number;
+  readonly leaseProtocol: 'legacy-v1' | 'epoch-v2';
   readonly verifySessionAffinity?: boolean;
 };
 
@@ -39,6 +40,12 @@ const extend = 'select world_v2.extend_preopen_held($1,$2,$3,$4,$5,$6,$7,$8)';
 export async function connectPreopenPostgres(options: Options) {
   const { worldId, workerId, registrationRef, fencingToken, checkInMs } =
     options;
+  const v2 = options.leaseProtocol === 'epoch-v2';
+  if (
+    !['legacy-v1', 'epoch-v2'].includes(options.leaseProtocol) ||
+    (!v2 && fencingToken !== '1')
+  )
+    throw Error('PREOPEN_EXACT_LEASE_PROTOCOL_REQUIRED');
   // This value is a trusted host pin, never adopted from an observed DB row.
   if (
     typeof fencingToken !== 'string' ||
@@ -111,7 +118,9 @@ export async function connectPreopenPostgres(options: Options) {
     async readLatestFact(signal) {
       const { row, lease, revision } = await read(
         fact,
-        'select * from world_v2.read_preopen_fact($1)',
+        v2
+          ? 'select * from world_v2.read_preopen_epoch_fact($1)'
+          : 'select * from world_v2.read_preopen_fact($1)',
         signal,
       );
       return { registrationRef, revision, ordinal: row.ordinal, lease };
@@ -119,7 +128,9 @@ export async function connectPreopenPostgres(options: Options) {
     async readCurrent(signal) {
       const { row, lease, revision } = await read(
         state,
-        'select * from world_v2.read_preopen_current($1)',
+        v2
+          ? 'select * from world_v2.read_preopen_epoch_current($1)'
+          : 'select * from world_v2.read_preopen_current($1)',
         signal,
       );
       return {
@@ -157,16 +168,22 @@ export async function connectPreopenPostgres(options: Options) {
       signal.addEventListener('abort', stop, { once: true });
       try {
         // node-postgres resolves after ReadyForQuery for the implicit transaction.
-        await writer.query(extend, [
-          worldId,
-          workerId,
-          registrationRef,
-          prior.revision,
-          next,
-          l.acquiredAtReal,
-          l.renewedAtReal,
-          l.expiresAtReal,
-        ]);
+        await writer.query(
+          v2
+            ? 'select world_v2.extend_preopen_epoch_held($1,$2,$3,$4,$5,$6,$7,$8,$9)'
+            : extend,
+          [
+            worldId,
+            workerId,
+            registrationRef,
+            prior.revision,
+            next,
+            l.acquiredAtReal,
+            l.renewedAtReal,
+            l.expiresAtReal,
+            ...(v2 ? [fencingToken] : []),
+          ],
+        );
         if (signal.aborted || stopped) return 'UNKNOWN';
         return 'COMMITTED';
       } catch {
