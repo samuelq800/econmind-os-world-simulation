@@ -14,6 +14,10 @@ import {
 const id = /^[A-Z][A-Z0-9_-]{0,255}$/u;
 const hash = /^[a-f0-9]{64}$/u;
 const integer = /^(0|[1-9][0-9]*)$/u;
+// RegExp.test coerces arrays, numbers and objects; reject them at the
+// receipt boundary so identifiers and hashes remain canonical strings.
+const matches = (pattern: RegExp, value: unknown): value is string =>
+  typeof value === 'string' && pattern.test(value);
 const ticksPerDay = BigInt(SIMULATION_TICKS_PER_DAY);
 export interface DailyPhaseReceiptLineage {
   readonly worldId: string;
@@ -64,10 +68,10 @@ export function deriveDailySettlementFrontier(
   input: DailySettlementFrontierInput,
 ): DailySettlementFrontier {
   if (
-    !id.test(input.worldId) ||
-    !id.test(input.startReceiptId) ||
-    !integer.test(input.closedThroughBoundaryIndex) ||
-    !hash.test(input.closedHeadFactSha256) ||
+    !matches(id, input.worldId) ||
+    !matches(id, input.startReceiptId) ||
+    !matches(integer, input.closedThroughBoundaryIndex) ||
+    !matches(hash, input.closedHeadFactSha256) ||
     !isSimTime(input.simTime) ||
     !Array.isArray(input.currentBoundaryPhaseReceipts) ||
     input.currentBoundaryPhaseReceipts.length > SETTLEMENT_STAGE_ENTRIES.length
@@ -91,7 +95,7 @@ export function deriveDailySettlementFrontier(
       r.stageRegistryVersion !== SETTLEMENT_STAGE_REGISTRY_VERSION ||
       r.engineMappingVersion !== ENGINE_STAGE_MAPPING_VERSION ||
       r.predecessorFactSha256 !== predecessor ||
-      !hash.test(r.factSha256) ||
+      !matches(hash, r.factSha256) ||
       seen.has(r.factSha256)
     )
       throw Error('DAILY_SETTLEMENT_PHASE_RECEIPT_LINEAGE_INVALID');
@@ -140,7 +144,7 @@ export function deriveDailySettlementFrontier(
 export function nextDailySettlementBoundarySimTime(
   closedThroughBoundaryIndex: string,
 ): SimTime {
-  if (!integer.test(closedThroughBoundaryIndex))
+  if (!matches(integer, closedThroughBoundaryIndex))
     throw Error('DAILY_SETTLEMENT_BOUNDARY_INDEX_INVALID');
   return SimTime.fromTicks(
     ((BigInt(closedThroughBoundaryIndex) + 1n) * ticksPerDay).toString(),
