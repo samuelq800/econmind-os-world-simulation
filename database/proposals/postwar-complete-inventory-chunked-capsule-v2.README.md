@@ -29,3 +29,15 @@ and role fixtures are synthetic; the 863 source rows are actual official release
 data. Both Industry and Trade reads match all 70 countries and original
 financial subset; idempotency, immutability, H0, bad input, revocation and ACL
 checks pass. This is not evidence of production installation or readiness.
+
+The private read primitive is a static opening source after H0, not a current
+inventory or player-facing interface; the existing H0-only authorized reader
+adaptation separately rejects non-H0. The exact repository fence body/owner/ACL
+is a hard prerequisite and must exist in production before protected installation.
+Synthetic fence infrastructure is not a production fence/ACL proof. The fixed
+owner cannot UPDATE, DELETE, or TRUNCATE the capsule (negative fixture tests).
+A separately approved restricted-installer test is mandatory before activation:
+exact parent-table/column REFERENCES for all four FKs, scoped owner transition,
+temporary membership/CREATE only as necessary, complete before/after role/ACL
+restoration, exact real catalog/RLS/body checks. No grant is supplied by this
+proposal and the superuser fixture must not be interpreted as deployability.
