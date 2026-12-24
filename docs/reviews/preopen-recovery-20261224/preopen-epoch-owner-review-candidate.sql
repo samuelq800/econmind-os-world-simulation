@@ -83,6 +83,21 @@ end $owner_restored$;
 -- The existing independently protected issuer is the sole writer of permits.
 -- It must bind native approval, exact reviewed image/host and actual live backend
 -- before insertion. Existing v1 ticket cannot coexist with v2.
+-- Single protocol cutover: lock the legacy permit table before installing
+-- V2. No old row may exist. Preserve old table/history/RPCs but permanently
+-- reject new V1 inserts using the existing immutable-history trigger.
+-- This is inside the exact native candidate transaction, not a separate write.
+lock table world_v2.preopen_ticket in access exclusive mode;
+do $legacy_guard$ begin
+ if exists(select from world_v2.preopen_ticket)
+   or exists(select from world_v2.world_writer_lease)
+   or not exists(select from pg_class where oid='world_v2.preopen_ticket'::regclass
+      and relowner='postgres'::regrole and relkind='r' and not relispartition and not relhassubclass)
+ then raise exception 'PREOPEN_EPOCH_V1_CUTOVER_REQUIRES_EMPTY_HISTORY'; end if;
+end $legacy_guard$;
+create trigger preopen_ticket_v2_cutover_no_insert before insert on world_v2.preopen_ticket
+ for each statement execute function world_v2.reject_authoritative_history_mutation();
+
 create table world_v2.preopen_epoch_ticket (
  like world_v2.preopen_ticket including constraints,
  authority_epoch bigint not null check(authority_epoch>0),

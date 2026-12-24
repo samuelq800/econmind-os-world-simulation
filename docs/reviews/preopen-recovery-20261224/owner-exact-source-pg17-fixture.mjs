@@ -219,6 +219,10 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     const extend='select world_v2.extend_preopen_epoch_held($1,$2,$3,$4,$5,$6,$7,$8,$9)';
     const args=f=>[world,f.holder_id,f.registration_ref,f.revision,String(Number(f.ordinal)+1),f.acquired,f.renewed,f.expiry,f.fencing_token];
     const checkpoint=async epoch=>(await admin.query('select world_v2.review_preopen_epoch_issuer_checkpoint($1,$2) state',[world,epoch])).rows[0].state;
+    // A stale native V1 workflow must fail even before a V2 permit exists.
+    await assert.rejects(admin.query('insert into world_v2.preopen_ticket default values'),{code:'55000'});
+    await assert.rejects(writer.query('insert into world_v2.preopen_ticket default values'),{code:'42501'});
+    console.log('V1_INSERT_CLOSED_V2_CUTOVER_PASS');
     const zero=await checkpoint(1);assert.equal(zero.prior,null);assert.equal(zero.expiredAttempt,null);
     await assert.rejects(writer.query('select world_v2.review_preopen_epoch_issuer_checkpoint($1,$2)',[world,1]),{code:'42501'});
     const scope='select world_v2.assert_preopen_epoch_issuer_sources($1,$2,$3)';
