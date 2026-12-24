@@ -326,7 +326,18 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     // only on the checked disposable PG17 fixture. The published artifact
     // itself must fail at its unconditional abort; no real endpoint is called.
     const {renderContinuousEpochFoundationReview,readFoundationSources,reviewEnvelope:envelope}=await import('./continuous-epoch-foundation-renderer.mjs');
-    const rendered=renderContinuousEpochFoundationReview(readFoundationSources(root));
+    const foundationSources=readFoundationSources(root);
+    const rendered=renderContinuousEpochFoundationReview(foundationSources);
+    const {reviewFreshContinuousFoundationCatalog}=await import('./continuous-fresh-core-catalog-review.mjs');
+    const {clock:clockHead,...parts}=foundationSources.parts;
+    const exactFoundationCatalog=reviewFreshContinuousFoundationCatalog({...foundationSources.base,clockHead,...parts});
+    const catalogRead=async sql=>{
+      const results=await admin.query(sql);
+      assert.ok(Array.isArray(results));
+      const row=results.find(v=>v.command==='SELECT')?.rows;
+      assert.equal(row?.length,1);
+      return Object.values(row[0])[0];
+    };
     assert.equal(rendered.canInstall,false);
     await assert.rejects(admin.query(rendered.sql),e=>{if(e.position) console.error('REVIEW_SQL_PARSE_CONTEXT',e.position,rendered.sql.slice(Number(e.position)-130,Number(e.position)+130));return /CONTINUOUS_EPOCH_FOUNDATION_REVIEW_ONLY/.test(e.message);});
     await admin.query('rollback');
@@ -350,7 +361,18 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
 
     await admin.query("create table public.season1_world_launch_check (\r\n  season_code text primary key check (season_code = 'season-1'),\r\n  world_id text not null check (world_id ~ '^[A-Z][A-Z0-9_-]{0,99}$'),\r\n  candidate_sha256 text not null check (candidate_sha256 ~ '^[a-f0-9]{64}$' and candidate_sha256 !~ '^0+$'),\r\n  evidence_sha256 text not null check (evidence_sha256 ~ '^[a-f0-9]{64}$' and evidence_sha256 !~ '^0+$'),\r\n  database_connected boolean not null,\r\n  opening_verified boolean not null,\r\n  runtime_authorized boolean not null,\r\n  checked_at timestamptz not null default clock_timestamp()\r\n);");
     const fixtureSQL=rendered.sql.replace(envelope,'begin;\n').replace(/\nrollback;\n$/,'\ncommit;\n');
+    const beforeFoundation=await catalogRead(exactFoundationCatalog.preflight);
+    assert.deepEqual(beforeFoundation,{read_only:true,h0:true,tables_absent:true,functions_absent:true,epoch_bridge_present:true});
     await admin.query(fixtureSQL);
+    const expectedFoundation={read_only:true,h0:true,tables_count:17,function_bodies_count:27,function_acl_owner_and_definer_count:27,tables_rls_and_raw_acl:true,all_empty:true};
+    assert.deepEqual(await catalogRead(exactFoundationCatalog.postflight),expectedFoundation);
+    // Prove the exact readback rejects an unintended raw application grant.
+    const targetTable=exactFoundationCatalog.tables[0];
+    await admin.query('grant select on '+targetTable+' to authenticated');
+    try { assert.equal((await catalogRead(exactFoundationCatalog.postflight)).tables_rls_and_raw_acl,false); }
+    finally { await admin.query('revoke select on '+targetTable+' from authenticated'); }
+    assert.deepEqual(await catalogRead(exactFoundationCatalog.postflight),expectedFoundation);
+    console.log('C_FRESH_EXACT_CATALOG_READBACK_PG17_PASS',JSON.stringify(expectedFoundation));
     // Actual source schemas, not fabricated target columns. All target
     // relations are initially empty and closed to ordinary application roles.
     for(const tab of rendered.tables){
