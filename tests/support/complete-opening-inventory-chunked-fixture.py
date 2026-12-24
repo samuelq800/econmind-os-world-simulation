@@ -43,7 +43,37 @@ CREATE TABLE world_v2.postwar_office_projection_page(document_ref text,page_inde
 CREATE TABLE world_v2.postwar_office_projection_revocation(document_ref text PRIMARY KEY,world_id text);
 CREATE FUNCTION world_v2.reject_authoritative_history_mutation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture immutable'; END $$;
 CREATE FUNCTION world_v2.guard_verified_chunked_projection_document() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'FIXTURE_LEGACY_GUARD'; END $$;
-CREATE FUNCTION world_v2.lock_postwar_source_revocation_fences(text) RETURNS void LANGUAGE sql AS $$ SELECT $$;
+CREATE ROLE world_v2_revocation_fence_owner NOLOGIN;
+GRANT USAGE ON SCHEMA world_v2 TO world_v2_revocation_fence_owner;
+CREATE TABLE world_v2.postwar_source_revocation_fence(world_id text PRIMARY KEY);
+INSERT INTO world_v2.postwar_source_revocation_fence VALUES('WORLD_POSTWAR_GCU_OPENING_20261029_V1');
+GRANT SELECT,UPDATE ON world_v2.postwar_source_revocation_fence TO world_v2_revocation_fence_owner;
+-- Fixture-only placeholder advance trigger; actual C fence migration and role/ACL/RLS
+-- are a separate protected prerequisite, not proven by these synthetic tables.
+CREATE FUNCTION world_v2.advance_postwar_revocation_fence() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TRIGGER a00_postwar_revocation_fence BEFORE INSERT OR UPDATE OR DELETE ON world_v2.runtime_admission_publication_revocation FOR EACH ROW EXECUTE FUNCTION world_v2.advance_postwar_revocation_fence();
+CREATE TRIGGER a00_postwar_revocation_fence BEFORE INSERT OR UPDATE OR DELETE ON world_v2.postwar_office_projection_revocation FOR EACH ROW EXECUTE FUNCTION world_v2.advance_postwar_revocation_fence();
+create function world_v2.lock_postwar_source_revocation_fences(p_world text)returns void language plpgsql security definer set search_path=pg_catalog as $$
+declare effective name;allowed boolean:=false;n text;begin
+ effective:=case when current_setting('role')='none'then session_user else current_setting('role')::name end;
+ if p_world is null or p_world!~'^[A-Z][A-Z0-9]*([_-][A-Z0-9]+)*$'then raise exception 'REVOCATION_FENCE_EXACT_WORLD_REQUIRED'using errcode='22023';end if;
+ if exists(select 1 from pg_roles where rolname=effective and(rolsuper or rolbypassrls or rolcreatedb or rolcreaterole or rolreplication))or pg_has_role(effective,'world_v2_revocation_fence_owner','MEMBER')then raise exception 'REVOCATION_FENCE_FIXED_READER_REQUIRED'using errcode='42501';end if;
+ foreach n in array array['world_v2_social_source_reader','world_v2_finance_budget_source_reader','world_v2_day_one_fx_source_reader','world_v2_captain_source_reader','world_v2_cb_omo_source_reader','world_v2_postwar_narrow_trade_source','world_v2_industry_source_reader','world_v2_postwar_projection_publisher','world_v2_social_source_publisher','world_v2_industry_source_publisher']loop
+  if to_regrole(n)is not null and pg_has_role(effective,n,'MEMBER')then allowed:=true;end if;
+ end loop;
+ if not allowed then raise exception 'REVOCATION_FENCE_FIXED_READER_REQUIRED'using errcode='42501';end if;
+ if current_setting('transaction_isolation')not in('repeatable read','serializable')or current_setting('transaction_read_only')<>'off'then raise exception 'REVOCATION_FENCE_HELD_WRITE_RR_REQUIRED'using errcode='25001';end if;
+ foreach n in array array['runtime_admission_publication_revocation','social_operating_source_revocation','social_operating_match_publisher_revocation','finance_budget_policy_revocation','finance_budget_capacity_revocation','captain_operating_source_revocation','central_bank_omo_revocation','postwar_narrow_trade_rights_revocation','postwar_day_one_fx_source_revocation','postwar_day_one_fx_quote_revocation','postwar_beneficial_rent_revocation','postwar_beneficial_rent_publication_revocation','postwar_industry_original_revocation','postwar_industry_first_day_source_revocation','world_command_execution_revocation','world_actor_binding_revocation','world_actor_reader_scope_revocation','postwar_office_projection_revocation','postwar_paged_current_revocation','current_commit_authorization','runtime_read_seat','projection_entitlement']loop
+  if to_regclass('world_v2.'||n)is not null and not exists(select 1 from pg_trigger t where t.tgrelid=to_regclass('world_v2.'||n)and t.tgname='a00_postwar_revocation_fence'and t.tgfoid='world_v2.advance_postwar_revocation_fence()'::regprocedure and t.tgenabled='O'and not t.tgisinternal)then raise exception 'REVOCATION_FENCE_TRIGGER_COVERAGE_REQUIRED:%',n using errcode='55000';end if;
+ end loop;
+ perform set_config('econmind.revocation_fence_world',p_world,true);
+ perform 1 from world_v2.postwar_source_revocation_fence where world_id=p_world for share;
+ if not found then raise exception 'REVOCATION_FENCE_REGISTERED_WORLD_REQUIRED'using errcode='55000';end if;
+end;$$;
+ALTER FUNCTION world_v2.lock_postwar_source_revocation_fences(text) OWNER TO world_v2_revocation_fence_owner;
+REVOKE ALL ON FUNCTION world_v2.lock_postwar_source_revocation_fences(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION world_v2.lock_postwar_source_revocation_fences(text) TO world_v2_postwar_projection_owner,world_v2_postwar_projection_publisher;
+
 CREATE FUNCTION world_v2.postwar_projection_admission_header(text) RETURNS SETOF world_v2.runtime_opening_admission LANGUAGE sql AS $$ SELECT * FROM world_v2.runtime_opening_admission $$;
 GRANT SELECT ON ALL TABLES IN SCHEMA world_v2 TO world_v2_postwar_projection_owner;
 -- pg row locks require UPDATE privilege on at least one column even for SELECT FOR SHARE.
@@ -96,6 +126,13 @@ GRANT UPDATE ON world_v2.world_head,world_v2.runtime_admission_publication_permi
  IF n<>70 THEN RAISE EXCEPTION 'UNEXPECTED_ROSTER'; END IF;
  END $$;
  COMMIT;
+ BEGIN;
+ SET LOCAL ROLE world_v2_postwar_projection_owner;
+ DO $$ BEGIN
+ BEGIN TRUNCATE world_v2.postwar_complete_inventory_capsule_v2; RAISE EXCEPTION 'UNEXPECTED_TRUNCATE';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'fixture immutable' THEN RAISE; END IF; END;
+ END $$;
+ ROLLBACK;
  DO $$ BEGIN
  IF (SELECT count(*) FROM world_v2.postwar_complete_inventory_capsule_v2)<>70 OR
  (SELECT sum(jsonb_array_length(full_rows)) FROM world_v2.postwar_complete_inventory_capsule_v2)<>863 OR

@@ -35,6 +35,9 @@ CREATE TABLE world_v2.postwar_social_prefix_document(dummy int);
 CREATE TABLE world_v2.postwar_social_current_coverage(dummy int);
 CREATE TABLE world_v2.postwar_social_prefix_page(dummy int);
 GRANT SELECT ON world_v2.current_commit_authorization,world_v2.runtime_read_seat,world_v2.projection_entitlement TO world_v2_postwar_projection_owner;
+CREATE TRIGGER a00_postwar_revocation_fence BEFORE INSERT OR UPDATE OR DELETE ON world_v2.current_commit_authorization FOR EACH ROW EXECUTE FUNCTION world_v2.advance_postwar_revocation_fence();
+CREATE TRIGGER a00_postwar_revocation_fence BEFORE INSERT OR UPDATE OR DELETE ON world_v2.runtime_read_seat FOR EACH ROW EXECUTE FUNCTION world_v2.advance_postwar_revocation_fence();
+CREATE TRIGGER a00_postwar_revocation_fence BEFORE INSERT OR UPDATE OR DELETE ON world_v2.projection_entitlement FOR EACH ROW EXECUTE FUNCTION world_v2.advance_postwar_revocation_fence();
 INSERT INTO world_v2.current_commit_authorization SELECT world_id,country_id,country_id,office_id,country_id,'1',CASE office_id WHEN 'INDUSTRY' THEN 'INDUSTRY_PRODUCTION' ELSE 'TRADE_POLICY' END,true FROM world_v2.postwar_office_projection_document;
 INSERT INTO world_v2.runtime_read_seat SELECT world_id,country_id,country_id,office_id,country_id,'1',country_id||office_id FROM world_v2.postwar_office_projection_document;
 INSERT INTO world_v2.projection_entitlement SELECT world_id,country_id,'1','OFFICE_PRIVATE','OFFICE_'||upper(encode(convert_to(country_id,'UTF8'),'hex'))||'_'||upper(encode(convert_to(office_id,'UTF8'),'hex')),true,NULL FROM world_v2.postwar_office_projection_document;
@@ -77,19 +80,6 @@ END $$;
 COMMIT;
 RESET SESSION AUTHORIZATION;
 BEGIN;
--- Disposable fixture-only simulation: no complete capsule, never a production action.
-TRUNCATE world_v2.postwar_complete_inventory_capsule_v2;
-SET SESSION AUTHORIZATION fixture_reader;
-DO $$ DECLARE r record;BEGIN
- PERFORM set_config('request.jwt.claim.sub','COUNTRY_01',true);
- SELECT * INTO STRICT r FROM world_v2.read_postwar_office_projection_page('WORLD_POSTWAR_GCU_OPENING_20261029_V1','INDUSTRY','opening-inventory-entries',0,100,NULL);
- IF r.status<>'UNAVAILABLE' OR r.rows_text<>'[]' THEN RAISE EXCEPTION 'READER_LEGACY_FALLBACK'; END IF;
- SELECT * INTO STRICT r FROM world_v2.read_postwar_office_projection_page('WORLD_POSTWAR_GCU_OPENING_20261029_V1','INDUSTRY','regional-source-capacity',0,100,NULL);
- IF r.status<>'UNAVAILABLE' OR r.rows_text<>'[]' THEN RAISE EXCEPTION 'READER_UNRELATED_SCOPE'; END IF;
-END $$;
-RESET SESSION AUTHORIZATION;
-ROLLBACK;
-BEGIN;
 INSERT INTO world_v2.postwar_office_projection_revocation VALUES('COUNTRY_01TRADE','WORLD_POSTWAR_GCU_OPENING_20261029_V1');
 SET SESSION AUTHORIZATION fixture_reader;
 DO $$ DECLARE r record;BEGIN
@@ -111,5 +101,10 @@ RESET SESSION AUTHORIZATION;
 ROLLBACK;
 SELECT 'COMPLETE_V2_H0_EXISTING_READER_NATIVE_PASS 140 exact authorized office reads, pagination, stale version, empty, no seat denied, unchanged ACL';
 """
- with a.output.open('x',encoding='utf8',newline='\n') as f:f.write(a.base_fixture.read_text(encoding='utf8')+'\n'+setup+'\n'+ '\n'.join([allowed,seat,doc,v1,wrapper])+'\n'+grants+'\n'+adapter.replace(sentinel,'')+'\n'+checks)
+ missing="BEGIN READ ONLY;\n-- Genuine empty capsule prior to isolated publication, no destructive reset.\nSET SESSION AUTHORIZATION fixture_reader;\nDO $$ DECLARE r record;BEGIN\n PERFORM set_config('request.jwt.claim.sub','COUNTRY_01',true);\n SELECT * INTO STRICT r FROM world_v2.read_postwar_office_projection_page('WORLD_POSTWAR_GCU_OPENING_20261029_V1','INDUSTRY','opening-inventory-entries',0,100,NULL);\n IF r.status<>'UNAVAILABLE' OR r.rows_text<>'[]' THEN RAISE EXCEPTION 'READER_LEGACY_FALLBACK'; END IF;\n SELECT * INTO STRICT r FROM world_v2.read_postwar_office_projection_page('WORLD_POSTWAR_GCU_OPENING_20261029_V1','INDUSTRY','regional-source-capacity',0,100,NULL);\n IF r.status<>'UNAVAILABLE' OR r.rows_text<>'[]' THEN RAISE EXCEPTION 'READER_UNRELATED_SCOPE'; END IF;\nEND $$;\nRESET SESSION AUTHORIZATION;\nROLLBACK;\n"
+ fixture=a.base_fixture.read_text(encoding='utf8')
+ marker='BEGIN ISOLATION LEVEL SERIALIZABLE;\n SET LOCAL ROLE fixture_publisher;'
+ assert fixture.count(marker)==1
+ before,after=fixture.split(marker)
+ with a.output.open('x',encoding='utf8',newline='\n') as f:f.write(before+'\n'+setup+'\n'+ '\n'.join([allowed,seat,doc,v1,wrapper])+'\n'+grants+'\n'+adapter.replace(sentinel,'')+'\n'+missing+'\n'+marker+after+'\n'+checks)
 if __name__=='__main__':main()

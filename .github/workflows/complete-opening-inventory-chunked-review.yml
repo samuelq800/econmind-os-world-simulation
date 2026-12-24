@@ -29,10 +29,12 @@ jobs:
           python3 tools/derive-complete-opening-inventory-chunked.py --release "$d/release.zip" --output "$d/packet.json"
           python3 tests/support/complete-opening-inventory-chunked-fixture.py --packet "$d/packet.json" --proposal database/proposals/postwar-complete-inventory-chunked-capsule-v2.sql --output "$d/fixture.sql"
           docker run -d --rm --network none --memory 512m --cpus 1 --name "$container" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17-alpine
-          for i in $(seq 1 30); do
-            if docker exec "$container" pg_isready -U postgres; then break; fi
+          ready=0
+          for i in $(seq 1 60); do
+            if docker exec "$container" psql -h 127.0.0.1 -XAt -U postgres -c 'SELECT 1' | grep -qx 1; then ready=1; break; fi
             sleep 1
           done
+          test "$ready" = 1
           python3 tools/render-complete-inventory-chunked-reader-v2.py --check
           python3 tests/support/complete-inventory-chunked-reader-fixture.py --base-fixture "$d/fixture.sql" --output "$d/reader-fixture.sql"
-          docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U postgres < "$d/reader-fixture.sql"
+          docker exec -i "$container" psql -h 127.0.0.1 -X -q -v ON_ERROR_STOP=1 -U postgres < "$d/reader-fixture.sql"

@@ -16,6 +16,12 @@ BEGIN
     AND t.tgenabled='O' AND NOT t.tgisinternal
     AND t.tgtype=7)
  THEN RAISE EXCEPTION 'COMPLETE_V2_LEGACY_GUARD_REQUIRED'; END IF;
+ IF NOT EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure('world_v2.lock_postwar_source_revocation_fences(text)')
+   AND pg_get_userbyid(p.proowner)='world_v2_revocation_fence_owner' AND p.prosecdef
+   AND p.proconfig=ARRAY['search_path=pg_catalog']::text[]
+   AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='5794cbf34e76865a634aedd04fd1df14108f0bd2bd14b78d1a2aff4a65461d09')
+ OR NOT has_function_privilege('world_v2_postwar_projection_owner','world_v2.lock_postwar_source_revocation_fences(text)','EXECUTE')
+ THEN RAISE EXCEPTION 'COMPLETE_V2_EXACT_FENCE_REQUIRED'; END IF;
 END $preflight$;
 
 CREATE TABLE world_v2.postwar_complete_inventory_capsule_v2 (
@@ -47,6 +53,8 @@ CREATE POLICY complete_v2_scoped_owner_insert ON world_v2.postwar_complete_inven
  FOR INSERT TO world_v2_postwar_projection_owner WITH CHECK(current_user='world_v2_postwar_projection_owner' AND world_id=current_setting('econmind.postwar_projection_world',true));
 CREATE TRIGGER complete_v2_immutable BEFORE UPDATE OR DELETE ON world_v2.postwar_complete_inventory_capsule_v2
  FOR EACH ROW EXECUTE FUNCTION world_v2.reject_authoritative_history_mutation();
+CREATE TRIGGER complete_v2_no_truncate BEFORE TRUNCATE ON world_v2.postwar_complete_inventory_capsule_v2
+ FOR EACH STATEMENT EXECUTE FUNCTION world_v2.reject_authoritative_history_mutation();
 
 -- Generated using actual native PG JSONB from the official release, NOT production rows.
 -- SHA of native pin JSON: dee2101cae28ff70c1d0adef4e10f3481d04b37e7bc32407eb33d2c2fcf0d1db.
@@ -222,7 +230,9 @@ ALTER FUNCTION world_v2.publish_complete_inventory_v2(text,text,jsonb) OWNER TO 
 REVOKE ALL ON FUNCTION world_v2.publish_complete_inventory_v2(text,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION world_v2.publish_complete_inventory_v2(text,text,jsonb) TO world_v2_postwar_projection_publisher;
 
--- Internal consumer bridge only. No client, generic publisher, or runtime-wide
+-- Internal STATIC opening-source primitive; it does not represent current inventory
+-- and may return the immutable opening snapshot after H0. The separately reviewed
+-- existing H0 client adapter checks actual head before this call. No client, generic publisher, or runtime-wide
 -- authority. Existing authorized read endpoints must separately pin/adapt their
 -- current bodies; no fall back to legacy incomplete inventory.
 CREATE FUNCTION world_v2.read_complete_inventory_v2(p_world text,p_country text,p_office text)
