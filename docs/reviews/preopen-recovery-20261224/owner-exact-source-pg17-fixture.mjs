@@ -89,7 +89,7 @@ ${src('0006_world_v2_writer_lease_lineage_guard.sql')}
 insert into world_v2.world_head values(${qq(world)},0,0);
 insert into world_v2.opening_seed values(${qq(world)},${qq(fp)},${qq(seed)},0);
 insert into world_v2.runtime_opening_admission values(${qq(world)},${qq(admission)},${qq(seed)},${qq(fp)},'MODEL_FIXTURE','REPLAY_FIXTURE',clock_timestamp());
-insert into world_v2.runtime_admission_publication_permit values('TEST_ONLY_ID',${qq(hex)},${qq(world)},${qq(seed)},${qq(fp)},'MODEL_FIXTURE','REPLAY_FIXTURE',clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour');
+insert into world_v2.runtime_admission_publication_permit values('TEST_ONLY_ID',${qq(hex)},${qq(world)},${qq(seed)},${qq(fp)},'MODEL_FIXTURE','REPLAY_FIXTURE',clock_timestamp()-interval '1 hour',date_trunc('milliseconds',clock_timestamp())+interval '1 hour');
 insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNTRY_'||lpad(i::text,2,'0'),'TEST_CAPACITY_'||i,${qq(fp)},${qq(admission)},encode(sha256(convert_to(i::text,'UTF8')),'hex') from generate_series(1,70) i;
 `);
     // Reproduce the observed production actor/owner graph, not a fixture in
@@ -210,16 +210,21 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     const issue = async (client,epoch) => {
       const ident=(await client.query('select pg_backend_pid() pid,pg_postmaster_start_time()::text started,backend_start::text backend,usesysid::text oid,system_user auth from pg_stat_activity where pid=pg_backend_pid()')).rows[0];
       assert.equal(ident.auth,'scram-sha-256:'+conf.w);
-      await admin.query(`insert into world_v2.preopen_epoch_ticket(world_id,registration_ref,holder_id,batch_id,admission_ref,capacity_binding_sha256,target_sha256,release_sha256,witness_sha256,instance_sha256,login_oid,session_pid,server_start,backend_start,revision,ttl_ms,valid_from,valid_until,authority_epoch,native_run_id,authority_sha256,authority_until) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,7,3000,clock_timestamp()-interval '1 second',clock_timestamp()+interval '30 seconds',$15,$16,$17,clock_timestamp()+interval '1 hour')`,[world,'TEST_REG_'+epoch,'TEST_HOLDER_'+epoch,batch,admission,cap,t,hex,witness,hex,ident.oid,ident.pid,ident.started,ident.backend,epoch,9000+epoch,String(epoch).repeat(64)]);
+      await admin.query(`insert into world_v2.preopen_epoch_ticket(world_id,registration_ref,holder_id,batch_id,admission_ref,capacity_binding_sha256,target_sha256,release_sha256,witness_sha256,instance_sha256,login_oid,session_pid,server_start,backend_start,revision,ttl_ms,valid_from,valid_until,authority_epoch,native_run_id,authority_sha256,authority_until) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,7,3000,date_trunc('milliseconds',clock_timestamp())-interval '1 second',date_trunc('milliseconds',clock_timestamp())+interval '30 seconds',$15,$16,$17,date_trunc('milliseconds',clock_timestamp())+interval '1 hour')`,[world,'TEST_REG_'+epoch,'TEST_HOLDER_'+epoch,batch,admission,cap,t,hex,witness,hex,ident.oid,ident.pid,ident.started,ident.backend,epoch,9000+epoch,String(epoch).repeat(64)]);
     };
     const read=async()=>[(await fact.query('select * from world_v2.read_preopen_epoch_fact($1)',[world])).rows[0],(await state.query('select * from world_v2.read_preopen_epoch_current($1)',[world])).rows[0]];
     const extend='select world_v2.extend_preopen_epoch_held($1,$2,$3,$4,$5,$6,$7,$8,$9)';
     const args=f=>[world,f.holder_id,f.registration_ref,f.revision,String(Number(f.ordinal)+1),f.acquired,f.renewed,f.expiry,f.fencing_token];
+    const checkpoint=async epoch=>(await admin.query('select world_v2.review_preopen_epoch_issuer_checkpoint($1,$2) state',[world,epoch])).rows[0].state;
+    const zero=await checkpoint(1);assert.equal(zero.prior,null);assert.equal(zero.expiredAttempt,null);
+    await assert.rejects(writer.query('select world_v2.review_preopen_epoch_issuer_checkpoint($1,$2)',[world,1]),{code:'42501'});
     // Native approval whose host died before registration must not burn the fence.
     const dead=(await writer.query('select pg_backend_pid() pid,pg_postmaster_start_time()::text started,backend_start::text backend,usesysid::text oid from pg_stat_activity where pid=pg_backend_pid()')).rows[0];
-    await admin.query(`insert into world_v2.preopen_epoch_ticket(world_id,registration_ref,holder_id,batch_id,admission_ref,capacity_binding_sha256,target_sha256,release_sha256,witness_sha256,instance_sha256,login_oid,session_pid,server_start,backend_start,revision,ttl_ms,valid_from,valid_until,authority_epoch,native_run_id,authority_sha256,authority_until) values($1,'TEST_EXPIRED_REG_1','TEST_DEAD_HOLDER',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,7,3000,clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute',1,8001,$13,clock_timestamp()+interval '1 hour')`,[world,batch,admission,cap,t,hex,witness,hex,dead.oid,dead.pid,dead.started,dead.backend,'d'.repeat(64)]);
+    await admin.query(`insert into world_v2.preopen_epoch_ticket(world_id,registration_ref,holder_id,batch_id,admission_ref,capacity_binding_sha256,target_sha256,release_sha256,witness_sha256,instance_sha256,login_oid,session_pid,server_start,backend_start,revision,ttl_ms,valid_from,valid_until,authority_epoch,native_run_id,authority_sha256,authority_until) values($1,'TEST_EXPIRED_REG_1','TEST_DEAD_HOLDER',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,7,3000,date_trunc('milliseconds',clock_timestamp())-interval '2 minutes',date_trunc('milliseconds',clock_timestamp())-interval '1 minute',1,8001,$13,date_trunc('milliseconds',clock_timestamp())+interval '1 hour')`,[world,batch,admission,cap,t,hex,witness,hex,dead.oid,dead.pid,dead.started,dead.backend,'d'.repeat(64)]);
     await assert.rejects(release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_EXPIRED_REG_1']));
+    const expired=await checkpoint(1);assert.equal(expired.expiredAttempt.registrationRef,'TEST_EXPIRED_REG_1');assert.equal(expired.expiredAttempt.registered,false);assert.match(expired.expiredAttempt.validUntil,/\.\d{3}Z$/);
     await issue(writer,1);
+    await assert.rejects(checkpoint(1));
     await assert.rejects(writer.query('select * from world_v2.preopen_epoch_ticket'),{code:'42501'});
     await release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_1']);
     let [f,s]=await read();
@@ -230,6 +235,7 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     assert.equal(renewed.ordinal,'2');assert.equal(renewed.fencing_token,'1');
     assert(Date.parse(renewed.expiry)>Date.parse(f.expiry));
     await assert.rejects(writer.query(extend,args(f)));
+    await assert.rejects(checkpoint(2));
     const writer2=c(conf.w);await writer2.connect();all.push(writer2);
     await issue(writer2,2);
     await assert.rejects(release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_2']));
@@ -242,6 +248,8 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await new Promise(r=>setTimeout(r,80));
     await writer2.query(extend,args(f2));
     const [final]=await read();assert.equal(final.fencing_token,'2');assert.equal(final.ordinal,'2');
+    await new Promise(r=>setTimeout(r,Math.max(0,Date.parse(final.expiry)-Date.now())+250));
+    const third=await checkpoint(3);assert.equal(third.prior.fencingToken,'2');assert.equal(third.prior.registrationRef,'TEST_REG_2');assert.equal(third.prior.nativeRunId,'9002');assert.equal(third.expiredAttempt,null);
     await assert.rejects(admin.query('select count(*) from world_v2.preopen_epoch_registration'),{code:'42501'});
     const counts=(await superuser.query('select (select count(*)::int from world_v2.preopen_epoch_registration) registrations,(select count(*)::int from world_v2.preopen_epoch_lease_fact) facts,(select count(*)::int from world_v2.preopen_epoch_ticket) permits,(select count(*)::int from world_v2.preopen_ticket) old_permits,(select world_version::int from world_v2.world_head) world_version,(select event_sequence::int from world_v2.world_head) event_sequence')).rows[0];
     assert.deepEqual(counts,{registrations:2,facts:4,permits:3,old_permits:0,world_version:0,event_sequence:0});
