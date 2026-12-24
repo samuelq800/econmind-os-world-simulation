@@ -13,6 +13,7 @@ type Options = Pick<
   | 'worldId'
   | 'workerId'
   | 'registrationRef'
+  | 'fencingToken'
   | 'idleMinMs'
   | 'idleMaxMs'
   | 'renewBeforeMs'
@@ -21,6 +22,7 @@ type Options = Pick<
   readonly fact: ClientConfig;
   readonly state: ClientConfig;
   readonly checkInMs: number;
+  readonly leaseProtocol: 'legacy-v1' | 'epoch-v2';
   readonly verifySessionAffinity?: boolean;
 };
 
@@ -36,7 +38,21 @@ const extend = 'select world_v2.extend_preopen_held($1,$2,$3,$4,$5,$6,$7,$8)';
  * ordinal 1. The host retains these exact sessions. They are never pooled,
  * retried or exposed to command execution. All calls use autocommit. */
 export async function connectPreopenPostgres(options: Options) {
-  const { worldId, workerId, registrationRef, checkInMs } = options;
+  const { worldId, workerId, registrationRef, fencingToken, checkInMs } =
+    options;
+  const v2 = options.leaseProtocol === 'epoch-v2';
+  if (
+    !['legacy-v1', 'epoch-v2'].includes(options.leaseProtocol) ||
+    (!v2 && fencingToken !== '1')
+  )
+    throw Error('PREOPEN_EXACT_LEASE_PROTOCOL_REQUIRED');
+  // This value is a trusted host pin, never adopted from an observed DB row.
+  if (
+    typeof fencingToken !== 'string' ||
+    !/^[1-9][0-9]{0,18}$/u.test(fencingToken) ||
+    BigInt(fencingToken) > 9223372036854775807n
+  )
+    throw Error('PREOPEN_EXPECTED_FENCE_REQUIRED');
   if (
     !Number.isSafeInteger(checkInMs) ||
     checkInMs < 1 ||
@@ -90,7 +106,7 @@ export async function connectPreopenPostgres(options: Options) {
       if (
         row.registration_ref !== registrationRef ||
         lease.holderId !== workerId ||
-        lease.fencingToken !== '1'
+        lease.fencingToken !== fencingToken
       )
         throw Error('PREOPEN_SCOPE_MISMATCH');
       return { row, lease, revision: String(row.revision) };
@@ -102,7 +118,9 @@ export async function connectPreopenPostgres(options: Options) {
     async readLatestFact(signal) {
       const { row, lease, revision } = await read(
         fact,
-        'select * from world_v2.read_preopen_fact($1)',
+        v2
+          ? 'select * from world_v2.read_preopen_epoch_fact($1)'
+          : 'select * from world_v2.read_preopen_fact($1)',
         signal,
       );
       return { registrationRef, revision, ordinal: row.ordinal, lease };
@@ -110,7 +128,9 @@ export async function connectPreopenPostgres(options: Options) {
     async readCurrent(signal) {
       const { row, lease, revision } = await read(
         state,
-        'select * from world_v2.read_preopen_current($1)',
+        v2
+          ? 'select * from world_v2.read_preopen_epoch_current($1)'
+          : 'select * from world_v2.read_preopen_current($1)',
         signal,
       );
       return {
@@ -136,6 +156,7 @@ export async function connectPreopenPostgres(options: Options) {
         control.workerId !== workerId ||
         control.registrationRef !== registrationRef ||
         prior.registrationRef !== registrationRef ||
+        l.fencingToken !== fencingToken ||
         control.revision !== prior.revision ||
         BigInt(prior.ordinal) + 1n !== BigInt(next) ||
         JSON.stringify(confirmed) !== JSON.stringify(l)
@@ -147,21 +168,27 @@ export async function connectPreopenPostgres(options: Options) {
       signal.addEventListener('abort', stop, { once: true });
       try {
         // node-postgres resolves after ReadyForQuery for the implicit transaction.
-        await writer.query(extend, [
-          worldId,
-          workerId,
-          registrationRef,
-          prior.revision,
-          next,
-          l.acquiredAtReal,
-          l.renewedAtReal,
-          l.expiresAtReal,
-        ]);
+        await writer.query(
+          v2
+            ? 'select world_v2.extend_preopen_epoch_held($1,$2,$3,$4,$5,$6,$7,$8,$9)'
+            : extend,
+          [
+            worldId,
+            workerId,
+            registrationRef,
+            prior.revision,
+            next,
+            l.acquiredAtReal,
+            l.renewedAtReal,
+            l.expiresAtReal,
+            ...(v2 ? [fencingToken] : []),
+          ],
+        );
         if (signal.aborted || stopped) return 'UNKNOWN';
         return 'COMMITTED';
       } catch {
         // Preserve readback until drain. No other backend can inherit this
-        // registration, even after a crash or a lost commit acknowledgement.
+        // registration or fencing epoch, even after a lost acknowledgement.
         stopped = true;
         return 'UNKNOWN';
       } finally {
@@ -174,7 +201,7 @@ export async function connectPreopenPostgres(options: Options) {
     worldId,
     workerId,
     registrationRef,
-    fencingToken: '1',
+    fencingToken,
     idleMinMs: options.idleMinMs,
     idleMaxMs: options.idleMaxMs,
     renewBeforeMs: options.renewBeforeMs,

@@ -22,13 +22,13 @@ const path = '/test-only/node.json';
 
 // Synthetic control and two separate projections of one committed transaction.
 // The real Resident and Core parser run in-process. No network, PG or scheduler.
-function example() {
+function example(fence = '1', observedFence = fence) {
   const start = Date.now();
   const original = parseWorldWriterLease({
     schemaVersion: 'world-writer-lease-v1',
     worldId: scope.worldId,
     holderId: scope.workerId,
-    fencingToken: '1',
+    fencingToken: observedFence,
     acquiredAtReal: iso(start - 4000),
     renewedAtReal: iso(start - 4000),
     expiresAtReal: iso(start + 1800),
@@ -92,6 +92,7 @@ function example() {
   const stop = new AbortController();
   const input = {
     ...scope,
+    fencingToken: fence,
     observe,
     lease: { status, renew: never, drain },
     advanceAndStage: never,
@@ -199,6 +200,40 @@ describe('trusted PREOPEN extension only', () => {
     expect(f.never).not.toHaveBeenCalled();
     expect(f.drain).toHaveBeenCalledTimes(1);
     expect(shutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('renews only the explicitly pinned successor epoch, with no clock or command', async () => {
+    const f = example('2');
+    f.observe
+      .mockImplementationOnce(async () => f.control())
+      .mockImplementation(async () => f.control('ENDED', '2'));
+    await f.run();
+    expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
+    expect((await f.port.readCurrent()).lease.fencingToken).toBe('2');
+    f.stopped();
+  });
+
+  it.each(['1', '3'])(
+    'rejects a DB-observed fence %s instead of adopting it',
+    async (observed) => {
+      const f = example('2', observed);
+      await expect(f.run()).rejects.toThrow(
+        'REGISTERED_RESIDENT_LEASE_MISMATCH',
+      );
+      expect(f.port.extendHeld).not.toHaveBeenCalled();
+      f.stopped();
+    },
+  );
+
+  it('rejects split old-fence readback while the pinned successor is held', async () => {
+    const f = example('2');
+    f.port.readLatestFact.mockResolvedValue({
+      ...f.held,
+      lease: parseWorldWriterLease({ ...f.original, fencingToken: '1' }),
+    });
+    await expect(f.run()).rejects.toThrow('REGISTERED_RESIDENT_LEASE_MISMATCH');
+    expect(f.port.extendHeld).not.toHaveBeenCalled();
+    f.stopped();
   });
 
   it('keeps legacy PREOPEN and PAUSED paths idle without a renewal port', async () => {

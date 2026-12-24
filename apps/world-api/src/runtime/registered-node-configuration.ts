@@ -205,7 +205,12 @@ export type RegisteredPreopenResidentConfiguration = Readonly<
       readonly authorizationPublisherRole: string | null;
     };
     schemaVersion:
-      'registered-postwar-node-v1' | 'registered-preopen-resident-v1';
+      | 'registered-postwar-node-v1'
+      | 'registered-preopen-resident-v1'
+      | 'registered-preopen-resident-v2';
+    // Only v2 accepts an explicitly provisioned epoch/fence pin. This data
+    // describes the expected authority; it cannot issue or adopt authority.
+    readonly expectedFencingToken?: string;
   }
 >;
 
@@ -217,6 +222,7 @@ export function parseRegisteredPreopenResidentConfiguration(
   const c = JSON.parse(text) as RegisteredPreopenResidentConfiguration;
   if (c?.schemaVersion === 'registered-postwar-node-v1')
     return parseRegisteredNodeConfiguration(text);
+  const epochBound = c?.schemaVersion === 'registered-preopen-resident-v2';
   if (
     !c ||
     typeof c !== 'object' ||
@@ -231,8 +237,13 @@ export function parseRegisteredPreopenResidentConfiguration(
       'seedFileSha256',
       'read',
       ...(Object.hasOwn(c, 'beneficialRent') ? ['beneficialRent'] : []),
+      ...(epochBound ? ['expectedFencingToken'] : []),
     ]) ||
-    c.schemaVersion !== 'registered-preopen-resident-v1' ||
+    (!epochBound && c.schemaVersion !== 'registered-preopen-resident-v1') ||
+    (epochBound &&
+      (typeof c.expectedFencingToken !== 'string' ||
+        !/^[1-9][0-9]{0,18}$/u.test(c.expectedFencingToken) ||
+        BigInt(c.expectedFencingToken) > 9223372036854775807n)) ||
     !['staging', 'production'].includes(c.environment) ||
     !ref(c.workerId) ||
     !ref(c.executionRegistrationRef) ||
@@ -279,6 +290,24 @@ export function parseRegisteredPreopenResidentConfiguration(
       : {}),
     read: Object.freeze({ ...c.read, ...snapshotServerMetadata(c.read)! }),
   });
+}
+
+/** Legacy configuration pins the first epoch; v2 must carry the exact approved epoch/fence pin.
+ * The original independently approved configuration hash binds this value.
+ * No environment, HTTP input or observed row can select the next fence. */
+export function preopenExpectedFence(
+  c: RegisteredPreopenResidentConfiguration,
+): string {
+  if (c.schemaVersion === 'registered-preopen-resident-v2') {
+    if (
+      typeof c.expectedFencingToken !== 'string' ||
+      !/^[1-9][0-9]{0,18}$/u.test(c.expectedFencingToken) ||
+      BigInt(c.expectedFencingToken) > 9223372036854775807n
+    )
+      throw Error('PREOPEN_EXPECTED_FENCE_REQUIRED');
+    return c.expectedFencingToken;
+  }
+  return '1';
 }
 
 /** Null keeps all seat-bound API routes disconnected. Never substitute a

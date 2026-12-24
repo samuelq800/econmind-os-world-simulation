@@ -1,0 +1,47 @@
+name: PREOPEN epoch client source review
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/preopen-epoch-client-review.yml
+      - apps/world-api/src/runtime/registered-preopen-postgres.ts
+      - apps/world-api/src/runtime/registered-preopen-service.ts
+      - apps/world-api/src/runtime/registered-node-configuration.ts
+      - apps/world-api/src/runtime/registered-resident-consumer.ts
+      - tests/world-api/registered-preopen-lease.test.ts
+      - tests/world-api/registered-node-configuration.test.ts
+      - tests/world-api/registered-preopen-epoch-connector.test.ts
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-client-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build declared workspace contracts
+        run: >-
+          pnpm --filter @econmind/core build &&
+          pnpm --filter @econmind/world-worker build &&
+          pnpm --filter @econmind/world-api build
+      - name: Verify exact legacy and versioned epoch client protocol
+        run: >-
+          pnpm exec vitest run
+          tests/world-api/registered-preopen-lease.test.ts
+          tests/world-api/registered-node-configuration.test.ts
+          tests/world-api/registered-preopen-epoch-connector.test.ts

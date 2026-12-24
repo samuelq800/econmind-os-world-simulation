@@ -6,6 +6,7 @@ import { Pool } from 'pg';
 import { readApiRuntimeConfig, startApiRuntime } from '../runtime.js';
 import {
   parseRegisteredPreopenResidentConfiguration,
+  preopenExpectedFence,
   preopenSeatBoundReadConfiguration,
 } from './registered-node-configuration.js';
 import {
@@ -80,6 +81,11 @@ export async function runConfiguredPreopenService(
       worldId: loaded.seed.worldId,
       workerId: c.workerId,
       registrationRef: c.executionRegistrationRef,
+      fencingToken: preopenExpectedFence(c),
+      leaseProtocol:
+        c.schemaVersion === 'registered-preopen-resident-v2'
+          ? 'epoch-v2'
+          : 'legacy-v1',
       idleMinMs: 1000,
       idleMaxMs: 3000,
       renewBeforeMs: 10000,
