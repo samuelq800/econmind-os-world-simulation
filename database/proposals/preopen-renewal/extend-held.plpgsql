@@ -1,0 +1,86 @@
+-- REVIEW ONLY. A routine body, deliberately without CREATE, ACL or a caller.
+-- Inputs are comparisons, never identity, authority, time, TTL or permission.
+-- p_world text, p_holder text, p_registration text, p_revision bigint,
+-- p_next bigint, p_acquired timestamptz, p_renewed timestamptz, p_expiry timestamptz
+-- Returns void. The owner must pin search_path to pg_catalog, pg_temp.
+declare
+  a record;
+  h record;
+  prior record;
+  appended record;
+  held world_v2.world_writer_lease%rowtype;
+  observed timestamptz;
+  deadline timestamptz;
+begin
+  if current_setting('transaction_isolation') <> 'read committed'
+     or (p_next >= 2 and p_revision >= 0) is not true then
+    raise exception 'HELD_LEASE_INPUT_REQUIRED' using errcode = '22023';
+  end if;
+
+  -- Required owner dependency. Authenticate the direct login and attested
+  -- live instance, lock the registration shared with revocation, then recheck
+  -- the independent original receipt, control and recovery barrier under lock.
+  -- No fallback to v1, a client GUC, a snapshot or an unlocked check.
+  select * into strict a from world_v2.lock_preopen_renewal_authority(p_world);
+  if (a.world_id = p_world and a.holder_id = p_holder
+      and a.registration_ref = p_registration and a.revision = p_revision
+      and a.login_name = session_user and a.login_oid = (select oid from pg_roles where rolname = session_user)
+      and a.session_pid = pg_backend_pid() and a.server_start = pg_postmaster_start_time()
+      and a.backend_start = (select backend_start from pg_stat_activity where pid = pg_backend_pid())
+      and a.execution = 'CONTINUOUS' and a.mode = 'PREOPEN' and a.hold
+      and a.intake = 'CLOSED' and a.recovery = 'CLEAR' and not a.revoked
+      and a.no_prior_lineage and a.witness_digest ~ '^[a-f0-9]{64}$'
+      and a.verified_rows = 490 and a.distinct_keys = 490 and a.different_rows = 0
+      and octet_length(a.binding) = 32 and a.ttl_ms > 0) is not true then
+    raise exception 'PREOPEN_CURRENT_AUTHORITY_REQUIRED' using errcode = '42501';
+  end if;
+
+  -- Reuse 0005's lock order and fencing guard. Do not call the acquisition
+  -- function, which also supports a change of holder after expiry.
+  select * into strict h from world_v2.assert_world_writer_commit_guard(
+    p_world, p_holder, 1::bigint, 0::bigint, clock_timestamp());
+  select * into strict held from world_v2.world_writer_lease where world_id = p_world;
+  select * into strict prior from world_v2.preopen_lease_fact
+    where world_id = p_world order by ordinal desc limit 1;
+
+  observed := date_trunc('milliseconds', clock_timestamp());
+  deadline := observed + a.ttl_ms * interval '1 millisecond';
+  if (h.world_version = 0 and h.event_sequence = 0
+      and prior.registration_ref = p_registration and prior.revision = p_revision
+      and prior.binding = a.binding and prior.ordinal = p_next - 1
+      and prior.holder_id = p_holder and prior.fencing_token = 1
+      and (prior.ordinal = 1) = (p_acquired = p_renewed)
+      and (prior.acquired_at_real, prior.renewed_at_real, prior.lease_expires_at_real)
+          = (p_acquired, p_renewed, p_expiry)
+      and (held.acquired_at_real, held.renewed_at_real, held.lease_expires_at_real)
+          = (p_acquired, p_renewed, p_expiry)
+      and p_acquired = date_trunc('milliseconds', p_acquired)
+      and p_renewed = date_trunc('milliseconds', p_renewed)
+      and p_expiry = date_trunc('milliseconds', p_expiry)
+      and a.valid_from <= p_acquired and observed > p_renewed
+      and observed < p_expiry and deadline > p_expiry and deadline <= a.valid_until
+      and isfinite(a.valid_from) and isfinite(a.valid_until)) is not true then
+    raise exception 'PREOPEN_EXACT_PREDECESSOR_REQUIRED' using errcode = '55000';
+  end if;
+
+  update world_v2.world_writer_lease
+     set renewed_at_real = observed, lease_expires_at_real = deadline
+   where world_id = p_world and holder_id = p_holder and fencing_token = 1
+     and acquired_at_real = p_acquired and renewed_at_real = p_renewed
+     and lease_expires_at_real = p_expiry and lease_expires_at_real > clock_timestamp()
+   returning * into strict held;
+  insert into world_v2.preopen_lease_fact
+    (world_id, ordinal, registration_ref, revision, binding, holder_id, fencing_token,
+     acquired_at_real, renewed_at_real, lease_expires_at_real)
+  values
+    (p_world, p_next, p_registration, p_revision, a.binding, held.holder_id,
+     held.fencing_token, held.acquired_at_real, held.renewed_at_real, held.lease_expires_at_real)
+  returning * into strict appended;
+  if (appended.world_id, appended.ordinal, appended.registration_ref, appended.revision,
+      appended.binding, appended.holder_id, appended.fencing_token, appended.acquired_at_real,
+      appended.renewed_at_real, appended.lease_expires_at_real) is distinct from
+     (p_world, p_next, p_registration, p_revision, a.binding, p_holder, 1::bigint, p_acquired,
+      observed, deadline) then
+    raise exception 'PREOPEN_FACT_MISMATCH' using errcode = '55000';
+  end if;
+end;
