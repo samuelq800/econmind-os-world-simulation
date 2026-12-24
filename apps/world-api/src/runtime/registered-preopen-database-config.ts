@@ -146,6 +146,25 @@ const witness = `SELECT session_user::text AS login,
  JOIN pg_catalog.pg_stat_activity a ON a.usesysid=r.oid
  WHERE r.rolname=session_user AND a.pid=pg_backend_pid()`;
 
+// Used only in explicit publisher-disabled PREOPEN. No grants or data reads.
+const disabledPublisherWitness = witness.replace(
+  ' FROM pg_catalog.pg_roles r',
+  `,
+ NOT has_schema_privilege(current_user,'world_v2','CREATE') AND NOT EXISTS(
+   SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+   WHERE n.nspname='world_v2' AND c.relkind IN ('r','p','v','m','f') AND
+   (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+    OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES'))
+ ) AS no_raw_mutation,
+ NOT EXISTS (
+   SELECT FROM pg_catalog.pg_roles p
+   WHERE pg_has_role(current_user,p.oid,'MEMBER')
+     AND (has_table_privilege(p.oid,'world_v2.runtime_read_seat','INSERT')
+       OR has_any_column_privilege(p.oid,'world_v2.runtime_read_seat','INSERT'))
+ ) AS no_seat_publisher_membership
+ FROM pg_catalog.pg_roles r`,
+);
+
 function safeReader(row: Record<string, unknown>): boolean {
   return (
     row.read_only === 'on' &&
@@ -162,14 +181,16 @@ function safeReader(row: Record<string, unknown>): boolean {
 export async function verifyPreopenReadPool(
   pool: Pick<Pool, 'connect'>,
   expected: string,
+  publisherDisabled = false,
 ): Promise<void> {
   const client = await pool.connect();
   let accepted = false;
   try {
     // Two separate autocommit observations must remain on the same real
     // read-only authenticated backend. Never carry an unverified client.
-    const first = await client.query(witness);
-    const second = await client.query(witness);
+    const sql = publisherDisabled ? disabledPublisherWitness : witness;
+    const first = await client.query(sql);
+    const second = await client.query(sql);
     if (
       first.rowCount !== 1 ||
       second.rowCount !== 1 ||
@@ -178,6 +199,15 @@ export async function verifyPreopenReadPool(
       !samePreopenIdentity(first.rows[0], second.rows[0], expected)
     )
       throw Error('PREOPEN_VERIFIED_READER_SESSION_REQUIRED');
+    if (publisherDisabled) {
+      if (
+        first.rows[0]?.no_raw_mutation !== true ||
+        first.rows[0]?.no_seat_publisher_membership !== true ||
+        second.rows[0]?.no_raw_mutation !== true ||
+        second.rows[0]?.no_seat_publisher_membership !== true
+      )
+        throw Error('PREOPEN_DISABLED_PUBLISHER_READER_ACL_REQUIRED');
+    }
     accepted = true;
   } finally {
     client.release(!accepted);

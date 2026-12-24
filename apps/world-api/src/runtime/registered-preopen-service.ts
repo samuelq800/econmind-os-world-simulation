@@ -4,7 +4,10 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { readApiRuntimeConfig, startApiRuntime } from '../runtime.js';
-import { parseRegisteredPreopenResidentConfiguration } from './registered-node-configuration.js';
+import {
+  parseRegisteredPreopenResidentConfiguration,
+  preopenSeatBoundReadConfiguration,
+} from './registered-node-configuration.js';
 import {
   loadRegisteredNodeStartupArtifacts,
   retireRegisteredNodeRentSourceAfterDrain,
@@ -35,6 +38,7 @@ export async function runConfiguredPreopenService(
     throw Error('PREOPEN_EXACT_ENVIRONMENT_AND_CLOSED_LOBBY_REQUIRED');
   const api = readApiRuntimeConfig(env);
   if (
+    api.season1AdminLaunch ||
     api.season1MyTeam ||
     api.season1ConfirmedCountry ||
     api.officialCountryDatabase
@@ -45,6 +49,9 @@ export async function runConfiguredPreopenService(
     c.read.auth.projectRef,
   );
   const verifyLinkedReader = requirePreopenReadPin(env, c.read.readerRole);
+  const seatBoundRead = preopenSeatBoundReadConfiguration(c);
+  if (seatBoundRead === null && !verifyLinkedReader)
+    throw Error('PREOPEN_DISABLED_PUBLISHER_REQUIRES_LINKED_READER');
   const pool = new Pool({ ...read, max: 2, connectionTimeoutMillis: 10000 });
   let runtime: Awaited<ReturnType<typeof startApiRuntime>> | undefined;
   let connection:
@@ -55,7 +62,11 @@ export async function runConfiguredPreopenService(
   try {
     signal.throwIfAborted();
     if (verifyLinkedReader)
-      await verifyPreopenReadPool(pool, c.read.readerRole);
+      await verifyPreopenReadPool(
+        pool,
+        c.read.readerRole,
+        seatBoundRead === null,
+      );
     signal.throwIfAborted();
     loaded = await loadRegisteredNodeStartupArtifacts({
       seedPath: c.seedPath,
@@ -112,7 +123,9 @@ export async function runConfiguredPreopenService(
     runtime = await startApiRuntime(
       { ...api, host: '0.0.0.0', port: c.port },
       {
-        preopenReadConfiguration: { ...c.read, pool },
+        ...(seatBoundRead
+          ? { preopenReadConfiguration: { ...seatBoundRead, pool } }
+          : {}),
         preopenReady: () => conn.isReady(),
       },
     );
@@ -123,6 +136,9 @@ export async function runConfiguredPreopenService(
         worldId: loaded.seed.worldId,
         port: runtime.port,
         commandIntake: 'CLOSED',
+        ...(seatBoundRead === null
+          ? { seatBoundReads: 'CLOSED_NO_PUBLISHER' }
+          : {}),
         consumerStarted: false,
         clockStarted: false,
       }),
