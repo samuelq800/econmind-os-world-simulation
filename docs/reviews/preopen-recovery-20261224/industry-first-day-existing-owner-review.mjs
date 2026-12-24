@@ -17,7 +17,7 @@ export function reviewFirstDayExistingOwner(sources){
  need(!/^(?:begin;|commit;|rollback;|grant create on schema|revoke create on schema|set(?: local)? role)/mi.test(body),'NO_TRANSACTION_OR_ROLE_CONTROL');
  return Object.freeze({classification:'REVIEW_ONLY_UNBOUND_NOT_EXECUTABLE',sourceSha256:original.sourcePins.firstday,bodySha256:sha(body),
   // Retain original body bytes; the sentinel makes this file fail closed as SQL.
-  sourceReviewSql:"DO $review_only$ BEGIN RAISE EXCEPTION 'INDUSTRY_FIRST_DAY_REVIEW_ONLY_UNBOUND'; END $review_only$;\n"+body,
+  sourceReviewSql:"BEGIN;\nDO $review_only$ BEGIN RAISE EXCEPTION 'INDUSTRY_FIRST_DAY_REVIEW_ONLY_UNBOUND'; END $review_only$;\n"+body+"\nROLLBACK;\n",
   owner,expectedOriginalMembership:Object.freeze({grantor:'supabase_admin',admin:true,inherit:false,set:false}),
   expectedTableCount:2,expectedFunctionCount:4,
   requiredAtomicPhases:Object.freeze(['fresh protected H0, owner/ACL/FK and absent target evidence','existing ADMIN edge only, isolated temporary transaction SET scope and schema CREATE','owner executes exact original first-day body only','reset role, restore original schema CREATE and exact grantor/options, no broad grants','validate exact owner/table/function/trigger/ACL, empty data and original edges; verify peer cannot observe pending changes','rollback for source review; actual commit requires separate native authorization']),
