@@ -55,6 +55,16 @@ describe('integrated PREOPEN registered host actions', () => {
       current = true;
       expect((await fetch(runtime.origin + '/readyz')).status).toBe(200);
       expect(runtime.ready()).toBe(true);
+      // Publisher-disabled PREOPEN supplies no seat-bound configuration. The
+      // real HTTP server must not accidentally attach its authenticated data
+      // route even while the independently supplied readiness signal is true.
+      expect((await fetch(runtime.origin + '/v1/current-seat')).status).toBe(
+        404,
+      );
+      expect(
+        (await fetch(runtime.origin + '/v1/postwar-office-runtime')).status,
+      ).toBe(404);
+
       current = false;
       expect(runtime.ready()).toBe(false);
       expect((await fetch(runtime.origin + '/readyz')).status).toBe(503);

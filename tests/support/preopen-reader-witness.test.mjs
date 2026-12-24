@@ -94,3 +94,33 @@ test('missing or unavailable identity destroys client', async () => {
     assert.deepEqual(f.released, [true]);
   }
 });
+test('publisher disabled requires stable reader and strict positive ACL on both observations', async () => {
+  const scoped = {
+    ...stamp,
+    no_raw_mutation: true,
+    no_seat_publisher_membership: true,
+  };
+  const f = fake(scoped, { ...scoped });
+  await verifyPreopenReadPool(f.pool, role, true);
+  assert.equal(f.seen.length, 2);
+  assert.ok(
+    f.seen.every(
+      (s) =>
+        s.includes('no_raw_mutation') &&
+        s.includes('no_seat_publisher_membership') &&
+        s.includes('has_any_column_privilege'),
+    ),
+  );
+  assert.deepEqual(f.released, [false]);
+  for (const bad of [
+    { ...scoped, no_raw_mutation: false },
+    { ...scoped, no_seat_publisher_membership: false },
+    { ...scoped, no_raw_mutation: 'true' },
+    { ...scoped, no_seat_publisher_membership: undefined },
+    { ...scoped, session_pid: 79 },
+  ]) {
+    const rejected = fake(scoped, bad);
+    await assert.rejects(verifyPreopenReadPool(rejected.pool, role, true));
+    assert.deepEqual(rejected.released, [true]);
+  }
+});
