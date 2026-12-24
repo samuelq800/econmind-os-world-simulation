@@ -1,0 +1,22 @@
+name: PREOPEN epoch owner and fresh C source review
+on:
+  pull_request:
+    paths:
+      - 'docs/reviews/preopen-recovery-20261224/**'
+      - '.github/workflows/preopen-epoch-owner-source-review.yml'
+permissions:
+  contents: read
+jobs:
+  source-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - name: Verify exact source review guards
+        run: node --test docs/reviews/preopen-recovery-20261224/*.test.mjs
+
