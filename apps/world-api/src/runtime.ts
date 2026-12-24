@@ -463,6 +463,28 @@ function createApiServer(
       return;
     }
     const path = request.url?.split('?', 1)[0];
+    // Reserve the administrator launch API without advertising readiness or
+    // attaching any write handler. A registered activation binding is required
+    // before these routes are allowed to return success.
+    const launchStatusPath = '/v1/admin/season-1/status';
+    const launchStartPath = '/v1/admin/season-1/start';
+    if (path === launchStatusPath || path === launchStartPath) {
+      const isStatus = path === launchStatusPath;
+      if ((isStatus && request.method !== 'GET' && request.method !== 'HEAD') ||
+          (!isStatus && request.method !== 'POST')) {
+        response.setHeader('allow', isStatus ? 'GET, HEAD' : 'POST');
+        sendJson(request, response, 405, {
+          ok: false,
+          error: { code: 'METHOD_NOT_ALLOWED' },
+        });
+        return;
+      }
+      sendJson(request, response, 503, {
+        ok: false,
+        error: { code: 'SEASON1_START_NOT_REGISTERED' },
+      });
+      return;
+    }
     if (
       officialMapAssets !== undefined &&
       path === OFFICIAL_MAP_ASSET_LIST_PATH
