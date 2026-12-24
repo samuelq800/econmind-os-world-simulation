@@ -236,9 +236,23 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await assert.rejects(release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_EXPIRED_REG_1']));
     const expired=await checkpoint(1);assert.equal(expired.expiredAttempt.registrationRef,'TEST_EXPIRED_REG_1');assert.equal(expired.expiredAttempt.registered,false);assert.match(expired.expiredAttempt.validUntil,/\.\d{3}Z$/);
     await issue(writer,1);
+    const readbackSql='select world_v2.verify_preopen_epoch_issued_permit($1,$2,$3,$4,$5,$6) exact';
+    const permitArgs=(epoch,prior)=>[world,epoch,'TEST_REG_'+epoch,9000+epoch,String(epoch).repeat(64),prior];
+    const reconcile=async(args)=>{
+      await admin.query('begin read only');
+      try{return (await admin.query(readbackSql,args)).rows[0].exact}
+      finally{await admin.query('rollback')}
+    };
+    await assert.rejects(admin.query(readbackSql,permitArgs(1,null)),{code:'42501'});
+    await assert.rejects(writer.query(readbackSql,permitArgs(1,null)),{code:'42501'});
+    assert.equal(await reconcile(permitArgs(1,null)),true);
+    const wrong=permitArgs(1,null);wrong[4]='f'.repeat(64);
+    assert.equal(await reconcile(wrong),false);
+    assert.equal(await reconcile([world,1,'TEST_ABSENT',9001,'1'.repeat(64),null]),false);
     await assert.rejects(checkpoint(1));
     await assert.rejects(writer.query('select * from world_v2.preopen_epoch_ticket'),{code:'42501'});
     await release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_1']);
+    assert.equal(await reconcile(permitArgs(1,null)),false);
     let [f,s]=await read();
     assert.equal(f.fencing_token,'1');assert.equal(f.ordinal,'1');assert.equal(s.revoked,false);assert.equal(f.expiry,s.expiry);
     await new Promise(r=>setTimeout(r,80));
@@ -252,7 +266,11 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await issue(writer2,2);
     await assert.rejects(release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_2']));
     await new Promise(r=>setTimeout(r,Math.max(0,Date.parse(renewed.expiry)-Date.now())+250));
+    const previous={authorityEpoch:'1',authoritySha256:'1'.repeat(64),fencingToken:'1',nativeRunId:'9001',registrationRef:'TEST_REG_1'};
+    assert.equal(await reconcile(permitArgs(2,previous)),true);
+    assert.equal(await reconcile(permitArgs(2,{...previous,nativeRunId:'9000'})),false);
     await release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_2']);
+    assert.equal(await reconcile(permitArgs(2,previous)),false);
     let [f2,s2]=await read();
     assert.equal(f2.fencing_token,'2');assert.equal(f2.ordinal,'1');assert.equal(s2.revoked,false);assert.equal(f2.expiry,s2.expiry);
     await assert.rejects(writer.query(extend,args(renewed)));
