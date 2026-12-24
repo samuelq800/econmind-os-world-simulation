@@ -82,6 +82,10 @@ export async function runConfiguredPreopenService(
       workerId: c.workerId,
       registrationRef: c.executionRegistrationRef,
       fencingToken: preopenExpectedFence(c),
+      leaseProtocol:
+        c.schemaVersion === 'registered-preopen-resident-v2'
+          ? 'epoch-v2'
+          : 'legacy-v1',
       idleMinMs: 1000,
       idleMaxMs: 3000,
       renewBeforeMs: 10000,
