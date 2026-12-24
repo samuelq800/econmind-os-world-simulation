@@ -9,6 +9,8 @@ on:
       - tests/support/test-continuous-due-before-clock-review.mjs
       - tests/world-core/continuous-due-before-clock-host.test.ts
       - apps/world-api/src/runtime/registered-continuous-clock.ts
+      - apps/world-api/src/runtime/registered-continuous-schedule-compaction-review.ts
+      - tests/world-api/registered-continuous-schedule-compaction.test.ts
       - tools/office-connection/postwar-schema-delta.mjs
       - tests/world-core/postwar-schema-delta.test.ts
 permissions:
@@ -46,4 +48,4 @@ jobs:
           pnpm --filter @econmind/core build
           pnpm --filter @econmind/world-worker build
           pnpm --filter @econmind/world-api build
-      - run: pnpm exec vitest run tests/world-core/postwar-schema-delta.test.ts tests/world-core/continuous-due-before-clock-host.test.ts
+      - run: pnpm exec vitest run tests/world-core/postwar-schema-delta.test.ts tests/world-core/continuous-due-before-clock-host.test.ts tests/world-api/registered-continuous-schedule-compaction.test.ts
