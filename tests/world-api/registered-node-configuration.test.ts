@@ -328,7 +328,6 @@ describe('explicit PREOPEN-only resident configuration', () => {
     const candidate = {
       ...preopen(),
       schemaVersion: 'registered-preopen-resident-v2',
-      preopenAuthorityEpoch: '2',
       expectedFencingToken: '2',
     };
     const c = parseRegisteredPreopenResidentConfiguration(
@@ -344,15 +343,14 @@ describe('explicit PREOPEN-only resident configuration', () => {
       parseRegisteredNodeConfiguration(JSON.stringify(candidate)),
     ).toThrow();
     for (const patch of [
-      { preopenAuthorityEpoch: undefined },
+      { preopenAuthorityEpoch: '2' },
       { expectedFencingToken: undefined },
-      { expectedFencingToken: '1' },
-      { preopenAuthorityEpoch: '02', expectedFencingToken: '02' },
+      { expectedFencingToken: '0' },
+      { expectedFencingToken: '02' },
       {
-        preopenAuthorityEpoch: '9223372036854775808',
         expectedFencingToken: '9223372036854775808',
       },
-      { preopenAuthorityEpoch: 2, expectedFencingToken: 2 },
+      { expectedFencingToken: 2 },
       { schemaVersion: 'registered-preopen-resident-v1' },
     ])
       expect(() =>
