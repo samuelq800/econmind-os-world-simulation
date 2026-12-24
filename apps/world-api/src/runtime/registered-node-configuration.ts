@@ -210,7 +210,6 @@ export type RegisteredPreopenResidentConfiguration = Readonly<
       | 'registered-preopen-resident-v2';
     // Only v2 accepts an explicitly provisioned epoch/fence pin. This data
     // describes the expected authority; it cannot issue or adopt authority.
-    readonly preopenAuthorityEpoch?: string;
     readonly expectedFencingToken?: string;
   }
 >;
@@ -238,14 +237,13 @@ export function parseRegisteredPreopenResidentConfiguration(
       'seedFileSha256',
       'read',
       ...(Object.hasOwn(c, 'beneficialRent') ? ['beneficialRent'] : []),
-      ...(epochBound ? ['preopenAuthorityEpoch', 'expectedFencingToken'] : []),
+      ...(epochBound ? ['expectedFencingToken'] : []),
     ]) ||
     (!epochBound && c.schemaVersion !== 'registered-preopen-resident-v1') ||
     (epochBound &&
-      (typeof c.preopenAuthorityEpoch !== 'string' ||
-        !/^[1-9][0-9]{0,18}$/u.test(c.preopenAuthorityEpoch) ||
-        BigInt(c.preopenAuthorityEpoch) > 9223372036854775807n ||
-        c.expectedFencingToken !== c.preopenAuthorityEpoch)) ||
+      (typeof c.expectedFencingToken !== 'string' ||
+        !/^[1-9][0-9]{0,18}$/u.test(c.expectedFencingToken) ||
+        BigInt(c.expectedFencingToken) > 9223372036854775807n)) ||
     !['staging', 'production'].includes(c.environment) ||
     !ref(c.workerId) ||
     !ref(c.executionRegistrationRef) ||
@@ -294,8 +292,8 @@ export function parseRegisteredPreopenResidentConfiguration(
   });
 }
 
-/** Legacy configuration pins the first epoch; v2 must carry both exact pins.
- * The original independently approved configuration hash binds these values.
+/** Legacy configuration pins the first epoch; v2 must carry the exact approved epoch/fence pin.
+ * The original independently approved configuration hash binds this value.
  * No environment, HTTP input or observed row can select the next fence. */
 export function preopenExpectedFence(
   c: RegisteredPreopenResidentConfiguration,
@@ -304,8 +302,7 @@ export function preopenExpectedFence(
     if (
       typeof c.expectedFencingToken !== 'string' ||
       !/^[1-9][0-9]{0,18}$/u.test(c.expectedFencingToken) ||
-      BigInt(c.expectedFencingToken) > 9223372036854775807n ||
-      c.preopenAuthorityEpoch !== c.expectedFencingToken
+      BigInt(c.expectedFencingToken) > 9223372036854775807n
     )
       throw Error('PREOPEN_EXPECTED_FENCE_REQUIRED');
     return c.expectedFencingToken;
