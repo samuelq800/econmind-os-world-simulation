@@ -63,13 +63,11 @@ async function fixture() {
     schedulerSha256: sha(beforeBytes),
     factSha256: sha('prior'),
   };
-  const archived = ids
-    .slice(0, 64)
-    .map((eventId, i) => ({
-      eventId,
-      dueKey: sha('due' + i),
-      receiptSha256: sha('receipt' + i),
-    }));
+  const archived = ids.slice(0, 64).map((eventId, i) => ({
+    eventId,
+    dueKey: sha('due' + i),
+    receiptSha256: sha('receipt' + i),
+  }));
   const after = {
     ...before,
     revision: '66',
