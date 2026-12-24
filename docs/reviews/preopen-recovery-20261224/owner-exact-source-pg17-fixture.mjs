@@ -218,6 +218,18 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     const checkpoint=async epoch=>(await admin.query('select world_v2.review_preopen_epoch_issuer_checkpoint($1,$2) state',[world,epoch])).rows[0].state;
     const zero=await checkpoint(1);assert.equal(zero.prior,null);assert.equal(zero.expiredAttempt,null);
     await assert.rejects(writer.query('select world_v2.review_preopen_epoch_issuer_checkpoint($1,$2)',[world,1]),{code:'42501'});
+    const scope='select world_v2.assert_preopen_epoch_issuer_sources($1,$2,$3)';
+    await assert.rejects(writer.query(scope,[world,admission,cap]),{code:'42501'});
+    await assert.rejects(admin.query(scope,[world,admission,'0'.repeat(64)]));
+    await admin.query('begin');
+    await checkpoint(1);
+    await admin.query(scope,[world,admission,cap]);
+    for(const table of aclBaseline){
+      await superuser.query('begin;set local lock_timeout=150');
+      await assert.rejects(superuser.query('select 1 from '+table.n+' for update'),{code:'55P03'});
+      await superuser.query('rollback');
+    }
+    await admin.query('rollback');
     // Native approval whose host died before registration must not burn the fence.
     const dead=(await writer.query('select pg_backend_pid() pid,pg_postmaster_start_time()::text started,backend_start::text backend,usesysid::text oid from pg_stat_activity where pid=pg_backend_pid()')).rows[0];
     await admin.query(`insert into world_v2.preopen_epoch_ticket(world_id,registration_ref,holder_id,batch_id,admission_ref,capacity_binding_sha256,target_sha256,release_sha256,witness_sha256,instance_sha256,login_oid,session_pid,server_start,backend_start,revision,ttl_ms,valid_from,valid_until,authority_epoch,native_run_id,authority_sha256,authority_until) values($1,'TEST_EXPIRED_REG_1','TEST_DEAD_HOLDER',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,7,3000,date_trunc('milliseconds',clock_timestamp())-interval '2 minutes',date_trunc('milliseconds',clock_timestamp())-interval '1 minute',1,8001,$13,date_trunc('milliseconds',clock_timestamp())+interval '1 hour')`,[world,batch,admission,cap,t,hex,witness,hex,dead.oid,dead.pid,dead.started,dead.backend,'d'.repeat(64)]);

@@ -358,6 +358,21 @@ begin
 end $$;
 revoke all on function world_v2.review_preopen_epoch_issuer_checkpoint(text,bigint) from public;
 grant execute on function world_v2.review_preopen_epoch_issuer_checkpoint(text,bigint) to postgres;
+create function world_v2.assert_preopen_epoch_issuer_sources(p_world text,p_admission text,p_capacity text)
+returns void language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
+begin
+ if (session_user='postgres' and current_setting('role')='none'
+   and current_setting('transaction_isolation')='read committed'
+   and p_world='WORLD_POSTWAR_GCU_OPENING_20261029_V1'
+   and p_admission~'^ADMISSION_[A-F0-9]{64}$' and p_capacity~'^[a-f0-9]{64}$'
+   and not pg_is_in_recovery()) is not true then raise exception 'PREOPEN_EPOCH_ISSUER_SOURCE_SCOPE' using errcode='42501'; end if;
+ perform pg_advisory_xact_lock(hashtextextended('econmind.preopen.epoch:'||p_world,0));
+ if world_v2.preopen_admission_scope(p_world,p_admission,true) is not true
+   or world_v2.preopen_capacity_scope(p_world,p_admission,p_capacity,true) is not true
+ then raise exception 'PREOPEN_EPOCH_ISSUER_ORIGINAL_SCOPE'; end if;
+end $$;
+revoke all on function world_v2.assert_preopen_epoch_issuer_sources(text,text,text) from public;
+grant execute on function world_v2.assert_preopen_epoch_issuer_sources(text,text,text) to postgres;
 revoke all on function world_v2.preopen_epoch_login(name),world_v2.preopen_epoch_time(timestamptz),
  world_v2.preopen_epoch_authority_current(world_v2.preopen_epoch_ticket,boolean,boolean),
  world_v2.register_preopen_epoch(text,text),world_v2.revoke_preopen_epoch(text,text,text),
