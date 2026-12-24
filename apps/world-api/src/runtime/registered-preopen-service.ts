@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { readApiRuntimeConfig, startApiRuntime } from '../runtime.js';
-import { parseRegisteredNodeConfiguration } from './registered-node-configuration.js';
+import { parseRegisteredPreopenResidentConfiguration } from './registered-node-configuration.js';
 import {
   loadRegisteredNodeStartupArtifacts,
   retireRegisteredNodeRentSourceAfterDrain,
@@ -24,7 +24,7 @@ export async function runConfiguredPreopenService(
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
 ) {
-  const c = parseRegisteredNodeConfiguration(
+  const c = parseRegisteredPreopenResidentConfiguration(
     await readFile(configurationPath, 'utf8'),
   );
   if (
