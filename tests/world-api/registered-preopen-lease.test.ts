@@ -22,13 +22,13 @@ const path = '/test-only/node.json';
 
 // Synthetic control and two separate projections of one committed transaction.
 // The real Resident and Core parser run in-process. No network, PG or scheduler.
-function example() {
+function example(fencingToken = '1') {
   const start = Date.now();
   const original = parseWorldWriterLease({
     schemaVersion: 'world-writer-lease-v1',
     worldId: scope.worldId,
     holderId: scope.workerId,
-    fencingToken: '1',
+    fencingToken,
     acquiredAtReal: iso(start - 4000),
     renewedAtReal: iso(start - 4000),
     expiresAtReal: iso(start + 1800),
@@ -92,6 +92,7 @@ function example() {
   const stop = new AbortController();
   const input = {
     ...scope,
+    fencingToken,
     observe,
     lease: { status, renew: never, drain },
     advanceAndStage: never,
@@ -133,6 +134,21 @@ function example() {
 }
 
 describe('trusted PREOPEN extension only', () => {
+  it('renews an explicitly pinned recovered epoch without starting commands', async () => {
+    const f = example('2');
+    f.observe.mockResolvedValueOnce(f.control()).mockResolvedValueOnce(f.control('ENDED', '2'));
+    await f.run();
+    expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
+    expect((await f.port.readCurrent()).lease.fencingToken).toBe('2');
+    f.stopped();
+  });
+  it('rejects the previous authority fence before writing', async () => {
+    const f = example('2');
+    f.status.mockReturnValue({ready: true, lastConfirmedLease: parseWorldWriterLease({...f.original, fencingToken: '1'})});
+    await expect(f.run()).rejects.toThrow('REGISTERED_RESIDENT_LEASE_MISMATCH');
+    expect(f.port.extendHeld).not.toHaveBeenCalled();
+    f.stopped();
+  });
   it('requires an actual host binding and stays closed across the previous expiry', async () => {
     const f = example();
     await expect(

@@ -205,7 +205,9 @@ export type RegisteredPreopenResidentConfiguration = Readonly<
       readonly authorizationPublisherRole: string | null;
     };
     schemaVersion:
-      'registered-postwar-node-v1' | 'registered-preopen-resident-v1';
+      'registered-postwar-node-v1' | 'registered-preopen-resident-v1' | 'registered-preopen-resident-v2';
+    /** v2 only: an independently verified host binding pins this authority epoch. */
+    readonly expectedFencingToken?: string;
   }
 >;
 
@@ -217,12 +219,14 @@ export function parseRegisteredPreopenResidentConfiguration(
   const c = JSON.parse(text) as RegisteredPreopenResidentConfiguration;
   if (c?.schemaVersion === 'registered-postwar-node-v1')
     return parseRegisteredNodeConfiguration(text);
+  const v2 = c?.schemaVersion === 'registered-preopen-resident-v2';
   if (
     !c ||
     typeof c !== 'object' ||
     Array.isArray(c) ||
     !exactKeys(c, [
       'schemaVersion',
+      ...(v2 ? ['expectedFencingToken'] : []),
       'environment',
       'workerId',
       'executionRegistrationRef',
@@ -232,7 +236,10 @@ export function parseRegisteredPreopenResidentConfiguration(
       'read',
       ...(Object.hasOwn(c, 'beneficialRent') ? ['beneficialRent'] : []),
     ]) ||
-    c.schemaVersion !== 'registered-preopen-resident-v1' ||
+    (!v2 && c.schemaVersion !== 'registered-preopen-resident-v1') ||
+    (v2 && (typeof c.expectedFencingToken !== 'string' ||
+      !/^[1-9][0-9]{0,18}$/u.test(c.expectedFencingToken) ||
+      BigInt(c.expectedFencingToken) > 9223372036854775807n)) ||
     !['staging', 'production'].includes(c.environment) ||
     !ref(c.workerId) ||
     !ref(c.executionRegistrationRef) ||
@@ -339,3 +346,4 @@ export function registeredNodeDatabaseUrls(
     }
   >;
 }
+

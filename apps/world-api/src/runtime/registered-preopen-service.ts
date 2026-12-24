@@ -80,6 +80,8 @@ export async function runConfiguredPreopenService(
       worldId: loaded.seed.worldId,
       workerId: c.workerId,
       registrationRef: c.executionRegistrationRef,
+      ...(c.schemaVersion === 'registered-preopen-resident-v2' ?
+        { expectedFencingToken: c.expectedFencingToken! } : {}),
       idleMinMs: 1000,
       idleMaxMs: 3000,
       renewBeforeMs: 10000,
