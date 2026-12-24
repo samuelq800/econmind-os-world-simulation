@@ -412,6 +412,44 @@ begin
 end $$;
 revoke all on function world_v2.verify_preopen_epoch_issued_permit(text,bigint,text,bigint,text,jsonb) from public;
 grant execute on function world_v2.verify_preopen_epoch_issued_permit(text,bigint,text,bigint,text,jsonb) to postgres;
+-- Read-only V2 PREOPEN successor review interface. No start or consume operation.
+-- The existing CONTINUOUS owner must explicitly bind the epoch and actual start receipt.
+create function world_v2.inspect_continuous_preopen_epoch_predecessor(p_world text,p_ref text,p_epoch bigint,p_lock boolean)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,pg_temp set timezone='UTC' set datestyle='ISO, YMD' as $$
+declare r world_v2.preopen_epoch_registration; t world_v2.preopen_epoch_ticket;
+ f world_v2.preopen_epoch_lease_fact; l world_v2.world_writer_lease; h world_v2.world_head; observed timestamptz;
+begin
+ if (p_world='WORLD_POSTWAR_GCU_OPENING_20261029_V1' and p_epoch>0 and p_lock is not null
+     and length(p_ref) between 1 and 256 and not pg_is_in_recovery()) is not true
+ then raise exception 'CONTINUOUS_EPOCH_PREDECESSOR_SCOPE' using errcode='42501'; end if;
+ if p_lock then
+  perform pg_advisory_xact_lock(hashtextextended('econmind.preopen.epoch:'||p_world,0));
+  select * into strict l from world_v2.world_writer_lease where world_id=p_world for update;
+  select * into strict h from world_v2.world_head where world_id=p_world for update;
+ else
+  select * into strict l from world_v2.world_writer_lease where world_id=p_world;
+  select * into strict h from world_v2.world_head where world_id=p_world;
+ end if;
+ select * into strict r from world_v2.preopen_epoch_registration where world_id=p_world order by authority_epoch desc limit 1;
+ select * into strict t from world_v2.preopen_epoch_ticket where world_id=p_world and authority_epoch=r.authority_epoch and registration_ref=r.registration_ref;
+ select * into strict f from world_v2.preopen_epoch_lease_fact where world_id=p_world and authority_epoch=r.authority_epoch order by ordinal desc limit 1;
+ observed:=clock_timestamp();
+ if (r.authority_epoch=p_epoch and r.registration_ref=p_ref and r.native_run_id=t.native_run_id
+  and r.binding=sha256(convert_to(to_jsonb(t)::text,'UTF8'))
+  and not exists(select from world_v2.preopen_epoch_revocation where world_id=p_world and authority_epoch=p_epoch)
+  and f.registration_ref=p_ref and f.revision=t.revision and f.binding=r.binding and f.ordinal>=2
+  and f.holder_id=t.holder_id and f.fencing_token=p_epoch and l.fencing_token=p_epoch and l.holder_id=t.holder_id
+  and (f.holder_id,f.fencing_token,f.acquired_at_real,f.renewed_at_real,f.lease_expires_at_real)
+   =(l.holder_id,l.fencing_token,l.acquired_at_real,l.renewed_at_real,l.lease_expires_at_real)
+  and h.world_version=0 and h.event_sequence=0 and t.valid_from<=l.acquired_at_real and l.acquired_at_real<t.valid_until
+  and observed<l.lease_expires_at_real and l.lease_expires_at_real<=t.authority_until
+  and world_v2.preopen_epoch_authority_current(t,false,p_lock)) is not true
+ then raise exception 'CONTINUOUS_EPOCH_PREDECESSOR_REQUIRED' using errcode='55000'; end if;
+ return jsonb_build_object('authorityEpoch',p_epoch::text,'ticket',to_jsonb(t),'bindingSha256',encode(r.binding,'hex'),
+  'latestFact',to_jsonb(f),'lease',to_jsonb(l));
+end $$;
+revoke all on function world_v2.inspect_continuous_preopen_epoch_predecessor(text,text,bigint,boolean) from public;
+grant execute on function world_v2.inspect_continuous_preopen_epoch_predecessor(text,text,bigint,boolean) to postgres;
 revoke all on function world_v2.preopen_epoch_login(name),world_v2.preopen_epoch_time(timestamptz),
  world_v2.preopen_epoch_authority_current(world_v2.preopen_epoch_ticket,boolean,boolean),
  world_v2.register_preopen_epoch(text,text),world_v2.revoke_preopen_epoch(text,text,text),

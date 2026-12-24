@@ -255,6 +255,10 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     assert.equal(await reconcile(permitArgs(1,null)),false);
     let [f,s]=await read();
     assert.equal(f.fencing_token,'1');assert.equal(f.ordinal,'1');assert.equal(s.revoked,false);assert.equal(f.expiry,s.expiry);
+    const bridgeSql='select world_v2.inspect_continuous_preopen_epoch_predecessor($1,$2,$3,$4) evidence';
+    const inspect=async(ref,epoch,lock=false)=>(await admin.query(bridgeSql,[world,ref,epoch,lock])).rows[0].evidence;
+    await assert.rejects(inspect('TEST_REG_1',1),{code:'55000'});
+    await assert.rejects(writer.query(bridgeSql,[world,'TEST_REG_1',1,false]),{code:'42501'});
     await new Promise(r=>setTimeout(r,80));
     await writer.query(extend,args(f));
     let [renewed]=await read();
@@ -278,7 +282,15 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await new Promise(r=>setTimeout(r,80));
     await writer2.query(extend,args(f2));
     const [final]=await read();assert.equal(final.fencing_token,'2');assert.equal(final.ordinal,'2');
+    const successor=await inspect('TEST_REG_2',2);
+    assert.equal(successor.authorityEpoch,'2');assert.equal(successor.latestFact.ordinal,2);
+    assert.equal(successor.ticket.registration_ref,'TEST_REG_2');assert.equal(successor.lease.fencing_token,2);
+    assert.match(successor.bindingSha256,/^[a-f0-9]{64}$/);
+    await assert.rejects(inspect('TEST_REG_1',1),{code:'55000'});
+    await assert.rejects(inspect('TEST_REG_2',1),{code:'55000'});
+    const locked=await inspect('TEST_REG_2',2,true);assert.equal(locked.bindingSha256,successor.bindingSha256);
     await new Promise(r=>setTimeout(r,Math.max(0,Date.parse(final.expiry)-Date.now())+250));
+    await assert.rejects(inspect('TEST_REG_2',2),{code:'55000'});
     const third=await checkpoint(3);assert.equal(third.prior.fencingToken,'2');assert.equal(third.prior.registrationRef,'TEST_REG_2');assert.equal(third.prior.nativeRunId,'9002');assert.equal(third.expiredAttempt,null);
     await assert.rejects(admin.query('select count(*) from world_v2.preopen_epoch_registration'),{code:'42501'});
     const counts=(await superuser.query('select (select count(*)::int from world_v2.preopen_epoch_registration) registrations,(select count(*)::int from world_v2.preopen_epoch_lease_fact) facts,(select count(*)::int from world_v2.preopen_epoch_ticket) permits,(select count(*)::int from world_v2.preopen_ticket) old_permits,(select world_version::int from world_v2.world_head) world_version,(select event_sequence::int from world_v2.world_head) event_sequence')).rows[0];
