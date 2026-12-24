@@ -60,6 +60,19 @@ export function classifyIndustryOwnerScope(sources,ddl,edge){
  need(exactNames([...owners.keys()],['postgres',...roles]),'EXACT_OWNER_SCOPE');
  for(const name of roles){const o=owners.get(name);need(o.no_login_non_elevated===true&&o.member===true&&o.set===false&&o.usage===false,'OWNER_ROLE');}
  const tables=rowMap(ddl.tables,'table'), fk=rowMap(ddl.fk_columns?.map(x=>({...x,key:x.table+'.'+x.column})),'key');
+ const postgresTables=['command_queue','command_receipt','command_submission','current_commit_authorization','projection_entitlement','runtime_opening_admission','runtime_read_seat','world_head','world_writer_lease'];
+ for(const name of postgresTables){
+  const r=tables.get(name);need(r?.exists===true&&r.owner==='postgres'&&r.owner_set===true&&r.owner_usage===true,'POSTGRES_TABLE');
+ }
+ for(const name of ['current_commit_authorization','projection_entitlement','runtime_read_seat','world_head']){
+  const r=tables.get(name);need(r.trigger===true&&r.existing_fence_trigger===false,'POSTGRES_TRIGGER_BASELINE');
+ }
+ for(const name of ['command_queue','command_submission'])need(tables.get(name).insert_grantable===true,'POSTGRES_INSERT_SCOPE');
+ need(tables.get('command_queue').select_grantable===true&&tables.get('command_queue').command_id_update_grantable===true,'POSTGRES_QUEUE_SCOPE');
+ need(tables.get('world_head').select_grantable===true,'POSTGRES_FENCE_SEED_SCOPE');
+ for(const name of ['command_submission.command_id','command_submission.world_id','world_head.world_id']){
+  const r=fk.get(name);need(r?.exists===true&&r.references===true&&r.references_grantable===true,'POSTGRES_FK');
+ }
  const ownerscope={};
  const add=(r,o)=>{(ownerscope[own+r]??=[]).push(o);};
  for(const [table,r] of Object.entries(parents)){
@@ -79,5 +92,5 @@ export function classifyIndustryOwnerScope(sources,ddl,edge){
  add('industry_source_owner',{object:'new industry routines and tables',purpose:'fixed new objects ownership and final ACL'});
  for(const table of absent){const t=tables.get(table);need(t?.exists===false&&t.owner===null&&t.existing_fence_trigger===false,'FRESH_DOMAIN_DRIFT');}
  need(exactNames(Object.keys(ownerscope),roles),'EXACT_REQUIRED_OWNER_SET');
- return freezeDeep({classification:'SOURCE_ONLY_EXISTING_ADMIN_EDGE_SCOPE_REVIEW',sourcePins:original.sourcePins,observedAt:{ddl:ddl.observed_at,edges:edge.observed_at},existingOwnerScopes:ownerscope,missingExternalDomains:absent.filter(n=>n!=='postwar_industry_first_day_source_revocation'),requiresNewFixedFenceOwner:true,requiresFreshExactDomainAndRoleScope:true,requiresFreshProtectedOwnerAuthorization:true,requiresExactNoResidualMembershipOrUnreviewedAcl:true,requiresAtomicInstallAndRollback:true,canInstall:false,canChangePermissions:false,canPublish:false,canStart:false});
+ return freezeDeep({classification:'SOURCE_ONLY_EXISTING_ADMIN_EDGE_SCOPE_REVIEW',sourcePins:original.sourcePins,observedAt:{ddl:ddl.observed_at,edges:edge.observed_at},existingOwnerScopes:ownerscope,postgresOwnedPrerequisites:postgresTables,missingExternalDomains:absent.filter(n=>n!=='postwar_industry_first_day_source_revocation'),requiresNewFixedFenceOwner:true,requiresFreshExactDomainAndRoleScope:true,requiresFreshProtectedOwnerAuthorization:true,requiresExactNoResidualMembershipOrUnreviewedAcl:true,requiresAtomicInstallAndRollback:true,canInstall:false,canChangePermissions:false,canPublish:false,canStart:false});
 }
