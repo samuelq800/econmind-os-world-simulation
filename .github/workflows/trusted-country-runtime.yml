@@ -72,6 +72,7 @@ on:
       - packages/core/**
       - tests/world-core/resource-kernel-runtime-guards.test.ts
       - tests/world-core/v11-v18-engine-kernels.test.ts
+      - tests/world-core/v23-1-national-accounts-production-foundation.test.ts
       - tests/world-web/financial-intake.test.ts
       - tests/world-web/current-financial-position.test.ts
       - tests/world-web/economic-visibility-consumer.test.ts
@@ -158,6 +159,7 @@ on:
       - packages/core/**
       - tests/world-core/resource-kernel-runtime-guards.test.ts
       - tests/world-core/v11-v18-engine-kernels.test.ts
+      - tests/world-core/v23-1-national-accounts-production-foundation.test.ts
       - tests/world-web/financial-intake.test.ts
       - tests/world-web/current-financial-position.test.ts
       - tests/world-web/economic-visibility-consumer.test.ts
@@ -199,7 +201,7 @@ jobs:
           pnpm --filter @econmind/world-worker build
           pnpm --filter @econmind/world-api build
       - name: Pure economic kernel validation and runtime discriminants
-        run: pnpm exec vitest run --reporter=verbose tests/world-core/v11-v18-engine-kernels.test.ts tests/world-core/resource-kernel-runtime-guards.test.ts
+        run: pnpm exec vitest run --reporter=verbose tests/world-core/v11-v18-engine-kernels.test.ts tests/world-core/resource-kernel-runtime-guards.test.ts tests/world-core/v23-1-national-accounts-production-foundation.test.ts
       - name: Actual offline runtime lifecycle and reviewed controller regressions
         run: pnpm exec vitest run --reporter=verbose tests/world-web/trusted-country-runtime.test.ts tests/world-web/local-command-disconnect-liveness.test.ts tests/world-web/local-command-loop.test.ts tests/world-web/local-authorized-read.test.ts tests/world-web/official-metric-source.test.ts tests/world-web/financial-intake.test.ts tests/architecture/world-web-shared-core-ci-prerequisites.test.ts
       - name: Classified financial position and authenticated read regressions

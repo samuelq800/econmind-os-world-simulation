@@ -363,3 +363,35 @@ describe('V23.1 production GDP pure Core preparation', () => {
     ).toThrow();
   });
 });
+
+describe('V23.1 canonical receipt identity boundary', () => {
+  it('rejects a non-string closure receipt even when its coerced text is canonical', () => {
+    const input = production();
+    expect(() =>
+      prepareProductionGdp({
+        ...input,
+        completenessFact: refact(input.completenessFact, {
+          ...input.completenessFact.payload,
+          closureReceiptRef: ['RECEIPT.CLOSURE.1'] as unknown as string,
+        }),
+      }),
+    ).toThrow('closure receipt must be a stable reference');
+  });
+
+  it('rejects an array receipt that aliases another sector output receipt', () => {
+    const input = production();
+    const [a, b] = input.sectorFacts;
+    expect(() =>
+      prepareProductionGdp({
+        ...input,
+        sectorFacts: [
+          a!,
+          refact(b!, {
+            ...b!.payload,
+            grossOutputReceiptRef: ['RECEIPT.A.OUTPUT'] as unknown as string,
+          }),
+        ],
+      }),
+    ).toThrow('gross output receipt must be a stable reference');
+  });
+});

@@ -155,7 +155,7 @@ const STABLE_REFERENCE = /^[A-Za-z][A-Za-z0-9._:-]{0,127}$/u;
 const CATEGORIES: readonly ExpenditureCategory[] = ['C', 'I', 'G', 'X', 'M'];
 
 function reference(value: string, label: string): string {
-  if (!STABLE_REFERENCE.test(value))
+  if (typeof value !== 'string' || !STABLE_REFERENCE.test(value))
     kernelInvalid(`${label} must be a stable reference`);
   return value;
 }
