@@ -17,6 +17,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24.20.0
+          package-manager-cache: false
       - name: Verify exact source review guards
         run: node --test docs/reviews/preopen-recovery-20261224/*.test.mjs
 

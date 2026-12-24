@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {reviewFreshContinuousCore} from './continuous-fresh-core-catalog-review.mjs';
+import {reviewFreshContinuousCore,reviewFreshContinuousFoundationCatalog} from './continuous-fresh-core-catalog-review.mjs';
 const root=new URL('../../../',import.meta.url);
 const filenames={
  clock:'database/proposals/season1-runtime-clock-start.sql',
@@ -20,4 +20,14 @@ test('catalog exact source, read only and never installation/START authority',()
  assert.throws(()=>reviewFreshContinuousCore({...sources,extra:'x'}),/EXACT_SOURCE_SET/);
  for(const q of [p.preflight,p.postflight]) {assert.match(q,/READ ONLY/);assert.match(q,/ROLLBACK;/);assert.doesNotMatch(q,/CREATE TABLE|INSERT INTO/i);}
  assert.match(p.preflight,/epoch_bridge_present/);assert.match(p.postflight,/all_empty/);
+});
+
+test('fresh foundation adds the pinned original schedule custody and final replacement clock function',()=>{
+ const schedule=readFileSync(new URL('database/proposals/continuous-owner/industry-schedule-registration.sql',root),'utf8');
+ const core=reviewFreshContinuousCore(sources);
+ const p=reviewFreshContinuousFoundationCatalog({...sources,schedule});
+ assert.equal(p.tables.length,17);assert.equal(Object.keys(p.functions).length,27);
+ assert.notEqual(core.functions['private.season1_runtime_clock_current(text)'],p.functions['private.season1_runtime_clock_current(text)']);
+ assert.equal(p.canInstall,false);assert.equal(p.canStart,false);
+ assert.throws(()=>reviewFreshContinuousFoundationCatalog({...sources,schedule:schedule+' '}),/EXACT_SOURCE_DIGEST/);
 });
