@@ -18,6 +18,7 @@ const h0EnrollmentTemplateSha256 =
 const chunkedProtectedPath =
   /^database\/proposals\/chunked-opening-[a-z0-9-]+\.sql$/u;
 const chunkedProtectedAdditionalPaths = new Set([
+  'database/proposals/postwar-physical-historical-noninventory-v2.sql',
   'database/proposals/postwar-complete-inventory-historical-reader-v2.sql',
   'database/proposals/postwar-complete-inventory-chunked-reader-v2.sql',
   'database/proposals/postwar-complete-inventory-chunked-capsule-v2.sql',
@@ -34,6 +35,7 @@ const chunkedProtectedAdditionalPaths = new Set([
   'database/proposals/chunked-source-consumer/legacy-publication-guard.sql',
 ]);
 const chunkedProtectedSourceSha256 = new Set([
+  'cff119d343a4e5ec4b29e18f6238122e9b5dd5b3492283cb5d629bb03a017304',
   'fe8b6f9ec6bec6134b43f9f56264160813ee729dda407b68de663f5e0170c6f4',
   '2345a9a24940f5706d6e5ba421d6259fb7471bb3a1c8390a93e4b733506e3791',
   '4ab12df8fb54f5350b03f4ca7716584907f2e51becade020b36bbaa17ec14c42',
