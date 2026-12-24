@@ -289,6 +289,62 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await assert.rejects(inspect('TEST_REG_1',1),{code:'55000'});
     await assert.rejects(inspect('TEST_REG_2',1),{code:'55000'});
     const locked=await inspect('TEST_REG_2',2,true);assert.equal(locked.bindingSha256,successor.bindingSha256);
+    // Use the actual C table DDL (with only the reviewed explicit-epoch
+    // correction) and actual verifier source. No application start endpoint
+    // is called; all synthetic receipt/control/fact writes roll back.
+    await admin.query('create schema private');
+    await superuser.query(`do $$ begin
+      if not exists(select from pg_roles where rolname='anon') then create role anon nologin;end if;
+      if not exists(select from pg_roles where rolname='authenticated') then create role authenticated nologin;end if;
+      if not exists(select from pg_roles where rolname='service_role') then create role service_role nologin;end if;
+    end $$`);
+    const clockSource=fs.readFileSync(path.join(root,'database/proposals/season1-runtime-clock-start.sql'),'utf8');
+    const clockDdl=clockSource.slice(clockSource.indexOf('create table private.season1_runtime_clock_binding'),clockSource.indexOf('alter table private.season1_runtime_clock_binding')).replace('check(fence=1)','check(fence>0)');
+    const continuousSource=fs.readFileSync(path.join(root,'database/proposals/continuous-owner/registered-continuous-owner.sql'),'utf8');
+    const continuousDdl=continuousSource.slice(continuousSource.indexOf('create table private.season1_continuous_ticket'),continuousSource.indexOf('alter table private.season1_continuous_ticket')).replace(' preopen_ref text',' preopen_epoch bigint not null check(preopen_epoch>0),\n preopen_ref text');
+    await admin.query(clockDdl+continuousDdl);
+    const verifiedReceiptSource=fs.readFileSync(path.join(root,'docs/reviews/preopen-recovery-20261224/continuous-epoch-start-receipt-review.sql'),'utf8');
+    const consume='select world_v2.consume_continuous_preopen_epoch_predecessor($1,$2,$3,$4,$5)';
+    const verify='select world_v2.verify_continuous_epoch_start_receipt($1,$2,$3,$4,$5) ok';
+    const readiness='e'.repeat(64);
+    const receipt=(await admin.query("select 'START_'||upper(encode(sha256(convert_to($1||chr(10)||$2,'UTF8')),'hex')) id",[world,readiness])).rows[0].id;
+    const params=[world,'TEST_REG_2',2,successor.bindingSha256,receipt];
+    await assert.rejects(admin.query(consume,params),{code:'42501'});
+    await admin.query(verifiedReceiptSource);
+    await assert.rejects(writer2.query(consume,params),{code:'42501'});
+    await assert.rejects(writer2.query(verify,params),{code:'42501'});
+    await assert.rejects(admin.query(consume,params),{code:'42501'});
+    const reg='TEST_CONTINUOUS_2',scheduler0=JSON.stringify({seasonStatus:'PREOPEN',clock:{simTime:'0',clockVersion:'SIMULATION_CLOCK_V1'}}),scheduler1=JSON.stringify({seasonStatus:'RUNNING',clock:{simTime:'0',clockVersion:'SIMULATION_CLOCK_V1'}});
+    await admin.query(`insert into private.season1_continuous_ticket(world_id,registration_ref,preopen_epoch,preopen_ref,preopen_binding_sha256,opening_batch_id,admission_ref,preopen_capacity_sha256,seed_id,seed_fingerprint,model_version,worker_id,worker_role,worker_oid,worker_pid,worker_backend_start,writer_oid,writer_pid,writer_backend_start,server_start,clock_source_ref,clock_source_sha256,control_source_ref,control_source_sha256,sole_consumer_ref,due_adapter_sha256,host_candidate_sha256,valid_from,valid_until,ttl_ms)
+     values($1,$2,2,'TEST_REG_2',$3,$4,$5,$6,$7,$8,'MODEL_FIXTURE','TEST_HOLDER_2','fixture_worker',9999,9999,clock_timestamp()-interval '1 second',$9,$10,$11,$12,'FIXTURE_CLOCK',$13,'FIXTURE_CONTROL',$13,'FIXTURE_CONSUMER',$13,$13,clock_timestamp()-interval '1 minute',clock_timestamp()+interval '5 minutes',3000)`,[world,reg,successor.bindingSha256,batch,admission,cap,seed,fp,successor.ticket.login_oid,successor.ticket.session_pid,successor.ticket.backend_start,successor.ticket.server_start,hex]);
+    await admin.query(`insert into private.season1_runtime_clock_binding(world_id,seed_fingerprint,registration_ref,registration_sha256,admission_ref,worker_id,fence,candidate_sha256,opening_batch_id,independent_readback_sha256,capacity_sha256,preopen_scheduler,running_scheduler)
+     select $1,$2,$3,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'),$4,t.worker_id,2,$5,$6,$5,$7,$8,$9
+     from private.season1_continuous_ticket t where t.world_id=$1`,[world,fp,reg,admission,hex,batch,cap,scheduler0,scheduler1]);
+    const stageReceipt=()=>admin.query(`with raw as(select jsonb_build_object('receiptId',$2::text,'worldId',$1::text,'registrationRef',$3::text)::text body)
+     insert into private.season1_runtime_clock_start(world_id,receipt_id,receipt_sha256,receipt_original,idempotency_key,readiness_version,operator_id,anchor_real,scheduler_bytes,scheduler_sha256)
+     select $1,$2,encode(sha256(convert_to(body,'UTF8')),'hex'),body,'fixture-idempotency-2',$4,'11111111-1111-1111-1111-111111111111',date_trunc('milliseconds',clock_timestamp()),$5,encode(sha256(convert_to($5,'UTF8')),'hex') from raw`,[world,receipt,reg,readiness,scheduler1]);
+    const stageSuccessor=()=>admin.query(`insert into private.season1_continuous_control select world_id,'TEST_CONTINUOUS_2',receipt_id,1,anchor_real,null,null from private.season1_runtime_clock_start;
+      insert into private.season1_continuous_lease_fact select l.world_id,1,c.registration_ref,c.start_receipt_id,l.holder_id,l.fencing_token,l.acquired_at_real,l.renewed_at_real,l.lease_expires_at_real from world_v2.world_writer_lease l join private.season1_continuous_control c using(world_id)`);
+    await admin.query('begin');await stageReceipt();
+    assert.equal((await admin.query(verify,params)).rows[0].ok,false);
+    await stageSuccessor();
+    assert.equal((await admin.query(verify,params)).rows[0].ok,true);
+    assert.equal((await admin.query(verify,[...params.slice(0,3),'f'.repeat(64),receipt])).rows[0].ok,false);
+    await admin.query(consume,params);
+    assert.equal((await state.query('select * from world_v2.read_preopen_epoch_current($1)',[world])).rows[0].revoked,false); // uncommitted receipt/revocation invisible
+    const sameTxn=(await superuser.query('select count(*)::int n from world_v2.preopen_epoch_revocation')).rows[0];assert.equal(sameTxn.n,0);
+    await assert.rejects(admin.query(consume,params),{code:'55000'}); // consumed exactly once, even in same xact
+    await admin.query('rollback');
+    assert.equal((await state.query('select * from world_v2.read_preopen_epoch_current($1)',[world])).rows[0].revoked,false);
+    assert.equal((await admin.query('select count(*)::int n from private.season1_runtime_clock_start')).rows[0].n,0);
+    assert.equal((await superuser.query('select count(*)::int n from world_v2.preopen_epoch_revocation')).rows[0].n,0);
+    assert.equal((await admin.query(verify,params)).rows[0].ok,false);
+    await admin.query('begin');await stageReceipt();
+    await assert.rejects(checkpoint(3),/PREOPEN_EPOCH_ISSUER_H0/);
+    await admin.query('rollback');
+    assert.equal((await admin.query('select count(*)::int n from private.season1_runtime_clock_start')).rows[0].n,0);
+    console.log('CONTINUOUS_EPOCH_HANDOFF_ROLLBACK_PASS',JSON.stringify({epoch:2,exactSameXact:true,duplicateDenied:true,postStartIssuerDenied:true,committedReceipts:0,committedRevocations:0}));
+
     await new Promise(r=>setTimeout(r,Math.max(0,Date.parse(final.expiry)-Date.now())+250));
     await assert.rejects(inspect('TEST_REG_2',2),{code:'55000'});
     const third=await checkpoint(3);assert.equal(third.prior.fencingToken,'2');assert.equal(third.prior.registrationRef,'TEST_REG_2');assert.equal(third.prior.nativeRunId,'9002');assert.equal(third.expiredAttempt,null);

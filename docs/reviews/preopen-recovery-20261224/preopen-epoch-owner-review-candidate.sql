@@ -98,6 +98,19 @@ revoke all on world_v2.preopen_epoch_ticket from public;
 grant select,references(world_id,authority_epoch,registration_ref) on world_v2.preopen_epoch_ticket to world_v2_preopen_epoch_owner;
 create trigger preopen_epoch_ticket_immutable before update or delete or truncate on world_v2.preopen_epoch_ticket
  for each statement execute function world_v2.reject_authoritative_history_mutation();
+-- Existing START receipt is a terminal boundary for PREOPEN even before a
+-- new world event advances H0. This definer returns only a boolean.
+create function world_v2.preopen_epoch_clock_unstarted(p_world text)
+returns boolean language plpgsql stable security definer set search_path=pg_catalog,pg_temp as $$
+declare started boolean;
+begin
+ if p_world is distinct from 'WORLD_POSTWAR_GCU_OPENING_20261029_V1' then return false; end if;
+ if to_regclass('private.season1_runtime_clock_start') is null then return true; end if;
+ execute 'select exists(select 1 from private.season1_runtime_clock_start where world_id=$1)' into started using p_world;
+ return started is false;
+end $$;
+revoke all on function world_v2.preopen_epoch_clock_unstarted(text) from public;
+grant execute on function world_v2.preopen_epoch_clock_unstarted(text) to world_v2_preopen_epoch_owner;
 create function world_v2.preopen_epoch_scope_current(p_world text,p_epoch bigint,p_ref text,p_verify_rows boolean)
 returns boolean language plpgsql security definer
 set search_path = pg_catalog, pg_temp set row_security = off as $$
@@ -229,7 +242,7 @@ begin
        and (t.session_pid,t.server_start,t.backend_start) is distinct from (p.session_pid,p.server_start,p.backend_start)) is not true
      then raise exception 'PREOPEN_EPOCH_EXACT_PRIOR_REQUIRED'; end if;
  end if;
- if (h.world_version=0 and h.event_sequence=0 and world_v2.preopen_epoch_authority_current(t,true,true)) is not true then raise exception 'PREOPEN_EPOCH_OPENING_REQUIRED'; end if;
+ if (h.world_version=0 and h.event_sequence=0 and world_v2.preopen_epoch_clock_unstarted(p_world) and world_v2.preopen_epoch_authority_current(t,true,true)) is not true then raise exception 'PREOPEN_EPOCH_OPENING_REQUIRED'; end if;
  observed:=date_trunc('milliseconds',clock_timestamp()); deadline:=observed+t.ttl_ms*interval '1 millisecond';
  if (observed>=t.valid_from and observed<t.valid_until and deadline<=t.authority_until and
      not exists(select from world_v2.preopen_epoch_ticket other where other.world_id=p_world and other.authority_epoch=t.authority_epoch and other.registration_ref<>t.registration_ref and other.valid_from<=observed and other.valid_until>observed) and (l.world_id is null or l.lease_expires_at_real<=observed)) is not true then raise exception 'PREOPEN_EPOCH_WINDOW_OR_PRIOR_ACTIVE'; end if;
@@ -276,7 +289,7 @@ begin
   and f.revision=p_revision and f.holder_id=p_holder and f.fencing_token=p_epoch
   and (f.acquired_at_real,f.renewed_at_real,f.lease_expires_at_real)=(p_acquired,p_renewed,p_expiry)
   and (l.acquired_at_real,l.renewed_at_real,l.lease_expires_at_real)=(p_acquired,p_renewed,p_expiry)
-  and world_v2.preopen_epoch_authority_current(t,false,true)) is not true then raise exception 'PREOPEN_EPOCH_PREDECESSOR_REQUIRED'; end if;
+  and world_v2.preopen_epoch_clock_unstarted(p_world) and world_v2.preopen_epoch_authority_current(t,false,true)) is not true then raise exception 'PREOPEN_EPOCH_PREDECESSOR_REQUIRED'; end if;
  observed:=date_trunc('milliseconds',clock_timestamp()); deadline:=observed+t.ttl_ms*interval '1 millisecond';
  if (observed>p_renewed and observed<p_expiry and deadline>p_expiry and deadline<=t.authority_until and p_acquired>=t.valid_from) is not true then raise exception 'PREOPEN_EPOCH_TIME_REQUIRED'; end if;
  select * into strict result from world_v2.acquire_world_writer_lease(p_world,p_holder,observed,t.ttl_ms);
@@ -303,7 +316,7 @@ begin
  if current_setting('transaction_read_only')<>'on' then raise exception 'PREOPEN_READ_ONLY_REQUIRED' using errcode='42501'; end if;
  return query select r.registration_ref,t.revision::text,
  exists(select from world_v2.preopen_epoch_revocation x where x.world_id=r.world_id and x.authority_epoch=r.authority_epoch)
- or h.world_version<>0 or h.event_sequence<>0 or t.authority_until<=clock_timestamp()
+ or h.world_version<>0 or h.event_sequence<>0 or world_v2.preopen_epoch_clock_unstarted(p_world) is not true or t.authority_until<=clock_timestamp()
  or l.fencing_token<>r.authority_epoch or l.holder_id<>t.holder_id
  or r.binding<>sha256(convert_to(to_jsonb(t)::text,'UTF8'))
  or world_v2.preopen_epoch_authority_current(t,false,false) is not true,
@@ -332,7 +345,7 @@ begin
  select * into l from world_v2.world_writer_lease where world_id=p_world for update;
  select * into strict h from world_v2.world_head where world_id=p_world for update;
  now_at:=date_trunc('milliseconds',clock_timestamp());
- if (h.world_version=0 and h.event_sequence=0) is not true then raise exception 'PREOPEN_EPOCH_ISSUER_H0'; end if;
+ if (h.world_version=0 and h.event_sequence=0 and world_v2.preopen_epoch_clock_unstarted(p_world)) is not true then raise exception 'PREOPEN_EPOCH_ISSUER_H0'; end if;
  select * into r from world_v2.preopen_epoch_registration where world_id=p_world order by authority_epoch desc limit 1;
  if r.world_id is null then
   if p_epoch<>1 or l.world_id is not null then raise exception 'PREOPEN_EPOCH_ISSUER_FIRST'; end if;
@@ -392,7 +405,7 @@ begin
     and registration_ref=p_ref and native_run_id=p_native_run and authority_sha256=p_authority_sha256)
   or exists(select from world_v2.preopen_epoch_registration where world_id=p_world and authority_epoch>=p_epoch)
   or exists(select from world_v2.preopen_epoch_lease_fact where world_id=p_world and authority_epoch>=p_epoch)
-  or not exists(select from world_v2.world_head where world_id=p_world and world_version=0 and event_sequence=0)
+  or world_v2.preopen_epoch_clock_unstarted(p_world) is not true or not exists(select from world_v2.world_head where world_id=p_world and world_version=0 and event_sequence=0)
  then return false; end if;
  select * into l from world_v2.world_writer_lease where world_id=p_world;
  select * into r from world_v2.preopen_epoch_registration where world_id=p_world order by authority_epoch desc limit 1;
@@ -450,6 +463,25 @@ begin
 end $$;
 revoke all on function world_v2.inspect_continuous_preopen_epoch_predecessor(text,text,bigint,boolean) from public;
 grant execute on function world_v2.inspect_continuous_preopen_epoch_predecessor(text,text,bigint,boolean) to postgres;
+-- CONTINUOUS owner only, final atomic handoff. The C-owned verifier MUST
+-- exist and match the actual same-transaction start/control/first fact.
+-- There is no public grant or ability to create a start receipt here.
+create function world_v2.consume_continuous_preopen_epoch_predecessor(p_world text,p_ref text,p_epoch bigint,p_binding text,p_receipt text)
+returns void language plpgsql security definer set search_path=pg_catalog,pg_temp set timezone='UTC' as $$
+declare pred jsonb; exact_start boolean;
+begin
+ if (p_binding~'^[a-f0-9]{64}$' and p_receipt~'^START_[A-F0-9]{64}$'
+   and to_regprocedure('world_v2.verify_continuous_epoch_start_receipt(text,text,bigint,text,text)') is not null) is not true
+ then raise exception 'CONTINUOUS_EPOCH_REAL_START_REQUIRED' using errcode='42501'; end if;
+ pred:=world_v2.inspect_continuous_preopen_epoch_predecessor(p_world,p_ref,p_epoch,true);
+ if pred->>'bindingSha256' is distinct from p_binding then raise exception 'CONTINUOUS_EPOCH_PREDECESSOR_CHANGED'; end if;
+ execute 'select world_v2.verify_continuous_epoch_start_receipt($1,$2,$3,$4,$5)'
+ into exact_start using p_world,p_ref,p_epoch,p_binding,p_receipt;
+ if exact_start is not true then raise exception 'CONTINUOUS_EPOCH_REAL_START_REQUIRED' using errcode='42501'; end if;
+ insert into world_v2.preopen_epoch_revocation values(p_world,p_epoch,clock_timestamp(),'CONTINUOUS_HANDOFF_'||p_receipt);
+end $$;
+revoke all on function world_v2.consume_continuous_preopen_epoch_predecessor(text,text,bigint,text,text) from public;
+grant execute on function world_v2.consume_continuous_preopen_epoch_predecessor(text,text,bigint,text,text) to postgres;
 revoke all on function world_v2.preopen_epoch_login(name),world_v2.preopen_epoch_time(timestamptz),
  world_v2.preopen_epoch_authority_current(world_v2.preopen_epoch_ticket,boolean,boolean),
  world_v2.register_preopen_epoch(text,text),world_v2.revoke_preopen_epoch(text,text,text),
