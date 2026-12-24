@@ -36,13 +36,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12.3.4
+      # The PostgreSQL container does not ship Node. Set it up before the
+      # pnpm self-installer; omit runner cache requiring pnpm at setup time.
       - uses: actions/setup-node@v5
         with:
           node-version: 24.20.0
-          cache: pnpm
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @econmind/core build
       - name: Run original 14 opt-in tests on a fresh local socket only
