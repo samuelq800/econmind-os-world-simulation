@@ -71,6 +71,34 @@ function transition(
 }
 
 describe('V12 E08 geological pools and causal lineage', () => {
+  it('rejects coerced and inherited resource transition actions before route lookup', () => {
+    const initial = oilState();
+    for (const invalid of [
+      ['EXPLORE'],
+      { toString: () => 'EXPLORE' },
+      '__proto__',
+      'constructor',
+    ]) {
+      const candidate = transition(
+        'TRANS:INVALID-ACTION',
+        invalid as never,
+        '1',
+        initial.lineageRef,
+      );
+      expect(() => applyResourcePoolTransition(initial, candidate)).toThrow(
+        'Resource transition action is invalid',
+      );
+      expect(() =>
+        replayResourcePoolTransitions({
+          initialState: initial,
+          transitions: [candidate],
+        }),
+      ).toThrow('Resource transition action is invalid');
+    }
+    expect(initial.pools.discovered).toEqual(BARRELS('10'));
+    expect(initial.appliedTransitionRefs).toEqual([]);
+  });
+
   it('moves only the documented pools, conserves the fixed endowment, and records exact snapshots', () => {
     const initial = oilState();
     const explored = applyResourcePoolTransition(
