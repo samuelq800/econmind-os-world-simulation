@@ -113,4 +113,35 @@ describe('ADR-01 deterministic daily settlement frontier (not economic authority
       }),
     ).toThrow();
   });
+  it('rejects coercible non-string scope and receipt values before their hashes enter the chain', () => {
+    const input = { ...base, simTime: SimTime.fromTicks('86400000') };
+    const forged = { toString: () => H('forged') };
+    const valid = receipts('1', 1)[0]!;
+    for (const wrong of [
+      { worldId: [worldId] },
+      { startReceiptId: [startReceiptId] },
+      { closedThroughBoundaryIndex: 0 },
+      { closedHeadFactSha256: [anchor] },
+      { closedHeadFactSha256: forged },
+    ])
+      expect(() =>
+        deriveDailySettlementFrontier({ ...input, ...wrong } as never),
+      ).toThrow('DAILY_SETTLEMENT_FRONTIER_EXACT_SCOPE_REQUIRED');
+    for (const factSha256 of [[valid.factSha256], forged])
+      expect(() =>
+        deriveDailySettlementFrontier({
+          ...input,
+          currentBoundaryPhaseReceipts: [{ ...valid, factSha256 }] as never,
+        }),
+      ).toThrow('DAILY_SETTLEMENT_PHASE_RECEIPT_LINEAGE_INVALID');
+    expect(() => nextDailySettlementBoundarySimTime(0 as never)).toThrow(
+      'DAILY_SETTLEMENT_BOUNDARY_INDEX_INVALID',
+    );
+    expect(
+      deriveDailySettlementFrontier({
+        ...input,
+        currentBoundaryPhaseReceipts: [valid],
+      }).nextPhase?.stageId,
+    ).toBe('UPDATE_STOCKS');
+  });
 });
