@@ -4,7 +4,7 @@ The deployed catalog read on 2026-12-25 found no existing
 read_postwar_inventory_provenance_v2_page and no legacy provenance table.
 The existing API routes a non-H0 INDUSTRY/TRADE opening inventory request
 to that fixed function; #337 deliberately retains the original H0-only
-gate. This separate *fresh* reader never rewrites the existing H0 function,
+gate. This separate _fresh_ reader never rewrites the existing H0 function,
 legacy 619-row documents, the 1120 publication guard, or the 863-row capsule.
 
 The currently authorized seat and immutable admission select the country
