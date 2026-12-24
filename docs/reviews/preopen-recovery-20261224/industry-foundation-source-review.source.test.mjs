@@ -19,5 +19,7 @@ test('industry admission is an exact routine, never a fictitious missing table',
  assert.match(p.preflight,/to_regprocedure\('world_v2\.industry_source_admission\(text\)'\)/);
  assert.match(p.preflight,/p\.prorettype=to_regtype\('world_v2\.runtime_opening_admission'\)/);
  assert.match(p.preflight,/p\.prosecdef AND r\.rolname='world_v2_industry_source_owner'/);
- assert.match(p.preflight,/a\.grantee=0 AND a\.privilege_type='EXECUTE'/);
+ assert.match(p.preflight,/a\.grantee<>p\.proowner AND a\.privilege_type='EXECUTE'/);
+ assert.match(p.preflight,/p\.proconfig=ARRAY\['search_path=pg_catalog'\]/);
+ assert.match(p.preflight,/d25097c18f137eee6a11454b9a1ea12350b113ff88ae66aa8bd0c7d6d8eb2381/);
 });
