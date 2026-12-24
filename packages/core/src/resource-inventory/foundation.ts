@@ -403,9 +403,9 @@ export function applyResourcePoolTransition(
   if (state.appliedTransitionRefs.includes(transitionRef)) {
     kernelInvalid('Resource transition reference has already been applied');
   }
-  const route = RESOURCE_ACTION_ROUTE[transition.action];
-  if (route === undefined)
+  if (!hasOwn(RESOURCE_ACTION_ROUTE, transition.action))
     kernelInvalid('Resource transition action is invalid');
+  const route = RESOURCE_ACTION_ROUTE[transition.action];
   const amount = positiveQuantity(
     transition.amount,
     GEOLOGICAL_RESOURCE_UNITS[state.resourceId],
