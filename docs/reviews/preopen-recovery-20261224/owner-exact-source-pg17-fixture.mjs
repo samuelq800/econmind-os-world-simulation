@@ -1,0 +1,246 @@
+import pg from '../../../apps/world-api/node_modules/pg/lib/index.js';
+const {Client}=pg;
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../..');
+const world = 'WORLD_POSTWAR_GCU_OPENING_20261029_V1',
+  seed = 'SEED_POSTWAR_GCU_OPENING_20261029_V1',
+  fp =
+    'sha256:cd6cd0825fd8b15c13dab28f030e2df24b804d5675e132ff77715a20ec67056a';
+const data = fs.readFileSync(process.env.PREOPEN_FIXTURE_JSONL, 'utf8');
+const host = '127.0.0.1',
+  port = Number(process.env.FIXTURE_PORT);
+const password = 'isolated-fixture-password-lease-only';
+const c = (user) =>
+  new Client({
+    host,
+    port,
+    database: 'postgres',
+    user,
+    password,
+    statement_timeout: 10000,
+  });
+const src = (id) =>
+  fs.readFileSync(path.join(root, 'database/migrations/artifacts', id), 'utf8');
+const qq = (s) => "'" + s.replaceAll("'", "''") + "'";
+const hex = 'a'.repeat(64),
+  auth = 'b'.repeat(64),
+  batch = 'DUALADMIN_' + auth.toUpperCase(),
+  admission = 'ADMISSION_' + hex.toUpperCase();
+const conf = {
+  w: 'world_v2_preopen_writer',
+  r: 'world_v2_preopen_release',
+  f: 'world_v2_preopen_fact',
+  s: 'world_v2_preopen_state',
+};
+const migration = fs.readFileSync(
+  path.join(root, 'database/proposals/preopen-owner/registered-preopen.sql'),
+  'utf8',
+);
+(async () => {
+  const superuser = c('supabase_admin');
+  await superuser.connect();
+  const check = (
+    await superuser.query(
+      "select current_setting('cluster_name') as cluster, current_database() as db, host(inet_server_addr()) as host",
+    )
+  ).rows[0];
+  if (
+    check.cluster !== 'econmind_preopen_disposable_fixture' ||
+    check.db !== 'postgres' ||
+    check.host !== '127.0.0.1'
+  ) {
+    await superuser.end();
+    throw Error('DISPOSABLE_PREOPEN_FIXTURE_REQUIRED');
+  }
+  let all = [superuser];
+  await superuser.query(
+    "create role postgres login noinherit createrole createdb bypassrls password '" +
+      password +
+      "'; grant create on database postgres to postgres; grant pg_read_all_stats to postgres with inherit true; grant execute on function pg_control_system() to postgres",
+  );
+  const admin = c('postgres');
+  await admin.connect();
+  all.push(admin);
+  try {
+    assert.match(
+      (await admin.query('select version()')).rows[0].version,
+      /PostgreSQL (17|18)\./,
+    );
+    await admin.query(`
+create schema world_v2;
+create table world_v2.world_head(world_id text primary key,world_version bigint,event_sequence bigint);
+create function world_v2.reject_authoritative_history_mutation() returns trigger language plpgsql as $$begin raise exception 'immutable' using errcode='55000'; end$$;
+create table world_v2.runtime_read_seat(world_id text);
+create table world_v2.command_submission(world_id text);
+create table world_v2.authoritative_event(world_id text);
+create table world_v2.world_command_execution_registration(world_id text);
+create table world_v2.opening_seed(world_id text,seed_fingerprint text,seed_id text,opening_world_version bigint);
+create table world_v2.opening_seed_simulation_source(world_id text,seed_fingerprint text,authorization_reference text,release_manifest_sha256 text,authorization_manifest_sha256 text,target_sha256 text,native_run_id bigint,approval_actor_id bigint,rows_jsonl text);
+create table world_v2.runtime_opening_admission(world_id text,admission_ref text,seed_id text,seed_fingerprint text,model_version text,replay_binding text,admitted_at_real timestamptz);
+create table world_v2.runtime_admission_publication_permit(authorization_id text,authorization_sha256 text,world_id text,seed_id text,seed_fingerprint text,model_version text,replay_binding text,valid_from timestamptz,valid_until timestamptz);
+create table world_v2.runtime_admission_publication_revocation(authorization_id text);
+create table world_v2.finance_budget_capacity_original(world_id text,country_id text,capacity_ref text,seed_fingerprint text,admission_ref text,source_sha256 text);
+create table world_v2.finance_budget_capacity_revocation(capacity_ref text);
+${src('0005_world_v2_writer_lease_fencing.sql')}
+${src('0006_world_v2_writer_lease_lineage_guard.sql')}
+insert into world_v2.world_head values(${qq(world)},0,0);
+insert into world_v2.opening_seed values(${qq(world)},${qq(fp)},${qq(seed)},0);
+insert into world_v2.runtime_opening_admission values(${qq(world)},${qq(admission)},${qq(seed)},${qq(fp)},'MODEL_FIXTURE','REPLAY_FIXTURE',clock_timestamp());
+insert into world_v2.runtime_admission_publication_permit values('TEST_ONLY_ID',${qq(hex)},${qq(world)},${qq(seed)},${qq(fp)},'MODEL_FIXTURE','REPLAY_FIXTURE',clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour');
+insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNTRY_'||lpad(i::text,2,'0'),'TEST_CAPACITY_'||i,${qq(fp)},${qq(admission)},encode(sha256(convert_to(i::text,'UTF8')),'hex') from generate_series(1,70) i;
+`);
+    // Reproduce the observed production actor/owner graph, not a fixture in
+    // which postgres owns the authority tables or has UPDATE by coincidence.
+    await admin.query(
+      "set createrole_self_grant=''; create role world_v2_admission_owner nologin; create role world_v2_finance_budget_source_owner nologin; grant usage on schema world_v2 to world_v2_admission_owner,world_v2_finance_budget_source_owner",
+    );
+    await superuser.query(`alter table world_v2.runtime_admission_publication_permit owner to world_v2_admission_owner;
+      alter table world_v2.runtime_admission_publication_revocation owner to world_v2_admission_owner;
+      alter table world_v2.finance_budget_capacity_original owner to world_v2_finance_budget_source_owner;
+      alter table world_v2.finance_budget_capacity_revocation owner to world_v2_finance_budget_source_owner;
+      grant select on world_v2.runtime_opening_admission to world_v2_admission_owner;
+      grant select on world_v2.runtime_admission_publication_permit,world_v2.runtime_admission_publication_revocation,
+        world_v2.finance_budget_capacity_original,world_v2.finance_budget_capacity_revocation to postgres;
+      alter table world_v2.runtime_opening_admission enable row level security;
+      alter table world_v2.runtime_opening_admission force row level security;
+      create policy admission_owner_read on world_v2.runtime_opening_admission for select to world_v2_admission_owner using (true);`);
+    const ownerGraph = async () =>
+      (
+        await admin.query(`select r.rolname,
+      pg_get_userbyid(m.grantor) grantor,m.admin_option,m.inherit_option,m.set_option,
+      pg_has_role('postgres',r.oid,'SET') can_set,pg_has_role('postgres',r.oid,'USAGE') can_inherit,
+      has_schema_privilege(r.oid,'world_v2','CREATE') schema_create
+      from pg_auth_members m join pg_roles r on r.oid=m.roleid where m.member='postgres'::regrole
+      and r.rolname in ('world_v2_admission_owner','world_v2_finance_budget_source_owner') order by r.rolname,m.grantor`)
+      ).rows;
+    const graphBaseline = await ownerGraph();
+    assert.deepEqual(
+      graphBaseline.map((row) =>
+        Object.fromEntries(
+          Object.entries(row).filter(([k]) => k !== 'rolname'),
+        ),
+      ),
+      Array(2).fill({
+        grantor: 'supabase_admin',
+        admin_option: true,
+        inherit_option: false,
+        set_option: false,
+        can_set: false,
+        can_inherit: false,
+        schema_create: false,
+      }),
+    );
+    const tableAcl = async () =>
+      (
+        await admin.query(`select n,has_table_privilege('postgres',n,'SELECT') sel,
+        has_any_column_privilege('postgres',n,'UPDATE') upd from unnest(array['world_v2.runtime_admission_publication_permit','world_v2.finance_budget_capacity_original']) n order by n`)
+      ).rows;
+    const aclBaseline = await tableAcl();
+    assert.deepEqual(
+      aclBaseline.map((row) => ({ sel: row.sel, upd: row.upd })),
+      Array(2).fill({ sel: true, upd: false }),
+    );
+    for (const table of aclBaseline)
+      await assert.rejects(
+        admin.query('select 1 from ' + table.n + ' for share'),
+        { code: '42501' },
+      );
+    const t = (
+      await admin.query(
+        `select encode(sha256(convert_to(jsonb_build_array(system_identifier::text,current_database(),(select oid::text from pg_database where datname=current_database()))::text,'UTF8')),'hex') target from pg_control_system()`,
+      )
+    ).rows[0].target;
+    await admin.query(
+      'insert into world_v2.opening_seed_simulation_source values ($1,$2,$3,$4,$5,$6,1001,258837680,$7)',
+      [world, fp, batch, hex, auth, t, data],
+    );
+    await admin.query(migration);
+    assert.deepEqual(await ownerGraph(), graphBaseline);
+    assert.deepEqual(await tableAcl(), aclBaseline);
+    for (const table of aclBaseline)
+      await assert.rejects(
+        admin.query('select 1 from ' + table.n + ' for share'),
+        { code: '42501' },
+      );
+    const helpers = (
+      await admin.query(`select p.proname,pg_get_userbyid(p.proowner) owner,p.prosecdef,
+       has_function_privilege('postgres',p.oid,'EXECUTE') admin_exec,
+       has_function_privilege('world_v2_preopen_owner',p.oid,'EXECUTE') custodian_exec,
+       has_function_privilege('world_v2_preopen_writer',p.oid,'EXECUTE') writer_exec
+       from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='world_v2'
+         and p.proname in ('preopen_admission_scope','preopen_capacity_scope') order by p.proname`)
+    ).rows;
+    assert.deepEqual(helpers, [
+      {
+        proname: 'preopen_admission_scope',
+        owner: 'world_v2_admission_owner',
+        prosecdef: true,
+        admin_exec: false,
+        custodian_exec: true,
+        writer_exec: false,
+      },
+      {
+        proname: 'preopen_capacity_scope',
+        owner: 'world_v2_finance_budget_source_owner',
+        prosecdef: true,
+        admin_exec: false,
+        custodian_exec: true,
+        writer_exec: false,
+      },
+    ]);
+    for (const n of Object.values(conf))
+      await superuser.query(
+        'alter role ' + n + ' login password ' + qq(password),
+      );
+    const writer = c(conf.w),
+      release = c(conf.r),
+      fact = c(conf.f),
+      state = c(conf.s);
+    all.push(writer, release, fact, state);
+    await Promise.all([writer, release, fact, state].map((x) => x.connect()));
+    // Synthetic native permit insert only in this disposable cluster; the genuine issuer is not yet implemented.
+    await admin.query(fs.readFileSync(path.join(root,'docs/reviews/preopen-recovery-20261224/preopen-epoch-owner-review-candidate.sql'),'utf8'));
+    await fact.query('set default_transaction_read_only=on');
+    await state.query('set default_transaction_read_only=on');
+    const witness = (await admin.query(`select encode(sha256(convert_to(jsonb_agg(jsonb_build_array(line::json->>'recordId',encode(sha256(convert_to(line,'UTF8')),'hex')) order by n)::text,'UTF8')),'hex') digest from world_v2.opening_seed_simulation_source s cross join lateral string_to_table(left(s.rows_jsonl,-1),E'\\n') with ordinality as records(line,n)`)).rows[0].digest;
+    const cap = (await admin.query(`select encode(sha256(convert_to(jsonb_agg(jsonb_build_array(country_id,source_sha256) order by country_id)::text,'UTF8')),'hex') digest from world_v2.finance_budget_capacity_original`)).rows[0].digest;
+    const issue = async (client,epoch) => {
+      const ident=(await client.query('select pg_backend_pid() pid,pg_postmaster_start_time()::text started,backend_start::text backend,usesysid::text oid,system_user auth from pg_stat_activity where pid=pg_backend_pid()')).rows[0];
+      assert.equal(ident.auth,'scram-sha-256:'+conf.w);
+      await admin.query(`insert into world_v2.preopen_epoch_ticket(world_id,registration_ref,holder_id,batch_id,admission_ref,capacity_binding_sha256,target_sha256,release_sha256,witness_sha256,instance_sha256,login_oid,session_pid,server_start,backend_start,revision,ttl_ms,valid_from,valid_until,authority_epoch,native_run_id,authority_sha256,authority_until) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,7,3000,clock_timestamp()-interval '1 second',clock_timestamp()+interval '30 seconds',$15,$16,$17,clock_timestamp()+interval '1 hour')`,[world,'TEST_REG_'+epoch,'TEST_HOLDER_'+epoch,batch,admission,cap,t,hex,witness,hex,ident.oid,ident.pid,ident.started,ident.backend,epoch,9000+epoch,String(epoch).repeat(64)]);
+    };
+    const read=async()=>[(await fact.query('select * from world_v2.read_preopen_epoch_fact($1)',[world])).rows[0],(await state.query('select * from world_v2.read_preopen_epoch_current($1)',[world])).rows[0]];
+    const extend='select world_v2.extend_preopen_epoch_held($1,$2,$3,$4,$5,$6,$7,$8,$9)';
+    const args=f=>[world,f.holder_id,f.registration_ref,f.revision,String(Number(f.ordinal)+1),f.acquired,f.renewed,f.expiry,f.fencing_token];
+    await issue(writer,1);
+    await assert.rejects(writer.query('select * from world_v2.preopen_epoch_ticket'),{code:'42501'});
+    await release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_1']);
+    let [f,s]=await read();
+    assert.equal(f.fencing_token,'1');assert.equal(f.ordinal,'1');assert.equal(s.revoked,false);assert.equal(f.expiry,s.expiry);
+    await new Promise(r=>setTimeout(r,80));
+    await writer.query(extend,args(f));
+    let [renewed]=await read();
+    assert.equal(renewed.ordinal,'2');assert.equal(renewed.fencing_token,'1');
+    assert(Date.parse(renewed.expiry)>Date.parse(f.expiry));
+    await assert.rejects(writer.query(extend,args(f)));
+    const writer2=c(conf.w);await writer2.connect();all.push(writer2);
+    await issue(writer2,2);
+    await assert.rejects(release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_2']));
+    await new Promise(r=>setTimeout(r,Math.max(0,Date.parse(renewed.expiry)-Date.now())+250));
+    await release.query('select world_v2.register_preopen_epoch($1,$2)',[world,'TEST_REG_2']);
+    let [f2,s2]=await read();
+    assert.equal(f2.fencing_token,'2');assert.equal(f2.ordinal,'1');assert.equal(s2.revoked,false);assert.equal(f2.expiry,s2.expiry);
+    await assert.rejects(writer.query(extend,args(renewed)));
+    await assert.rejects(writer.query(extend,args(f2)));
+    await new Promise(r=>setTimeout(r,80));
+    await writer2.query(extend,args(f2));
+    const [final]=await read();assert.equal(final.fencing_token,'2');assert.equal(final.ordinal,'2');
+    await assert.rejects(admin.query('select count(*) from world_v2.preopen_epoch_registration'),{code:'42501'});
+    const counts=(await superuser.query('select (select count(*)::int from world_v2.preopen_epoch_registration) registrations,(select count(*)::int from world_v2.preopen_epoch_lease_fact) facts,(select count(*)::int from world_v2.preopen_ticket) old_permits,(select world_version::int from world_v2.world_head) world_version,(select event_sequence::int from world_v2.world_head) event_sequence')).rows[0];
+    assert.deepEqual(counts,{registrations:2,facts:4,old_permits:0,world_version:0,event_sequence:0});
+    console.log('EXACT_SOURCE_TWO_EPOCH_PASS',JSON.stringify(counts));
+  } finally { await Promise.allSettled(all.map(x=>x.end())); }
+})().catch(e=>{console.error(e.message,e.code,e.where,e.position);process.exitCode=1;});

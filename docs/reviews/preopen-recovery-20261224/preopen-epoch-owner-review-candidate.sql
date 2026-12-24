@@ -264,7 +264,7 @@ begin
  if (r.authority_epoch=p_epoch and r.registration_ref=p_registration and t.registration_ref=p_registration
   and t.holder_id=p_holder and t.revision=p_revision and t.login_oid=(select oid from pg_roles where rolname=session_user)
   and t.session_pid=pg_backend_pid() and t.server_start=pg_postmaster_start_time()
-  and t.backend_start=(select backend_start from pg_stat_activity where pid=pg_backend_pid())
+  -- Exact backend_start is checked by preopen_epoch_scope_current under the installer-owned read-only helper; this NOLOGIN owner cannot read the protected pg_stat_activity field directly.
   and r.binding=sha256(convert_to(to_jsonb(t)::text,'UTF8')) and p_next>=2) is not true
   or exists(select from world_v2.preopen_epoch_revocation where world_id=p_world and authority_epoch=p_epoch)
  then raise exception 'PREOPEN_EPOCH_CURRENT_REQUIRED' using errcode='42501'; end if;
