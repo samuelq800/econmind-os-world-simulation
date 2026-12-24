@@ -15,3 +15,5 @@ Integration gates:
 4. Rehearse actual modified owner SQL with production-shaped PG17 and existing original source/admission fixtures; verify concurrent issuance, lost response and writer death, old-fence denial, append-only history, and stopped start/command/clock. Independent review and normal merge, then native protected release. No replay of historical production import or issuer.
 
 Do not merge a source-only evidence branch as if it were the actual repair, and do not dispatch the existing single-use issuer until this recovery path or a formally verified alternative is accepted.
+
+Additional real concurrent test on the same isolated PostgreSQL 16.15 image: first session held the per-world transaction lock while issuing; second session tried another approved session and waited, then was refused because the first lease was active. Marker `SYNTHETIC_CONCURRENT_ISSUANCE_PASS: committed=1 denied=1 history=1 no_overlap`, exit 0. `epoch-recovery-concurrent-fixture.sh` consumes the SQL fixture on stdin in the disposable container. Do not run against an existing database.
