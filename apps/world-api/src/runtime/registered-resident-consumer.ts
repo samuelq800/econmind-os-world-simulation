@@ -196,7 +196,7 @@ export function createRegisteredResident(
       throw Error('REGISTERED_RESIDENT_LEASE_NOT_ACTIVE');
     const held = validateLease(status.lastConfirmedLease, now);
     if (
-      held.fencingToken !== '1' ||
+      held.fencingToken !== fencingToken ||
       (preopenHeld && !sameAcquisitionState(preopenHeld.lease, held))
     )
       throw Error('REGISTERED_PREOPEN_PREDECESSOR_MISMATCH');
