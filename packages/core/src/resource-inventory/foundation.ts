@@ -221,8 +221,10 @@ const RESOURCE_ACTION_ROUTE: Readonly<
   EXTRACT: Object.freeze({ from: 'DEVELOPED', to: 'EXTRACTED' }),
 });
 
-function hasOwn(value: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+function hasOwn(value: object, key: unknown): boolean {
+  return (
+    typeof key === 'string' && Object.prototype.hasOwnProperty.call(value, key)
+  );
 }
 
 function canonicalRef(value: string, label: string): string {
