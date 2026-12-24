@@ -71,11 +71,9 @@ const migration = fs.readFileSync(
     );
     await admin.query(`
 create schema world_v2;
-create table world_v2.world_head(world_id text primary key,world_version bigint,event_sequence bigint);
-create function world_v2.reject_authoritative_history_mutation() returns trigger language plpgsql as $$begin raise exception 'immutable' using errcode='55000'; end$$;
+${src('0002_world_v2_command_event_ledger.sql')}
+${src('0003_world_v2_command_receipts_outbox.sql')}
 create table world_v2.runtime_read_seat(world_id text);
-create table world_v2.command_submission(world_id text);
-create table world_v2.authoritative_event(world_id text);
 create table world_v2.world_command_execution_registration(world_id text);
 create table world_v2.opening_seed(world_id text,seed_fingerprint text,seed_id text,opening_world_version bigint);
 create table world_v2.opening_seed_simulation_source(world_id text,seed_fingerprint text,authorization_reference text,release_manifest_sha256 text,authorization_manifest_sha256 text,target_sha256 text,native_run_id bigint,approval_actor_id bigint,rows_jsonl text);
@@ -327,11 +325,10 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     // The complete rendered C owner and clock SQL is parsed and installed
     // only on the checked disposable PG17 fixture. The published artifact
     // itself must fail at its unconditional abort; no real endpoint is called.
-    const {renderContinuousEpochReview,readPinnedSources}=await import('./continuous-epoch-owner-renderer.mjs');
-    const rendered=renderContinuousEpochReview(readPinnedSources(root));
-    const envelope="begin;\ndo $review$ begin raise exception 'CONTINUOUS_EPOCH_REVIEW_ONLY'; end $review$;\n";
+    const {renderContinuousEpochFoundationReview,readFoundationSources,reviewEnvelope:envelope}=await import('./continuous-epoch-foundation-renderer.mjs');
+    const rendered=renderContinuousEpochFoundationReview(readFoundationSources(root));
     assert.equal(rendered.canInstall,false);
-    await assert.rejects(admin.query(rendered.sql),e=>{if(e.position) console.error('REVIEW_SQL_PARSE_CONTEXT',e.position,rendered.sql.slice(Number(e.position)-130,Number(e.position)+130));return /CONTINUOUS_EPOCH_REVIEW_ONLY/.test(e.message);});
+    await assert.rejects(admin.query(rendered.sql),e=>{if(e.position) console.error('REVIEW_SQL_PARSE_CONTEXT',e.position,rendered.sql.slice(Number(e.position)-130,Number(e.position)+130));return /CONTINUOUS_EPOCH_FOUNDATION_REVIEW_ONLY/.test(e.message);});
     await admin.query('rollback');
     const consume='select world_v2.consume_continuous_preopen_epoch_predecessor($1,$2,$3,$4,$5)';
     const verify='select world_v2.verify_continuous_epoch_start_receipt($1,$2,$3,$4,$5) ok';
@@ -354,6 +351,26 @@ insert into world_v2.finance_budget_capacity_original select ${qq(world)},'COUNT
     await admin.query("create table public.season1_world_launch_check (\r\n  season_code text primary key check (season_code = 'season-1'),\r\n  world_id text not null check (world_id ~ '^[A-Z][A-Z0-9_-]{0,99}$'),\r\n  candidate_sha256 text not null check (candidate_sha256 ~ '^[a-f0-9]{64}$' and candidate_sha256 !~ '^0+$'),\r\n  evidence_sha256 text not null check (evidence_sha256 ~ '^[a-f0-9]{64}$' and evidence_sha256 !~ '^0+$'),\r\n  database_connected boolean not null,\r\n  opening_verified boolean not null,\r\n  runtime_authorized boolean not null,\r\n  checked_at timestamptz not null default clock_timestamp()\r\n);");
     const fixtureSQL=rendered.sql.replace(envelope,'begin;\n').replace(/\nrollback;\n$/,'\ncommit;\n');
     await admin.query(fixtureSQL);
+    // Actual source schemas, not fabricated target columns. All target
+    // relations are initially empty and closed to ordinary application roles.
+    for(const tab of rendered.tables){
+      const [ns,rel]=tab.split('.');
+      const cat=(await admin.query(`select c.relrowsecurity,pg_get_userbyid(c.relowner) as owner, 
+        has_table_privilege('anon',c.oid,'INSERT,UPDATE,DELETE,TRUNCATE') as anon_write,
+        has_table_privilege('authenticated',c.oid,'INSERT,UPDATE,DELETE,TRUNCATE') as auth_write
+        from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname=$1 and c.relname=$2`,[ns,rel])).rows;
+      assert.equal(cat.length,1,tab);assert.equal(cat[0].owner,'postgres',tab);assert.equal(cat[0].relrowsecurity,true,tab);
+      assert.equal(cat[0].anon_write,false,tab);assert.equal(cat[0].auth_write,false,tab);
+      assert.equal((await admin.query('select count(*)::int n from '+tab)).rows[0].n,0,tab);
+    }
+    for(const fn of rendered.functions){
+      const [ns,name]=fn.split('.');
+      assert.equal((await admin.query('select count(*)::int n from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname=$1 and p.proname=$2',[ns,name])).rows[0].n,1,fn);
+    }
+    assert.equal((await admin.query('select private.season1_runtime_ready_version(false) ver')).rows[0].ver,null);
+    await assert.rejects(admin.query(fixtureSQL),/CONTINUOUS_FOUNDATION_FRESH_CATALOG_REQUIRED/);
+    await admin.query('rollback');
+    console.log('C_FRESH_RUNTIME_FOUNDATION_PG17_PASS',JSON.stringify({tables:rendered.tables.length,functions:rendered.functions.length,allEmpty:true,ready:false,noDuplicateInstall:true}));
     const installed=await admin.query("select count(*)::int n from pg_proc where proname in ('season1_continuous_execution_authority','commit_continuous_season1_start','verify_continuous_epoch_start_receipt','start_world_season1_runtime')");
     assert.equal(installed.rows[0].n,4);
     console.log('COMPLETE_C_EPOCH_OWNER_DDL_PG17_PASS',{guardAbort:true,fixtureOnly:true,installed:4});
