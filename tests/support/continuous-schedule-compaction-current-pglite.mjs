@@ -83,7 +83,41 @@ const cut = (s, next) => {
 };
 const root = 'database/proposals/';
 const owner = root + 'continuous-owner/';
-const db = new PGlite();
+// Native mode is only for the existing CI disposable local PG17 fixture.
+const fixturePort = process.env.FIXTURE_PORT;
+const db = fixturePort
+  ? await (async () => {
+      assert.equal(fixturePort, '55483');
+      const { default: pg } = await import('pg');
+      const client = new pg.Client({
+        host: '127.0.0.1',
+        port: 55483,
+        database: 'postgres',
+        user: 'postgres',
+        password: 'fixture-only-password',
+        statement_timeout: 10000,
+      });
+      try {
+        await client.connect();
+        const identity = (
+          await client.query(
+            "select current_setting('cluster_name') n,host(inet_server_addr()) host,version() v",
+          )
+        ).rows[0];
+        assert.equal(identity.n, 'econmind_continuous_disposable');
+        assert.equal(identity.host, '127.0.0.1');
+        assert.match(identity.v, /PostgreSQL 17\./);
+        return {
+          exec: (sql) => client.query(sql),
+          query: (sql) => client.query(sql),
+          close: () => client.end(),
+        };
+      } catch (e) {
+        await client.end();
+        throw e;
+      }
+    })()
+  : new PGlite();
 try {
   const [start, clock, due, industry, canon, review] = await Promise.all([
     read(root + 'season1-runtime-clock-start.sql'),
@@ -177,7 +211,9 @@ try {
     revision: '66',
   });
   console.log(
-    'TEST_ONLY_DISPOSABLE_PGLITE_CURRENT_V1_ARCHIVE_AND_REGISTRATION_PASS',
+    fixturePort
+      ? 'TEST_ONLY_DISPOSABLE_PG17_CURRENT_V1_ARCHIVE_AND_REGISTRATION_PASS'
+      : 'TEST_ONLY_DISPOSABLE_PGLITE_CURRENT_V1_ARCHIVE_AND_REGISTRATION_PASS',
   );
 } finally {
   await db.close();
