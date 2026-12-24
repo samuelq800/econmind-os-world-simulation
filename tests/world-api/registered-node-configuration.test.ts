@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WORLD_MODEL_VERSION } from '@econmind/core';
 import {
   parseRegisteredNodeConfiguration,
+  parseRegisteredPreopenResidentConfiguration,
   registeredNodeDatabaseUrls,
   REGISTERED_NODE_DATABASE_VARIABLES,
 } from '../../apps/world-api/src/runtime/registered-node-configuration.js';
@@ -252,5 +253,71 @@ describe('explicit registered host configuration, without network or credentials
     expect(() => registeredNodeDatabaseUrls(environment)).toThrow(
       'NODE_VERIFIED_TLS_DATABASE_BINDING_REQUIRED',
     );
+  });
+});
+
+describe('explicit PREOPEN-only resident configuration', () => {
+  function preopen() {
+    const c = configuration();
+    return {
+      schemaVersion: 'registered-preopen-resident-v1',
+      environment: c.environment,
+      workerId: c.workerId,
+      executionRegistrationRef: c.executionRegistrationRef,
+      port: c.port,
+      seedPath: c.seedPath,
+      seedFileSha256: c.seedFileSha256,
+      read: c.read,
+    };
+  }
+  it('accepts current read-only pins without unused full runtime roles', () => {
+    const c = parseRegisteredPreopenResidentConfiguration(
+      JSON.stringify(preopen()),
+    );
+    expect(c.schemaVersion).toBe('registered-preopen-resident-v1');
+    expect(c.read.readerRole).toBe('test_reader');
+    expect(Object.isFrozen(c.read)).toBe(true);
+    expect(Object.hasOwn(c, 'roles')).toBe(false);
+    expect(() =>
+      parseRegisteredNodeConfiguration(JSON.stringify(preopen())),
+    ).toThrow();
+  });
+  it('retains the existing full parser for a genuinely fully bound legacy manifest', () => {
+    expect(
+      parseRegisteredPreopenResidentConfiguration(
+        JSON.stringify(configuration()),
+      ).schemaVersion,
+    ).toBe('registered-postwar-node-v1');
+  });
+  it.each([
+    { roles: configuration().roles },
+    { countries: configuration().countries },
+    { install: { centralBankOmo: true, trade: true } },
+    { workerId: 'lowercase' },
+    { port: 80 },
+    { read: { ...preopen().read, pool: {} } },
+    { read: { ...preopen().read, authorizationPublisherRole: 'test_reader' } },
+    { read: { ...preopen().read, readerRole: 'postgres' } },
+    {
+      read: {
+        ...preopen().read,
+        auth: { ...preopen().read.auth, fetch: 'not-a-function' },
+      },
+    },
+    {
+      read: {
+        ...preopen().read,
+        endpointPins: {
+          ...preopen().read.endpointPins,
+          origin: 'http://api.example.org',
+        },
+      },
+    },
+  ])('rejects unnecessary runtime authority or invalid pins: %j', (patch) => {
+    expect(() =>
+      parseRegisteredPreopenResidentConfiguration(
+        JSON.stringify({ ...preopen(), ...patch }),
+      ),
+    ).toThrow();
   });
 });
