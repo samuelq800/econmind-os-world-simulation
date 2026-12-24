@@ -100,7 +100,13 @@ export function transitionResourceLayer(input: {
   readonly amount: ExactQuantity;
 }): ResourceLayers {
   assertResourceConservation(input.initialEndowment, input.layers);
-  if (FORWARD_LAYER[input.from] !== input.to) {
+  if (
+    typeof input.from !== 'string' ||
+    typeof input.to !== 'string' ||
+    !Object.hasOwn(FORWARD_LAYER, input.from) ||
+    !Object.hasOwn(FORWARD_LAYER, input.to) ||
+    FORWARD_LAYER[input.from] !== input.to
+  ) {
     kernelInvalid(
       'Resource layers may only advance one documented lifecycle step',
     );
@@ -241,6 +247,10 @@ export function transferStrategicInventory(input: {
   readonly direction: 'ACCUMULATE' | 'RELEASE';
   readonly amount: ExactQuantity;
 }): InventoryBuckets {
+  if (input.direction !== 'ACCUMULATE' && input.direction !== 'RELEASE')
+    kernelInvalid(
+      'Strategic inventory direction must be ACCUMULATE or RELEASE',
+    );
   physicalQuantity(input.amount, 'strategic transfer amount');
   for (const bucket of Object.values(input.buckets)) {
     physicalQuantity(bucket, 'inventory bucket');

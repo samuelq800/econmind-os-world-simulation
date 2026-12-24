@@ -24,6 +24,44 @@ type Observation = Readonly<{
   checkInMs: number;
 }>;
 type Lease = WorldWriterLease;
+/** Optional, server-bound custody of an existing PREOPEN lease. The two
+ * readers use independent read-only principals. Neither can issue a decision.
+ * The transaction must lock and recheck the authenticated instance, current
+ * authorization, control revision, ordinal and exact unexpired predecessor at
+ * DB time. It may only extend that lease, never acquire or take over. The
+ * provider owns bounded I/O, observes abort and shares lease.status/drain.
+ * An uncertain outcome requires durable recovery before any restart. */
+type PreopenFact = Readonly<{
+  registrationRef: string;
+  revision: string;
+  ordinal: string;
+  lease: Lease;
+}>;
+export interface RegisteredPreopenLease {
+  readLatestFact(signal: AbortSignal): Promise<PreopenFact>;
+  readCurrent(
+    signal: AbortSignal,
+  ): Promise<
+    Omit<PreopenFact, 'ordinal'> &
+      Readonly<{ revoked: boolean; observedAtReal: string }>
+  >;
+  extendHeld(
+    control: Observation,
+    predecessor: PreopenFact,
+    nextOrdinal: string,
+    signal: AbortSignal,
+  ): Promise<'COMMITTED' | 'REJECTED' | 'UNKNOWN'>;
+}
+
+function sameAcquisitionState(a: Lease, b: Lease) {
+  // The caller has already validated World, holder and fence on both records.
+  return (
+    a.acquiredAtReal === b.acquiredAtReal &&
+    a.renewedAtReal === b.renewedAtReal &&
+    a.expiresAtReal === b.expiresAtReal
+  );
+}
+
 export interface RegisteredResidentInput {
   readonly worldId: string;
   readonly workerId: string;
@@ -70,7 +108,10 @@ function instant(text: string) {
 
 /** Own one lifecycle. A wake is only a hint. It cannot supply a mode, clock,
  * lease, identity or command. Invalidation closes intake synchronously. */
-export function createRegisteredResident(input: RegisteredResidentInput) {
+export function createRegisteredResident(
+  input: RegisteredResidentInput,
+  preopen?: RegisteredPreopenLease,
+) {
   const {
     worldId,
     workerId,
@@ -139,6 +180,127 @@ export function createRegisteredResident(input: RegisteredResidentInput) {
     )
       throw Error('REGISTERED_RESIDENT_LEASE_MISMATCH');
     return held;
+  }
+  let preopenHeld: { lease: Lease; ordinal?: string } | undefined;
+  async function keepPreopen(
+    port: RegisteredPreopenLease,
+    current: Observation,
+    started: number,
+    deadline: number,
+    signal: AbortSignal,
+    live: () => boolean,
+  ) {
+    const now = instant(current.observedAtReal);
+    const status = lease.status(current.observedAtReal);
+    if (status.ready !== true || revision <= invalidatedThrough)
+      throw Error('REGISTERED_RESIDENT_LEASE_NOT_ACTIVE');
+    const held = validateLease(status.lastConfirmedLease, now);
+    if (
+      held.fencingToken !== '1' ||
+      (preopenHeld && !sameAcquisitionState(preopenHeld.lease, held))
+    )
+      throw Error('REGISTERED_PREOPEN_PREDECESSOR_MISMATCH');
+    preopenHeld ??= { lease: held };
+    const expiry = instant(held.expiresAtReal);
+    const expires = started + (expiry - now);
+    const limit = Math.min(deadline, expires);
+    function ensureLive() {
+      if (!live() || signal.aborted || performance.now() >= limit)
+        throw Error('REGISTERED_RESIDENT_STALE_OBSERVATION');
+    }
+    ensureLive();
+    if (expiry - now > margin) return Math.min(deadline, expires - margin);
+
+    const io = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(Math.max(1, Math.floor(limit - performance.now()))),
+    ]);
+    // Even a lost transport that ignores abort must not keep this loop live.
+    // The provider still owns transaction recovery and outstanding I/O at drain.
+    function bounded<T>(work: Promise<T>) {
+      return new Promise<T>((resolve, reject) => {
+        const stop = () => reject(Error('REGISTERED_PREOPEN_IO_INTERRUPTED'));
+        if (io.aborted) stop();
+        else io.addEventListener('abort', stop, { once: true });
+        work
+          .then(resolve, reject)
+          .finally(() => io.removeEventListener('abort', stop));
+      });
+    }
+    async function readPair() {
+      const [original, state] = await bounded(
+        Promise.all([port.readLatestFact(io), port.readCurrent(io)]),
+      );
+      const at = instant(state.observedAtReal);
+      const confirmed = validateLease(state.lease, at);
+      if (
+        state.revoked !== false ||
+        at < now ||
+        at - now >= limit - started ||
+        [original, state].some(
+          (r) =>
+            r.registrationRef !== registrationRef ||
+            r.revision !== current.revision,
+        ) ||
+        typeof original.ordinal !== 'string' ||
+        !/^[1-9][0-9]{0,18}$/u.test(original.ordinal) ||
+        (original.ordinal === '1') !==
+          (confirmed.acquiredAtReal === confirmed.renewedAtReal) ||
+        !sameAcquisitionState(validateLease(original.lease, at), confirmed)
+      )
+        throw Error('REGISTERED_PREOPEN_READBACK_MISMATCH');
+      return {
+        at,
+        fact: Object.freeze({
+          registrationRef,
+          revision: current.revision,
+          ordinal: original.ordinal,
+          lease: confirmed,
+        }),
+      };
+    }
+    const before = await readPair();
+    const ordinal = BigInt(before.fact.ordinal) + 1n;
+    if (
+      ordinal > 9223372036854775807n ||
+      !sameAcquisitionState(before.fact.lease, held) ||
+      (preopenHeld.ordinal !== undefined &&
+        before.fact.ordinal !== preopenHeld.ordinal)
+    )
+      throw Error('REGISTERED_PREOPEN_PREDECESSOR_MISMATCH');
+    ensureLive();
+    io.throwIfAborted();
+    let outcome: Awaited<ReturnType<RegisteredPreopenLease['extendHeld']>>;
+    try {
+      outcome = await bounded(
+        port.extendHeld(current, before.fact, ordinal.toString(), io),
+      );
+    } catch {
+      if (io.aborted) throw Error('REGISTERED_PREOPEN_IO_INTERRUPTED');
+      outcome = 'UNKNOWN';
+    }
+    if (outcome === 'REJECTED')
+      throw Error('REGISTERED_PREOPEN_RENEWAL_REJECTED');
+    // Only the readers can reconcile a lost acknowledgement. Even a matching
+    // readback cannot restart the loop after an uncertain write.
+    const after = await readPair();
+    ensureLive();
+    const next = after.fact.lease;
+    const remaining = instant(next.expiresAtReal) - after.at - margin;
+    if (
+      outcome !== 'COMMITTED' ||
+      after.fact.ordinal !== ordinal.toString() ||
+      next.acquiredAtReal !== held.acquiredAtReal ||
+      next.renewedAtReal <= held.renewedAtReal ||
+      instant(next.renewedAtReal) < before.at ||
+      instant(next.renewedAtReal) >= expiry ||
+      next.expiresAtReal <= held.expiresAtReal ||
+      remaining <= 0
+    )
+      throw Error('REGISTERED_PREOPEN_RENEWAL_UNCONFIRMED');
+    preopenHeld = after.fact;
+    previousAt = after.at;
+    return Math.min(deadline, started + remaining);
   }
   const commandRecoveryRequired = () => closed || performance.now() >= until;
   async function run(
@@ -220,10 +382,26 @@ export function createRegisteredResident(input: RegisteredResidentInput) {
         if (mode !== 'RUNNING') {
           until = 0;
           if (mode === 'ENDED') return;
+          if (mode === 'PREOPEN' && preopen) {
+            try {
+              deadline = await keepPreopen(
+                preopen,
+                current,
+                started,
+                deadline,
+                signal,
+                () => generation === epoch && host.ready() === true,
+              );
+            } catch (error) {
+              if (signal.aborted) return;
+              throw error;
+            }
+          }
           await wait(Math.min(idle, deadline - performance.now()));
           idle = Math.min(max, idle * 2);
           continue;
         }
+        preopenHeld = undefined;
         const status = lease.status(current.observedAtReal);
         if (status.ready !== true)
           throw Error('REGISTERED_RESIDENT_LEASE_NOT_ACTIVE');

@@ -1,0 +1,16 @@
+# Seoul PREOPEN: native Postgres or a pinned session connection
+
+Direct Postgres is still the default. Do not enable this option on a released host until the exact World and companion builds, the existing four scoped login principals, and the release operator have been verified. It neither admits an opening nor starts a service, lease, consumer, clock or player entry.
+
+When the existing Seoul host has only IPv4, the linked Supabase project also exposes its existing shared **session** pooler. This is not transaction pooling, the HTTP Worker, a new database, or an upgrade. The implementation pins one reviewed project and session pooler host; a client cannot choose either. Treat project/region changes as a code-review change. Supabase documents the difference at https://supabase.com/docs/guides/database/connecting-to-postgres and https://supabase.com/kb/troubleshooting/supavisor-and-connection-terminology-explained-9pr_ZO.
+
+## Preconditions
+
+- On the release owner's protected side, compare the connected project's pooler host independently with the pinned host. Use only port 5432, database postgres, and the URI username form ROLE.PROJECT_REF. Never use a transaction URI on 6543. All four DSNs must use the same transport, four distinct existing role principals, and no query-string TLS/role options.
+- The independently approved read-login name must be supplied as WORLD_PREOPEN_EXPECTED_READ_LOGIN; do not derive it from the URL. The other three names are fixed in code. Set WORLD_PREOPEN_DATABASE_TRANSPORT to linked-session-v1 only in an explicitly reviewed host candidate; otherwise omit it and direct mode is used.
+- Get the public Supabase CA from the project's dashboard or the official docs, independently verify its fingerprint, and mount it read-only in the candidate. The Node process may use NODE_EXTRA_CA_CERTS pointing at that mount. Do not use a certificate from the unverified server handshake or turn off hostname/CA validation. A successful TLS connection is not proof of database identity or authorization.
+- The active host renderer still defaults to direct. Review the matching pinned host-renderer change before using the session option. Do not alter any security-definer functions, database role memberships or tenant pins for this deployment.
+- Before promoting the candidate, do a read-only probe on each scoped login. On the three dedicated clients confirm the exact expected session user and current user, PostgreSQL's SCRAM identity, transaction read-only setting (writer off, fact and state on), and stable backend PID, database login OID, server and backend start across multiple committed observations. No administrative stand-in or shared/rotating backend qualifies. Any mismatch is HOLD. The existing ledger, authorization and database-side writer-backend guards stay in force.
+- No production PREOPEN lease before genuine release admission, capacity and finance/C H0 publication. Without those, keep the installed service disabled, the enable marker absent and systemd, upstream routing and state unchanged. An unreachable API is preferable to a fabricated ready answer.
+
+Offline checks: node --test tests/support/preopen-database-transport.test.mjs (pinned Node 24). This validates binding policy and sample identity comparisons, not real PostgreSQL identity, continuous operation or launch authority.

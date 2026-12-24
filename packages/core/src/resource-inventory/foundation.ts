@@ -221,8 +221,10 @@ const RESOURCE_ACTION_ROUTE: Readonly<
   EXTRACT: Object.freeze({ from: 'DEVELOPED', to: 'EXTRACTED' }),
 });
 
-function hasOwn(value: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+function hasOwn(value: object, key: unknown): boolean {
+  return (
+    typeof key === 'string' && Object.prototype.hasOwnProperty.call(value, key)
+  );
 }
 
 function canonicalRef(value: string, label: string): string {
@@ -401,9 +403,9 @@ export function applyResourcePoolTransition(
   if (state.appliedTransitionRefs.includes(transitionRef)) {
     kernelInvalid('Resource transition reference has already been applied');
   }
-  const route = RESOURCE_ACTION_ROUTE[transition.action];
-  if (route === undefined)
+  if (!hasOwn(RESOURCE_ACTION_ROUTE, transition.action))
     kernelInvalid('Resource transition action is invalid');
+  const route = RESOURCE_ACTION_ROUTE[transition.action];
   const amount = positiveQuantity(
     transition.amount,
     GEOLOGICAL_RESOURCE_UNITS[state.resourceId],
@@ -439,6 +441,9 @@ export function replayResourcePoolTransitions(input: {
   readonly initialState: ResourcePoolState;
   readonly transitions: readonly ResourcePoolTransition[];
 }): ResourcePoolReplayResult {
+  assertResourcePoolState(input.initialState);
+  if (!Array.isArray(input.transitions))
+    kernelInvalid('Resource transitions must be an array');
   let state = input.initialState;
   const records: ResourcePoolTransitionRecord[] = [];
   for (const transition of input.transitions) {

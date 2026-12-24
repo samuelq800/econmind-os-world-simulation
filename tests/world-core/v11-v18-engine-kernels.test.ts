@@ -26,6 +26,9 @@ import {
   calculateResearchProgress,
   assertCurrenciesBoundToInternational,
   convertToInternationalSettlementMoney,
+  canonicalizeInternationalCurrencyBinding,
+  money,
+  physicalQuantity,
   indexInternationalCurrencyBindings,
   calculateSafetyMetrics,
   calculateReserveMargin,
@@ -684,5 +687,77 @@ describe('unit and discrete-stock invariants', () => {
         availableWorkers: PERSON('10'),
       }),
     ).toThrow('Labour force cannot exceed working-age population');
+  });
+});
+
+describe('canonical monetary, physical and cross-border runtime identifiers', () => {
+  it('rejects coercible country IDs and binding versions before conversion', () => {
+    let coercions = 0;
+    const fakeCountry = {
+      toString() {
+        coercions++;
+        return 'country-a';
+      },
+    };
+    const binding = {
+      localCurrency: 'LCA',
+      internationalCurrency: 'ICU',
+      internationalPerLocalUnit: '2',
+      effectivePeriod: 7,
+      version: 'fx-7.1',
+    } as const;
+    for (const payerCountry of [['country-a'], fakeCountry]) {
+      expect(() =>
+        settleCrossBorderPayment({
+          payerCountry: payerCountry as unknown as string,
+          payeeCountry: 'country-a',
+          payerAmount: { amount: '2', currency: 'LCA' },
+          payerBinding: binding,
+        }),
+      ).toThrow('payerCountry must be a stable identifier');
+    }
+    expect(coercions).toBe(0);
+    expect(() =>
+      canonicalizeInternationalCurrencyBinding({
+        ...binding,
+        version: ['fx-7.1'] as unknown as string,
+      }),
+    ).toThrow('binding version must be a stable identifier');
+    expect(() =>
+      indexInternationalCurrencyBindings([
+        binding,
+        { ...binding, localCurrency: ['LCA'] as unknown as string },
+      ]),
+    ).toThrow('Money currency must be canonical');
+    expect(
+      settleCrossBorderPayment({
+        payerCountry: 'country-a',
+        payeeCountry: 'country-b',
+        payerAmount: { amount: '2', currency: 'LCA' },
+        payerBinding: binding,
+      }).internationalSettlement,
+    ).toEqual({ amount: '4', currency: 'ICU' });
+  });
+
+  it('rejects non-string currency and physical unit values', () => {
+    for (const currency of [['GCU'], { toString: () => 'GCU' }]) {
+      expect(() =>
+        money({ amount: '1', currency: currency as unknown as string }, 'test'),
+      ).toThrow('Money currency must be canonical');
+    }
+    for (const unit of [['tonne'], { toString: () => 'tonne' }]) {
+      expect(() =>
+        physicalQuantity(
+          { amount: '1', unit: unit as unknown as string },
+          'test',
+        ),
+      ).toThrow('unit must be canonical');
+    }
+    expect(money({ amount: '1', currency: 'GCU' }, 'test').currency).toBe(
+      'GCU',
+    );
+    expect(physicalQuantity({ amount: '1', unit: 'tonne' }, 'test').unit).toBe(
+      'tonne',
+    );
   });
 });

@@ -1,4 +1,4 @@
-/** Server-owned, database-backed manual finite control. No timer, clock
+/** Server-owned, database-backed finite or continuous control. No timer, clock
  * advancement, permission registration or environment discovery occurs here. */
 import { createHash } from 'node:crypto';
 import {
@@ -11,8 +11,9 @@ import type { DurableConsumptionClock } from '../preparation/durable-command-con
 
 export const WORLD_EXECUTION_STATE_QUERY =
   'select * from world_v2.lock_world_command_execution_registration($1,$2,$3)';
-export interface RegisteredWorldExecutionState {
-  readonly schemaVersion: 'world-command-execution-registration-v1';
+export const CONTINUOUS_EXECUTION_STATE_QUERY =
+  'select * from world_v2.lock_continuous_world_command_execution($1,$2,$3)';
+interface RegisteredWorldExecutionCommon {
   readonly registrationRef: string;
   readonly worldId: string;
   readonly workerId: string;
@@ -21,7 +22,6 @@ export interface RegisteredWorldExecutionState {
   readonly admissionRef: string;
   readonly modelVersion: string;
   readonly consumerRole: string;
-  readonly controlMode: 'MANUAL_FINITE';
   readonly clockSourceRef: string;
   readonly clockSourceSha256: string;
   readonly controlSourceRef: string;
@@ -32,6 +32,29 @@ export interface RegisteredWorldExecutionState {
   readonly validFromReal: string;
   readonly validUntilReal: string;
 }
+export type RegisteredWorldExecutionState = RegisteredWorldExecutionCommon &
+  (
+    | Readonly<{
+        schemaVersion: 'world-command-execution-registration-v1';
+        controlMode: 'MANUAL_FINITE';
+      }>
+    | Readonly<{
+        schemaVersion: 'world-continuous-execution-registration-v1';
+        controlMode: 'CONTINUOUS';
+        mode: 'RUNNING';
+        startReceiptId: string;
+        clockRevision: string;
+        clockFactSha256: string;
+        controlRevision: string;
+        fencingToken: string;
+      }>
+  );
+type ExecutionMode = RegisteredWorldExecutionState['controlMode'];
+const canonicalCounter = (value: unknown, minimum = 0n): boolean =>
+  typeof value === 'string' &&
+  /^(0|[1-9][0-9]{0,18})$/u.test(value) &&
+  BigInt(value) >= minimum &&
+  BigInt(value) <= 9223372036854775807n;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const refs = [
   'registrationRef',
@@ -48,6 +71,7 @@ export function parseRegisteredWorldExecutionState(
 ): Readonly<RegisteredWorldExecutionState> {
   if (Buffer.byteLength(text) > 16384) throw Error('FORMAL_EXECUTION_BOUNDED');
   const v = JSON.parse(text) as RegisteredWorldExecutionState;
+  const continuous = v?.controlMode === 'CONTINUOUS';
   const keys = [
     ...refs,
     'schemaVersion',
@@ -61,6 +85,16 @@ export function parseRegisteredWorldExecutionState(
     'simTime',
     'validFromReal',
     'validUntilReal',
+    ...(continuous
+      ? [
+          'mode',
+          'startReceiptId',
+          'clockRevision',
+          'clockFactSha256',
+          'controlRevision',
+          'fencingToken',
+        ]
+      : []),
   ];
   if (
     !v ||
@@ -68,8 +102,16 @@ export function parseRegisteredWorldExecutionState(
     Array.isArray(v) ||
     Object.keys(v).sort().join('|') !== keys.sort().join('|') ||
     canonicalSerialize(v) !== text ||
-    v.schemaVersion !== 'world-command-execution-registration-v1' ||
-    v.controlMode !== 'MANUAL_FINITE' ||
+    (continuous
+      ? v.schemaVersion !== 'world-continuous-execution-registration-v1' ||
+        v.mode !== 'RUNNING' ||
+        !/^START_[A-F0-9]{64}$/u.test(v.startReceiptId) ||
+        !canonicalCounter(v.clockRevision) ||
+        !canonicalCounter(v.controlRevision, 1n) ||
+        !canonicalCounter(v.fencingToken, 1n) ||
+        !/^[a-f0-9]{64}$/u.test(v.clockFactSha256)
+      : v.schemaVersion !== 'world-command-execution-registration-v1' ||
+        v.controlMode !== 'MANUAL_FINITE') ||
     v.clockVersion !== 'SIMULATION_CLOCK_V1' ||
     refs.some(
       (k) =>
@@ -98,12 +140,13 @@ export function parseRegisteredWorldExecutionState(
     throw Error('FORMAL_EXECUTION_CANONICAL_TIME_REQUIRED');
   return Object.freeze(v);
 }
-interface Entry {
+interface ClockInput {
   database: SqlDatabase;
   worldId: string;
   workerId: string;
   registrationRef: string;
 }
+type Entry = ClockInput & { readonly mode: ExecutionMode };
 const clocks = new WeakMap<object, Readonly<Entry>>();
 const consumerOwners = new Map<string, object>();
 export function reserveRegisteredWorldFiniteConsumer(
@@ -147,7 +190,12 @@ export async function readRegisteredWorldExecutionFrom(
   const r = await tx.query<{
     registration_text: string;
     registration_sha256: string;
-  }>(WORLD_EXECUTION_STATE_QUERY, [e.worldId, e.workerId, e.registrationRef]);
+  }>(
+    e.mode === 'CONTINUOUS'
+      ? CONTINUOUS_EXECUTION_STATE_QUERY
+      : WORLD_EXECUTION_STATE_QUERY,
+    [e.worldId, e.workerId, e.registrationRef],
+  );
   const row = r.rows[0];
   if (
     r.rows.length !== 1 ||
@@ -159,7 +207,8 @@ export async function readRegisteredWorldExecutionFrom(
   if (
     v.worldId !== e.worldId ||
     v.workerId !== e.workerId ||
-    v.registrationRef !== e.registrationRef
+    v.registrationRef !== e.registrationRef ||
+    v.controlMode !== e.mode
   )
     throw Error('FORMAL_EXECUTION_SCOPE_MISMATCH');
   return v;
@@ -168,7 +217,21 @@ export async function readRegisteredWorldExecutionFrom(
  * originals still reject every operation. The real-time callback measures a
  * cutoff; it cannot supply simulated time or grant execution authority. */
 export function createRegisteredWorldExecutionClock(
-  input: Entry,
+  input: ClockInput,
+): Readonly<DurableConsumptionClock> {
+  return createFixedRegisteredClock(input, 'MANUAL_FINITE');
+}
+/** Dedicated trusted owner path. The database routine must hold actual
+ * successor registration, clock cutoff and lease through the transaction.
+ * Missing routine or stale scope fails closed; no MANUAL_FINITE fallback. */
+export function createRegisteredContinuousWorldExecutionClock(
+  input: ClockInput,
+): Readonly<DurableConsumptionClock> {
+  return createFixedRegisteredClock(input, 'CONTINUOUS');
+}
+function createFixedRegisteredClock(
+  input: ClockInput,
+  mode: ExecutionMode,
 ): Readonly<DurableConsumptionClock> {
   if (
     !input.database ||
@@ -189,7 +252,7 @@ export function createRegisteredWorldExecutionClock(
       );
     },
   });
-  clocks.set(clock, Object.freeze({ ...input }));
+  clocks.set(clock, Object.freeze({ ...input, mode }));
   return clock;
 }
 /** Every economic transaction retains the exact permit SHARE lock, rechecks

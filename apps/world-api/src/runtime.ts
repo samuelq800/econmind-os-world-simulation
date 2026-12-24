@@ -13,6 +13,14 @@ import {
   createSeason1MyTeamRoute,
   SEASON1_MY_TEAM_PATH,
 } from './integration/season1-my-team-route.js';
+import {
+  createSeason1AdminLaunchRoute,
+  readSeason1AdminLaunchConfiguration,
+  SEASON1_ADMIN_STATUS,
+  SEASON1_ADMIN_START,
+  type Season1AdminLaunchConfiguration,
+  type Season1StartReceipt,
+} from './integration/season1-admin-launch-route.js';
 import { SEASON1_CONFIRMED_COUNTRY_PATH } from './integration/season1-confirmed-country-route.js';
 import {
   createRegisteredSeason1CountryRoute,
@@ -64,6 +72,8 @@ const supportedEnvironments = new Set(['local', 'ci', 'staging', 'production']);
 const supportedHosts = new Set(['127.0.0.1', 'localhost', '::1', '0.0.0.0']);
 
 export interface ApiRuntimeConfig extends Season1NodeRoutes {
+  readonly h0LivenessOnly?: true;
+  readonly season1AdminLaunch?: Season1AdminLaunchConfiguration;
   readonly officialCountryDatabase?: OfficialCountryDatabaseConfiguration;
   readonly officialAllData?: true;
   readonly officialPublicCorsOrigins?: readonly string[];
@@ -109,6 +119,7 @@ export function readApiRuntimeConfig(
     throw new Error(`Unsupported ECONMIND_ENV: ${environmentName}`);
   }
   const season1 = readSeason1NodeRoutes(environment);
+  const season1AdminLaunch = readSeason1AdminLaunchConfiguration(environment);
   const officialCountryDatabase = readOfficialCountryDatabaseConfiguration(
     environment,
     environmentName,
@@ -132,6 +143,7 @@ export function readApiRuntimeConfig(
   }
   return {
     ...season1,
+    ...(season1AdminLaunch ? { season1AdminLaunch } : {}),
     ...(officialCountryDatabase === undefined
       ? {}
       : { officialCountryDatabase }),
@@ -177,6 +189,8 @@ function createApiServer(
   industryUtilityPlanningReader?: Readonly<PostwarIndustryUtilityPlanningReader>,
   socialServiceCreationPlanningReader?: Readonly<PostwarSocialServiceCreationPlanningReader>,
   commandRecoveryRequired?: () => boolean,
+  season1ClockReadback?: () => Promise<Season1StartReceipt | null>,
+  preopenReady?: () => boolean,
 ) {
   let ready = false;
   let databaseReady = officialCountryPool === undefined;
@@ -198,7 +212,11 @@ function createApiServer(
     postwarTradeConnection !== undefined ||
     postwarIndustryConnection !== undefined ||
     postwarSocialConnection !== undefined ||
-    postwarTreasuryFxConnection !== undefined
+    postwarTreasuryFxConnection !== undefined ||
+    // A supplied closed-intake gate must cover the Finance-only compatibility
+    // composition too. The structured mux preserves original receipt recovery.
+    (postwarFinanceConnection !== undefined &&
+      commandRecoveryRequired !== undefined)
       ? createPostwarOfficeNodeRoute(
           {
             ...(postwarCentralBankConnection
@@ -387,7 +405,43 @@ function createApiServer(
         requestFetch,
       )
     : undefined;
+  const adminLaunch = createSeason1AdminLaunchRoute(
+    config.season1AdminLaunch,
+    requestFetch,
+    () =>
+      !config.h0LivenessOnly &&
+      ready &&
+      databaseReady &&
+      (preopenReady?.() ?? true) &&
+      config.environment === 'production',
+    season1ClockReadback,
+  );
   const server = createServer((request, response) => {
+    if (
+      config.h0LivenessOnly &&
+      request.url !== '/healthz' &&
+      request.url !== '/readyz'
+    ) {
+      sendJson(request, response, 404, {
+        service: 'world-api',
+        status: 'not-found',
+      });
+      return;
+    }
+    const adminPath = request.url?.split('?', 1)[0];
+    if (
+      adminPath === SEASON1_ADMIN_STATUS ||
+      adminPath === SEASON1_ADMIN_START
+    ) {
+      void adminLaunch(request, response).catch(() => {
+        if (!response.headersSent && !response.destroyed)
+          sendJson(request, response, 503, {
+            ok: false,
+            error: { code: 'SEASON1_RUNTIME_UNAVAILABLE' },
+          });
+      });
+      return;
+    }
     if (officeReadRoute?.matches(request)) {
       void officeReadRoute.handle(request, response).catch(() => {
         if (!response.headersSent && !response.destroyed)
@@ -496,9 +550,12 @@ function createApiServer(
       sendJson(request, response, 200, {
         service: 'world-api',
         status: 'ok',
-        ready: ready && databaseReady,
+        ready: ready && databaseReady && (preopenReady?.() ?? true),
         role: 'command-query-boundary',
         authoritativeMutationEnabled: false,
+        ...(config.h0LivenessOnly
+          ? { mode: 'H0_LIVENESS_ONLY', seasonStartAllowed: false }
+          : {}),
         ...financeHealth(),
       });
       return;
@@ -506,13 +563,17 @@ function createApiServer(
     if (path === '/readyz') {
       void probeDatabase().then((databaseAvailable) => {
         if (response.destroyed) return;
-        const isReady = ready && databaseAvailable;
+        const isReady =
+          ready && databaseAvailable && (preopenReady?.() ?? true);
         sendJson(request, response, isReady ? 200 : 503, {
           service: 'world-api',
           status: isReady ? 'ok' : 'not-ready',
           ready: isReady,
           role: 'command-query-boundary',
           authoritativeMutationEnabled: false,
+          ...(config.h0LivenessOnly
+            ? { mode: 'H0_LIVENESS_ONLY', seasonStartAllowed: false }
+            : {}),
           ...financeHealth(),
           ...(officialCountryPool === undefined
             ? {}
@@ -544,7 +605,7 @@ function createApiServer(
   });
   return {
     server,
-    ready: () => ready && databaseReady,
+    ready: () => ready && databaseReady && (preopenReady?.() ?? true),
     stopReadiness: () => {
       ready = false;
       financeRoute?.stopAccepting();
@@ -604,7 +665,10 @@ export async function startApiRuntime(
   config: ApiRuntimeConfig = readApiRuntimeConfig(),
   dependencies: {
     readonly season1Fetch?: typeof fetch;
+    readonly season1ClockReadback?: () => Promise<Season1StartReceipt | null>;
     readonly commandRecoveryRequired?: () => boolean;
+    readonly preopenReadConfiguration?: ExplicitReadPreparationConfig;
+    readonly preopenReady?: () => boolean;
     readonly officialCountryPool?: ManagedOfficialCountryPool;
     readonly postwarFinanceConnection?: PostwarFinanceConnection;
     readonly postwarSocialConnection?: PostwarSocialConnection;
@@ -612,6 +676,18 @@ export async function startApiRuntime(
     readonly postwarFinanceSocialConnection?: Readonly<PostwarFinanceSocialApiConnection>;
   } = {},
 ): Promise<RunningApiRuntime> {
+  if (
+    config.h0LivenessOnly &&
+    (config.environment !== 'production' ||
+      Object.keys(dependencies).length !== 0 ||
+      config.officialCountryDatabase ||
+      config.officialAllData ||
+      config.officialPublicCorsOrigins ||
+      config.season1AdminLaunch ||
+      config.season1MyTeam ||
+      config.season1ConfirmedCountry)
+  )
+    throw Error('H0_LIVENESS_ONLY_REJECTS_PRODUCT_BINDINGS');
   let officialCountryPool: ManagedOfficialCountryPool | undefined;
   let lifecycle: ReturnType<typeof createApiServer>;
   let shared:
@@ -645,6 +721,18 @@ export async function startApiRuntime(
       )
         throw Error('POSTWAR_SHARED_NODE_EXCLUSIVE_EXACT_ENVIRONMENT_REQUIRED');
     }
+    if (
+      dependencies.preopenReadConfiguration &&
+      (!dependencies.preopenReady ||
+        shared ||
+        dependencies.postwarFinanceConnection ||
+        dependencies.postwarSocialConnection ||
+        dependencies.postwarTreasuryFxConnection ||
+        config.season1AdminLaunch ||
+        config.season1MyTeam ||
+        config.season1ConfirmedCountry)
+    )
+      throw Error('PREOPEN_READ_ONLY_SCOPE_REQUIRED');
     officialCountryPool =
       config.officialCountryDatabase === undefined
         ? undefined
@@ -663,13 +751,15 @@ export async function startApiRuntime(
       shared?.treasuryFx ?? dependencies.postwarTreasuryFxConnection,
       shared !== undefined,
       shared?.captain,
-      shared?.readConfiguration,
+      shared?.readConfiguration ?? dependencies.preopenReadConfiguration,
       shared?.centralBank,
       shared?.trade,
       shared?.industry,
       shared?.industryUtilityPlanningReader,
       shared?.socialServiceCreationPlanningReader,
       dependencies.commandRecoveryRequired,
+      dependencies.season1ClockReadback,
+      config.h0LivenessOnly ? () => false : dependencies.preopenReady,
     );
   } catch (error) {
     return failStartupAfterCleanup(error, [

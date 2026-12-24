@@ -1,0 +1,83 @@
+name: Social formal schema native regression (no deploy)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/social-formal-native-review.yml
+      - tests/world-core/c-social-employment-service.test.ts
+      - apps/world-worker/src/persistence/social-job-match-candidate-source.ts
+      - database/migrations/**
+      - packages/core/src/**
+      - pnpm-lock.yaml
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/social-formal-native-review.yml
+      - tests/world-core/c-social-employment-service.test.ts
+      - apps/world-worker/src/persistence/social-job-match-candidate-source.ts
+      - database/migrations/**
+      - packages/core/src/**
+      - pnpm-lock.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  native-formal-schema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    container: postgres:17
+    steps:
+      - name: Prepare disposable runner dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update -qq
+          apt-get install -y --no-install-recommends git ca-certificates
+          postgres --version | grep -E '^postgres \(PostgreSQL\) 17\.'
+          command -v runuser
+          command -v initdb
+          command -v pg_ctl
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      # The PostgreSQL container does not ship Node. Set it up before the
+      # pnpm self-installer; omit runner cache requiring pnpm at setup time.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @econmind/core build
+      - name: Run original 14 opt-in tests on a fresh local socket only
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The committed harness owns and stops its fresh temporary Unix-only
+          # cluster. There is no production DSN or pre-existing server to reuse.
+          test "$(id -u postgres)" != 0
+          postgres_bin=$(dirname "$(command -v initdb)")
+          chown -R postgres:postgres "$GITHUB_WORKSPACE"
+          evidence=$(mktemp -d /tmp/econmind-social-evidence.XXXXXXXX)
+          chown postgres:postgres "$evidence"
+          runuser -u postgres -- env -i PATH="$PATH" HOME="$evidence" \
+            LC_ALL=C LANG=C C_SOCIAL_FORMAL_SCHEMA_NATIVE=1 \
+            C_SOCIAL_TEST_POSTGRES_BIN="$postgres_bin" \
+            pnpm exec vitest run --reporter=verbose --reporter=json \
+            --outputFile.json="$evidence/results.json" \
+            tests/world-core/c-social-employment-service.test.ts
+          node --input-type=module - "$evidence/results.json" <<'JS'
+          import { readFileSync } from 'node:fs';
+          const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const tests = report.testResults.flatMap((file) => file.assertionResults);
+          const native = tests.filter((test) => test.ancestorTitles.includes('SOC-1 source SQL against formal migrations 0001–0012'));
+          if (native.length !== 14 || native.some((test) => test.status !== 'passed') || tests.some((test) => test.status !== 'passed')) {
+            throw new Error('SOCIAL_NATIVE_ALL_14_REQUIRED');
+          }
+          console.log(JSON.stringify({ scope: 'DISPOSABLE_NATIVE_SQL_NOT_PRODUCTION', tests: tests.length, native: native.length, skipped: 0 }));
+          JS

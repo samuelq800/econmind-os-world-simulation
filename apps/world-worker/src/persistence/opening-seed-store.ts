@@ -9,6 +9,7 @@ import {
 } from '@econmind/core';
 
 import type { SqlDatabase, SqlExecutor } from './sql-database.js';
+import { resolveOpeningSeedCanonicalPayload } from './read-chunked-opening-seed.js';
 
 const RFC3339_MILLISECONDS =
   /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/u;
@@ -223,6 +224,29 @@ export class WorldOpeningSeedStore {
     const row = result.rows[0];
     if (row === undefined) return null;
     if (result.rows.length !== 1) invalid('Duplicated immutable opening seed');
+    if (row.canonical_payload === null) {
+      let canonical_payload: string;
+      try {
+        canonical_payload = await resolveOpeningSeedCanonicalPayload(
+          executor,
+          {
+            worldId: databaseText(row.world_id, 'Opening seed World ID'),
+            seedFingerprint: databaseText(
+              row.seed_fingerprint,
+              'Opening seed fingerprint',
+            ),
+            replayBinding: databaseText(
+              row.replay_binding,
+              'Opening replay binding',
+            ),
+          },
+          row.canonical_payload,
+        );
+      } catch {
+        invalid('Chunked opening seed is absent or invalid');
+      }
+      return seedFromRow({ ...row, canonical_payload }, this.#sha256Hex);
+    }
     return seedFromRow(row, this.#sha256Hex);
   }
 }

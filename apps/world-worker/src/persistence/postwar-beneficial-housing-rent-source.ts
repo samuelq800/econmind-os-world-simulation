@@ -3,12 +3,11 @@
 import { createHash } from 'node:crypto';
 import {
   canonicalSerialize,
-  createOpeningSeed,
   isValidatedOpeningSeed,
   parseOpeningSeed,
   rebuildV08LedgersFromLineage,
-  verifyBeneficialHousingReclassification,
-  aggregateBeneficialHousingLiquidClaim,
+  verifyBeneficialHousingReclassificationFamily,
+  aggregateBeneficialHousingLiquidClaims,
   type OpeningSeed,
   type FinancialLedgerState,
   type BeneficialHousingReclassificationReceipt,
@@ -42,7 +41,8 @@ const sources = new WeakMap<
  * parent, then cover the composed seed's complete additional source/batch set.
  * Finite TEST_ONLY fixtures may contain one country; a 70-country seed cannot
  * omit 69 receipts, hide an extra source, change inventory or replace its parent.
- * The existing 70-country producer/verifier is deliberately unchanged. */
+ * Independent individual replay stays exact; the common immutable parent
+ * replay and composed source comparison are shared within one call. */
 export function prepareBeneficialHousingRentSource(input: {
   readonly parentSeed: Readonly<OpeningSeed>;
   readonly seed: Readonly<OpeningSeed>;
@@ -78,65 +78,47 @@ export function prepareBeneficialHousingRentSource(input: {
       input.receipts.length
   )
     invalid('COMPLETE_UNIQUE_FINITE_COUNTRY_FAMILY_REQUIRED');
-  const before = rebuildV08LedgersFromLineage({ seed: parent, sha256Hex: sha });
-  void before;
-  const after = rebuildV08LedgersFromLineage({ seed, sha256Hex: sha });
-  const sourceIds = new Set(parent.sources.map((s) => s.sourceId));
-  const batchIds = new Set(parent.financialBatches.map((b) => b.batchId));
-  const receipts = input.receipts
-    .map((original) => {
-      if (original.parentSeedFingerprint !== parent.fingerprint)
-        invalid('EXACT_PARENT_FINGERPRINT_REQUIRED');
-      const source = seed.sources.find(
-        (s) => s.sourceId === original.supplementalSourceId,
-      );
-      const batch = seed.financialBatches.find(
-        (b) => b.batchId === original.reclassificationBatchId,
-      );
-      if (
-        !source ||
-        !batch ||
-        sourceIds.has(source.sourceId) ||
-        batchIds.has(batch.batchId)
-      )
-        invalid('UNIQUE_ACTUAL_SOURCE_AND_BATCH_REQUIRED');
-      sourceIds.add(source.sourceId);
-      batchIds.add(batch.batchId);
-      const child = createOpeningSeed(
-        {
-          ...parent,
-          sources: [...parent.sources, source],
-          financialBatches: [...parent.financialBatches, batch],
-        },
-        sha,
-      );
-      const receipt = verifyBeneficialHousingReclassification(
-        parent,
-        child,
-        original,
-        sha,
-      );
-      aggregateBeneficialHousingLiquidClaim(after.financial, receipt);
-      return receipt;
-    })
-    .sort((a, b) => a.countryId.localeCompare(b.countryId));
-  if (
-    sourceIds.size !== seed.sources.length ||
-    batchIds.size !== seed.financialBatches.length ||
-    !same(
-      seed.sources.filter((s) =>
-        parent.sources.some((p) => p.sourceId === s.sourceId),
-      ),
-      parent.sources,
-    ) ||
-    !same(
-      seed.financialBatches.filter((b) =>
-        parent.financialBatches.some((p) => p.batchId === b.batchId),
-      ),
-      parent.financialBatches,
+  // Preserve the original Worker source-boundary failure contract before
+  // the expensive Core replay. This only checks exact IDs/cardinality;
+  // the shared Core verifier still independently checks every actual byte.
+  const sourceIds = new Set<string>(parent.sources.map((x) => x.sourceId));
+  const batchIds = new Set<string>(
+    parent.financialBatches.map((x) => x.batchId),
+  );
+  const composedSources = new Set<string>(seed.sources.map((x) => x.sourceId));
+  const composedBatches = new Set<string>(
+    seed.financialBatches.map((x) => x.batchId),
+  );
+  for (const r of input.receipts) {
+    if (r.parentSeedFingerprint !== parent.fingerprint)
+      invalid('EXACT_PARENT_FINGERPRINT_REQUIRED');
+    if (
+      !composedSources.has(r.supplementalSourceId) ||
+      !composedBatches.has(r.reclassificationBatchId) ||
+      sourceIds.has(r.supplementalSourceId) ||
+      batchIds.has(r.reclassificationBatchId)
     )
+      invalid('UNIQUE_ACTUAL_SOURCE_AND_BATCH_REQUIRED');
+    sourceIds.add(r.supplementalSourceId);
+    batchIds.add(r.reclassificationBatchId);
+  }
+  if (
+    sourceIds.size !== composedSources.size ||
+    batchIds.size !== composedBatches.size ||
+    [...sourceIds].some((x) => !composedSources.has(x)) ||
+    [...batchIds].some((x) => !composedBatches.has(x))
   )
     invalid('COMPLETE_PARENT_AND_COMPOSED_SOURCE_BATCH_COVERAGE_REQUIRED');
+  const after = rebuildV08LedgersFromLineage({ seed, sha256Hex: sha });
+  const receipts = [
+    ...verifyBeneficialHousingReclassificationFamily(
+      parent,
+      seed,
+      input.receipts,
+      sha,
+    ),
+  ].sort((a, b) => a.countryId.localeCompare(b.countryId));
+  aggregateBeneficialHousingLiquidClaims(after.financial, receipts);
   const bundleBytes = canonicalSerialize({
     schemaVersion: 'postwar-beneficial-housing-rent-source-v1',
     worldId: seed.worldId,

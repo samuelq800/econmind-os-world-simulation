@@ -71,6 +71,60 @@ function transition(
 }
 
 describe('V12 E08 geological pools and causal lineage', () => {
+  it('validates the opening state even for a zero-transition replay', () => {
+    const initial = oilState();
+    const malformed = {
+      ...initial,
+      geologicalEndowment: BARRELS('101'),
+    };
+    expect(() =>
+      replayResourcePoolTransitions({
+        initialState: malformed,
+        transitions: [],
+      }),
+    ).toThrow('Resource layers must equal the fixed initial endowment');
+    expect(() =>
+      replayResourcePoolTransitions({
+        initialState: initial,
+        transitions: '' as never,
+      }),
+    ).toThrow('Resource transitions must be an array');
+    const empty = replayResourcePoolTransitions({
+      initialState: initial,
+      transitions: [],
+    });
+    expect(empty.state).toEqual(initial);
+    expect(empty.records).toEqual([]);
+  });
+
+  it('rejects coerced and inherited resource transition actions before route lookup', () => {
+    const initial = oilState();
+    for (const invalid of [
+      ['EXPLORE'],
+      { toString: () => 'EXPLORE' },
+      '__proto__',
+      'constructor',
+    ]) {
+      const candidate = transition(
+        'TRANS:INVALID-ACTION',
+        invalid as never,
+        '1',
+        initial.lineageRef,
+      );
+      expect(() => applyResourcePoolTransition(initial, candidate)).toThrow(
+        'Resource transition action is invalid',
+      );
+      expect(() =>
+        replayResourcePoolTransitions({
+          initialState: initial,
+          transitions: [candidate],
+        }),
+      ).toThrow('Resource transition action is invalid');
+    }
+    expect(initial.pools.discovered).toEqual(BARRELS('10'));
+    expect(initial.appliedTransitionRefs).toEqual([]);
+  });
+
   it('moves only the documented pools, conserves the fixed endowment, and records exact snapshots', () => {
     const initial = oilState();
     const explored = applyResourcePoolTransition(
@@ -403,6 +457,41 @@ describe('V12 E08 inventory, reserve, reconciliation, and exhaustion foundation'
         losses: BARRELS('0'),
       }),
     ).toThrow('must use barrel');
+  });
+
+  it('rejects coercible non-string commodity and geological resource identities', () => {
+    const resource = oilState();
+    const inventory = oilInventory();
+    const zero = BARRELS('0');
+    for (const wrong of [['CRUDE_OIL'], { toString: () => 'CRUDE_OIL' }]) {
+      expect(() =>
+        createResourcePoolState({
+          resourceId: wrong as never,
+          geologicalEndowment: resource.geologicalEndowment,
+          pools: resource.pools,
+          originRef: 'ORIGIN:OIL-REJECT',
+        }),
+      ).toThrow('Resource id must be a registered geological resource');
+      expect(() =>
+        createCommodityInventoryState({
+          commodityId: wrong as never,
+          buckets: inventory.buckets,
+          originRef: 'ORIGIN:INVENTORY-REJECT',
+        }),
+      ).toThrow('Commodity id must be a registered inventory commodity');
+      expect(() =>
+        reconcileCommodityInventory({
+          commodityId: wrong as never,
+          opening: BARRELS('1'),
+          extractionOutput: zero,
+          deliveredImports: zero,
+          domesticUse: zero,
+          deliveredExports: zero,
+          projectUse: zero,
+          losses: zero,
+        }),
+      ).toThrow('Commodity id must be a registered inventory commodity');
+    }
   });
 
   it('handles exact repeated extraction through exhaustion without negative pools', () => {

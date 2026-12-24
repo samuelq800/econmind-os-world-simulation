@@ -185,10 +185,13 @@ export {
   BENEFICIAL_HOUSING_RENT_EVENT,
   reclassifyBeneficialHousingSeed,
   verifyBeneficialHousingReclassification,
+  verifyBeneficialHousingReclassificationFamily,
   aggregateBeneficialHousingLiquidClaim,
+  aggregateBeneficialHousingLiquidClaims,
   createBeneficialHousingRentState,
   synchronizeBeneficialHousingRentState,
   prepareBeneficialHousingRent,
+  deriveBeneficialHousingRentDuePeriods,
   settleBeneficialHousingRent,
   replayBeneficialHousingRent,
   type BeneficialHousingGroup,
@@ -200,6 +203,7 @@ export {
   type BeneficialRentPaidReceipt,
   type BeneficialHousingRentState,
   type BeneficialHousingRentDraft,
+  type BeneficialHousingRentDuePeriod,
 } from './finance/beneficial-housing-rent.js';
 export {
   SOCIAL_POSITION_OFFER_CREATE_COMMAND,

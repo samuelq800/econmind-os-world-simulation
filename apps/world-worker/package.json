@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./chunked-opening-seed-reader": {
+      "types": "./dist/persistence/read-chunked-opening-seed.d.ts",
+      "default": "./dist/persistence/read-chunked-opening-seed.js"
+    },
     "./isolated-rent-recovery": {
       "types": "./dist/preparation/isolated-rent-recovery-main.d.ts",
       "default": "./dist/preparation/isolated-rent-recovery-main.js"
@@ -19,6 +23,10 @@
     "./social-runtime-connection": {
       "types": "./dist/runtime-preparation/social-runtime-connection.d.ts",
       "default": "./dist/runtime-preparation/social-runtime-connection.js"
+    },
+    "./social-match-publisher": {
+      "types": "./dist/persistence/postwar-social-mixed-match-publisher.d.ts",
+      "default": "./dist/persistence/postwar-social-mixed-match-publisher.js"
     },
     "./finance-social-runtime-connection": {
       "types": "./dist/runtime-preparation/finance-social-runtime-connection.d.ts",

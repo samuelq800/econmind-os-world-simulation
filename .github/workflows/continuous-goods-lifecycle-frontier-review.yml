@@ -1,0 +1,31 @@
+name: Continuous Goods genuine lifecycle frontier (review only)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/continuous-goods-lifecycle-frontier-review.yml
+      - packages/core/src/commands/finance-budget-native.ts
+      - tests/world-core/postwar-narrow-trade-mixed-replay.test.ts
+permissions:
+  contents: read
+jobs:
+  exact-goods:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+      - run: pnpm exec vitest run tests/world-core/postwar-narrow-trade-mixed-replay.test.ts

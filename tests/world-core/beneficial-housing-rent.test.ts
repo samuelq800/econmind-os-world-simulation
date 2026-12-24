@@ -7,12 +7,14 @@ import * as Dist from '@econmind/core';
 import {
   reclassifyBeneficialHousingSeed,
   verifyBeneficialHousingReclassification,
+  verifyBeneficialHousingReclassificationFamily,
   aggregateBeneficialHousingLiquidClaim,
   aggregateBeneficialHousingLiquidClaims,
   createBeneficialHousingRentState,
   synchronizeBeneficialHousingRentState,
   synchronizeBeneficialHousingRentStates,
   prepareBeneficialHousingRent,
+  deriveBeneficialHousingRentDuePeriods,
   settleBeneficialHousingRent,
   replayBeneficialHousingRent,
   BENEFICIAL_HOUSING_RENT_COMMAND,
@@ -248,6 +250,53 @@ function transition(
   };
 }
 describe('beneficial housing rights on real Core seed/ledger accounts', () => {
+  it('enumerates exact earliest unpaid genuine rent periods without posting money or skipping a due period', () => {
+    const result = reclassifyBeneficialHousingSeed(
+      fixture('DUE_FRONTIER'),
+      sha,
+    );
+    const financialBefore = C.rebuildV08LedgersFromLineage({
+      seed: result.seed,
+      sha256Hex: sha,
+    }).financial;
+    const state = createBeneficialHousingRentState(result.receipt);
+    const get = (at: bigint, s = state, f = financialBefore) =>
+      deriveBeneficialHousingRentDuePeriods({
+        receipt: result.receipt,
+        state: s,
+        financialBefore: f,
+        simTime: C.SimTime.fromTicks(at.toString()),
+      });
+    expect(get(0n)).toEqual([]);
+    expect(get(YEAR)).toEqual([]);
+    expect(get(1n + YEAR)).toEqual([
+      {
+        leaseId: 'LEASE_PRIVATE',
+        countryId: 'COUNTRY_01',
+        periodIndex: '0',
+        dueSimTime: (YEAR + 1n).toString(),
+        genesisReceiptFingerprint: result.receipt.fingerprint,
+      },
+    ]);
+    expect(get(1n + 3n * YEAR)).toEqual(get(1n + YEAR));
+    const step = transition(result.receipt, state, financialBefore);
+    const paid = settleBeneficialHousingRent(
+      { receipt: result.receipt, state, financialBefore, ...step },
+      sha,
+    );
+    expect(paid.outcome).toBe('APPLIED');
+    expect(get(1n + YEAR, paid.state, paid.financial)).toEqual([]);
+    expect(
+      get(1n + 2n * YEAR, paid.state, paid.financial)[0]?.periodIndex,
+    ).toBe('1');
+    expect(() => get(1n + YEAR, { ...state } as typeof state)).toThrow(
+      'genuine current',
+    );
+    expect(() => get(1n + YEAR, state, paid.financial)).toThrow(
+      'genuine current',
+    );
+  });
+
   it('follows real non-economic heads without moving money and refuses to hide a rent posting missing from rights history', () => {
     const result = reclassifyBeneficialHousingSeed(fixture('HEAD_REBIND'), sha),
       initial = C.rebuildV08LedgersFromLineage({
@@ -571,6 +620,133 @@ describe('beneficial housing rights on real Core seed/ledger accounts', () => {
         sha,
       ).outcome,
     ).toBe('EXACT_DUPLICATE');
+  });
+  it('reuses the genuine parent only within an exact two-country family and rejects omitted, altered or copied sources', () => {
+    const i = fixture('FAMILY_A'),
+      j = fixture('FAMILY_B');
+    const parent = C.createOpeningSeed(
+      {
+        ...i.seed,
+        sources: [...i.seed.sources, ...j.seed.sources],
+        financialBatches: [
+          ...i.seed.financialBatches,
+          ...j.seed.financialBatches.map((b) => ({
+            ...b,
+            legs: b.legs.map((l) => ({
+              ...l,
+              account: C.createFinancialAccount({
+                ...l.account,
+                worldId: i.seed.worldId,
+                countryId: C.countryId('COUNTRY_02'),
+                ownerId: C.legalEntityId(
+                  l.account.accountClass === 'ASSET'
+                    ? 'ENTITY_HOUSEHOLDS_02'
+                    : 'ENTITY_BANK_02',
+                ),
+                counterpartyEntityId: C.legalEntityId(
+                  l.account.accountClass === 'ASSET'
+                    ? 'ENTITY_BANK_02'
+                    : 'ENTITY_HOUSEHOLDS_02',
+                ),
+              }),
+            })),
+          })),
+        ],
+      },
+      sha,
+    );
+    const a = reclassifyBeneficialHousingSeed({ ...i, seed: parent }, sha);
+    const b = reclassifyBeneficialHousingSeed(
+      {
+        ...j,
+        seed: parent,
+        countryId: 'COUNTRY_02',
+        householdEntityId: 'ENTITY_HOUSEHOLDS_02',
+      },
+      sha,
+    );
+    const composed = C.createOpeningSeed(
+      {
+        ...parent,
+        sources: [
+          ...parent.sources,
+          ...a.seed.sources.filter(
+            (x) => x.sourceId === a.receipt.supplementalSourceId,
+          ),
+          ...b.seed.sources.filter(
+            (x) => x.sourceId === b.receipt.supplementalSourceId,
+          ),
+        ],
+        financialBatches: [
+          ...parent.financialBatches,
+          ...a.seed.financialBatches.filter(
+            (x) => x.batchId === a.receipt.reclassificationBatchId,
+          ),
+          ...b.seed.financialBatches.filter(
+            (x) => x.batchId === b.receipt.reclassificationBatchId,
+          ),
+        ],
+      },
+      sha,
+    );
+    const raw = JSON.parse(
+      C.canonicalSerialize([a.receipt, b.receipt]),
+    ) as (typeof a.receipt)[];
+    const verified = verifyBeneficialHousingReclassificationFamily(
+      parent,
+      composed,
+      raw,
+      sha,
+    );
+    expect(verified).toEqual([a.receipt, b.receipt]);
+    expect(verified).toEqual([
+      verifyBeneficialHousingReclassification(parent, a.seed, raw[0]!, sha),
+      verifyBeneficialHousingReclassification(parent, b.seed, raw[1]!, sha),
+    ]);
+    const ledger = C.rebuildV08LedgersFromLineage({
+      seed: composed,
+      sha256Hex: sha,
+    });
+    expect(
+      aggregateBeneficialHousingLiquidClaims(ledger.financial, verified).map(
+        (x) => x.availableAmount,
+      ),
+    ).toEqual(['100.000003', '100.000003']);
+    expect(() =>
+      verifyBeneficialHousingReclassificationFamily(
+        parent,
+        composed,
+        [raw[0]!],
+        sha,
+      ),
+    ).toThrow('complete family source and batch coverage');
+    expect(() =>
+      verifyBeneficialHousingReclassificationFamily(
+        parent,
+        composed,
+        [raw[0]!, raw[0]!],
+        sha,
+      ),
+    ).toThrow('complete unique finite country family');
+    expect(() =>
+      verifyBeneficialHousingReclassificationFamily(
+        parent,
+        composed,
+        [{ ...raw[0]!, originalAmount: '1' }, raw[1]!],
+        sha,
+      ),
+    ).toThrow('receipt differs');
+    expect(() =>
+      verifyBeneficialHousingReclassificationFamily(
+        { ...parent },
+        composed,
+        raw,
+        sha,
+      ),
+    ).toThrow('genuine family opening seeds');
+    expect(() =>
+      verifyBeneficialHousingReclassificationFamily(parent, a.seed, raw, sha),
+    ).toThrow('unique actual family source and batch');
   });
   it('reclassifies exactly without changing legal ownership, bank claims, total HH money, original batches or t0 rent history', () => {
     const i = fixture('PARTITION'),
