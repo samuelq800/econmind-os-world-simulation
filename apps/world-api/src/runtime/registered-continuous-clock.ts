@@ -2,8 +2,10 @@
  * The already-bound CONTINUOUS host supplies real DB owner and due-work ports.
  * No local timer, caller date, OS decision, or PREOPEN lease can start a clock. */
 import { createHash } from 'node:crypto';
+import { verifyCurrentV1CompletedArchive } from './registered-continuous-schedule-compaction-review.js';
 import {
   advanceClockInput,
+  canonicalSerialize,
   advanceRunningSimulationScheduler,
   completeDueSimulationEvent,
   scheduleEventInput,
@@ -88,6 +90,8 @@ export function createRegisteredContinuousClockPort(input: {
   readonly fencingToken: string;
   readonly database: Database;
   readonly checkInMs: number;
+  /** Opt-in review port only: binding must have separately verified the protected archive owner. */
+  readonly compactCompletedSchedule?: (head: Head) => Promise<unknown>;
   readonly registerSchedule?: (head: Head) => Promise<'CURRENT' | 'REGISTERED'>;
   readonly stageDue?: (
     args: Readonly<{
@@ -140,6 +144,26 @@ export function createRegisteredContinuousClockPort(input: {
     inFlight = true;
     try {
       const before = await head();
+      if (
+        input.compactCompletedSchedule &&
+        before.state.scheduledEvents.filter(
+          (event) => event.status === 'COMPLETED',
+        ).length >= 64
+      ) {
+        const compacted = verifyCurrentV1CompletedArchive(
+          input.worldId,
+          before.head,
+          await input.compactCompletedSchedule(before.head),
+        );
+        if (
+          !compacted ||
+          canonicalSerialize((await head()).head) !==
+            canonicalSerialize(compacted)
+        )
+          throw Error('CONTINUOUS_COMPACTION_REVIEW_READBACK_REQUIRED');
+        // A new authoritative predecessor must be loaded before any further work.
+        return { state: 'HOLD', checkInMs: input.checkInMs };
+      }
       if (
         input.registerSchedule &&
         (await input.registerSchedule(before.head)) === 'REGISTERED'
