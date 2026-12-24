@@ -405,6 +405,41 @@ describe('V12 E08 inventory, reserve, reconciliation, and exhaustion foundation'
     ).toThrow('must use barrel');
   });
 
+  it('rejects coercible non-string commodity and geological resource identities', () => {
+    const resource = oilState();
+    const inventory = oilInventory();
+    const zero = BARRELS('0');
+    for (const wrong of [['CRUDE_OIL'], { toString: () => 'CRUDE_OIL' }]) {
+      expect(() =>
+        createResourcePoolState({
+          resourceId: wrong as never,
+          geologicalEndowment: resource.geologicalEndowment,
+          pools: resource.pools,
+          originRef: 'ORIGIN:OIL-REJECT',
+        }),
+      ).toThrow('Resource id must be a registered geological resource');
+      expect(() =>
+        createCommodityInventoryState({
+          commodityId: wrong as never,
+          buckets: inventory.buckets,
+          originRef: 'ORIGIN:INVENTORY-REJECT',
+        }),
+      ).toThrow('Commodity id must be a registered inventory commodity');
+      expect(() =>
+        reconcileCommodityInventory({
+          commodityId: wrong as never,
+          opening: BARRELS('1'),
+          extractionOutput: zero,
+          deliveredImports: zero,
+          domesticUse: zero,
+          deliveredExports: zero,
+          projectUse: zero,
+          losses: zero,
+        }),
+      ).toThrow('Commodity id must be a registered inventory commodity');
+    }
+  });
+
   it('handles exact repeated extraction through exhaustion without negative pools', () => {
     let state = createResourcePoolState({
       resourceId: 'CRUDE_OIL',
