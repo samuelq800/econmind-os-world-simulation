@@ -10,3 +10,14 @@ test('exact original source, revocation fence last and no install/start authorit
  for(const k of Object.keys(src))assert.throws(()=>reviewIndustryFoundation({...src,[k]:src[k]+' '}),/EXACT_SOURCE_DIGEST/);
  assert.match(p.preflight,/READ ONLY/);assert.doesNotMatch(p.preflight,/CREATE ROLE|CREATE TABLE|INSERT INTO/i);
 });
+
+test('industry admission is an exact routine, never a fictitious missing table',()=>{
+ const p=reviewIndustryFoundation(src);
+ assert.equal(p.prerequisites.includes('world_v2.industry_source_admission'),false);
+ assert.deepEqual(p.prerequisiteFunctions,['world_v2.industry_source_admission(text)']);
+ assert.match(p.preflight,/to_regprocedure\(t\) IS NOT NULL/);
+ assert.match(p.preflight,/to_regprocedure\('world_v2\.industry_source_admission\(text\)'\)/);
+ assert.match(p.preflight,/p\.prorettype=to_regtype\('world_v2\.runtime_opening_admission'\)/);
+ assert.match(p.preflight,/p\.prosecdef AND r\.rolname='world_v2_industry_source_owner'/);
+ assert.match(p.preflight,/a\.grantee=0 AND a\.privilege_type='EXECUTE'/);
+});
