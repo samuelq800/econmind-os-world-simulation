@@ -30,6 +30,8 @@ on:
       - tests/integration/world-api-postgres-read-adapter.test.ts
       - apps/world-api/src/integration/postgres-runtime-read-executor.ts
       - apps/world-api/src/integration/authenticated-office-command-service.ts
+      - apps/world-api/src/integration/bounded-office-command-recovery-service.ts
+      - tests/world-api/office-recovery-at-a-new-head.test.ts
       - apps/world-worker/src/intake/postgres-office-command-intake.ts
       - apps/world-worker/src/intake/manual-office-intake-runtime.ts
       - tests/world-api/positive-manual-office-command.test.ts
@@ -115,6 +117,8 @@ on:
       - tests/integration/world-api-postgres-read-adapter.test.ts
       - apps/world-api/src/integration/postgres-runtime-read-executor.ts
       - apps/world-api/src/integration/authenticated-office-command-service.ts
+      - apps/world-api/src/integration/bounded-office-command-recovery-service.ts
+      - tests/world-api/office-recovery-at-a-new-head.test.ts
       - apps/world-worker/src/intake/postgres-office-command-intake.ts
       - apps/world-worker/src/intake/manual-office-intake-runtime.ts
       - tests/world-api/positive-manual-office-command.test.ts
@@ -203,7 +207,7 @@ jobs:
       - name: Classified financial position and authenticated read regressions
         run: pnpm exec vitest run --reporter=verbose tests/world-web/current-financial-position.test.ts tests/world-web/economic-visibility-consumer.test.ts tests/world-api/financial-position-read-binding.test.ts tests/integration/staged-narrow-transfer-http.test.ts tests/integration/world-api-authenticated-read-boundary.test.ts
       - name: Source-blocked manual command and Captain preparation regressions
-        run: pnpm exec vitest run --reporter=verbose tests/world-api/authenticated-office-command.test.ts tests/world-core/captain-runtime-source-adapter.test.ts tests/world-core/captain-political-capital-slice.test.ts
+        run: pnpm exec vitest run --reporter=verbose tests/world-api/authenticated-office-command.test.ts tests/world-api/office-recovery-at-a-new-head.test.ts tests/world-core/captain-runtime-source-adapter.test.ts tests/world-core/captain-political-capital-slice.test.ts
       - name: Exact reviewed schema and immutable provenance regressions (ephemeral only)
         run: |
           pnpm migration:validate
