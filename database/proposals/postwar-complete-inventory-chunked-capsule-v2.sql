@@ -19,7 +19,7 @@ BEGIN
  IF NOT EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure('world_v2.lock_postwar_source_revocation_fences(text)')
    AND pg_get_userbyid(p.proowner)='world_v2_revocation_fence_owner' AND p.prosecdef
    AND p.proconfig=ARRAY['search_path=pg_catalog']::text[]
-   AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='5794cbf34e76865a634aedd04fd1df14108f0bd2bd14b78d1a2aff4a65461d09')
+   AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='7f2bbc3f64171012d39c1401fa708d24199924fa942725413482efaae0a13d5b')
  OR NOT has_function_privilege('world_v2_postwar_projection_owner','world_v2.lock_postwar_source_revocation_fences(text)','EXECUTE')
  THEN RAISE EXCEPTION 'COMPLETE_V2_EXACT_FENCE_REQUIRED'; END IF;
 END $preflight$;
