@@ -36,7 +36,7 @@ const chunkedProtectedAdditionalPaths = new Set([
 const chunkedProtectedSourceSha256 = new Set([
   'fe8b6f9ec6bec6134b43f9f56264160813ee729dda407b68de663f5e0170c6f4',
   '2345a9a24940f5706d6e5ba421d6259fb7471bb3a1c8390a93e4b733506e3791',
-  '4ab12df8fb54f5350b03f4ca7716584907f2e51becade020b36bbaa17ec14c42',
+  '0eb06df532ce826d2b1926d40cd9ddac0972526b706663a330a4a4f073d9e0df',
   '8b692226fdb7c2e288fe8d28b3eec4f3dc8a68acead5691c8e3dcb5f0db448e4',
   '5f511eca7a40bd9b08fb5dd042220fc97738e94ebf7479b57084baa02642bfd9',
   '1b5c81a10cb19bf50af1658ef1bf03215b6a928cbaecfceab6de83ac8e6a36e3',
