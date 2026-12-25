@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/continuous-owner-review.yml'
       - 'database/proposals/continuous-owner/**'
+      - 'docs/reviews/preopen-recovery-20261224/continuous-compaction-foundation-review*.mjs'
       - 'database/proposals/season1-runtime-clock-*.sql'
       - 'apps/world-api/src/runtime.ts'
       - 'apps/world-api/src/runtime/registered-continuous-*.ts'
@@ -14,6 +15,7 @@ on:
       - 'tests/support/h0-standby-liveness.test.mjs'
       - 'tests/support/continuous-*-pg17.mjs'
       - 'tests/support/season1-runtime-clock-continuous-pglite.mjs'
+      - 'tests/support/continuous-schedule-compaction-current-pglite.mjs'
       - 'tests/world-api/season1-*.test.ts'
 permissions:
   contents: read
@@ -46,11 +48,13 @@ jobs:
           pnpm exec vitest run tests/world-api/season1-admin-launch-route.test.ts tests/world-api/season1-runtime-clock-start.test.ts
           node --test tests/support/h0-standby-liveness.test.mjs
           node tests/support/season1-runtime-clock-continuous-pglite.mjs
+          node tests/support/continuous-schedule-compaction-current-pglite.mjs
+          node --test docs/reviews/preopen-recovery-20261224/continuous-compaction-foundation-review.source.test.mjs
       - name: Fresh local PostgreSQL 17 owner and due fixtures
         shell: bash
         run: |
           set -euo pipefail
-          for fixture in continuous-owner-pg17 continuous-due-pg17; do
+          for fixture in continuous-owner-pg17 continuous-due-pg17 continuous-schedule-compaction-current-pglite; do
             container="continuous-fixture-${fixture}"
             docker run --rm -d --name "$container" --network host \
               -e POSTGRES_PASSWORD=fixture-only-password \
