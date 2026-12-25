@@ -32,9 +32,9 @@ checks pass. This is not evidence of production installation or readiness.
 
 The private read primitive is a static opening source after H0, not a current
 inventory or player-facing interface; the existing H0-only authorized reader
-adaptation separately rejects non-H0. The exact repository fence body/owner/ACL
+adaptation separately rejects non-H0. The one independently reviewed #333 hardened fence body (SHA-256 `7f2bbc3f64171012d39c1401fa708d24199924fa942725413482efaae0a13d5b`)/owner/ACL
 is a hard prerequisite and must exist in production before protected installation.
-Synthetic fence infrastructure is not a production fence/ACL proof. The fixed
+The isolated fixture executes that exact hardened candidate with synthetic prerequisite relations; wrong trigger event mask, wrong arguments and missing world initialization must fail closed, and a real fixture revocation must increment the fence. Synthetic fence infrastructure is not a production fence/ACL proof. The fixed
 owner cannot UPDATE, DELETE, or TRUNCATE the capsule (negative fixture tests).
 A separately approved restricted-installer test is mandatory before activation:
 exact parent-table/column REFERENCES for all four FKs, scoped owner transition,
