@@ -8,6 +8,8 @@ on:
       - 'database/proposals/postwar-captain-source-publication.sql'
       - 'database/proposals/helpers/render-captain-fresh-owner-review.mjs'
       - 'tests/support/captain-fresh-owner-review.mjs'
+      - 'tests/world-core/postwar-captain-adopted-opening.test.ts'
+      - 'tests/world-core/postwar-captain-official-opening-review.test.ts'
 permissions:
   contents: read
 jobs:
@@ -28,3 +30,7 @@ jobs:
           node-version: 24.20.0
       - run: pnpm install --frozen-lockfile
       - run: node tests/support/captain-fresh-owner-review.mjs
+      - name: Build existing test dependencies
+        run: pnpm --filter @econmind/core build && pnpm --filter @econmind/world-worker build && pnpm --filter @econmind/world-api build
+      - name: Verify exact adopted Captain opening source without publication authority
+        run: pnpm exec vitest run tests/world-core/postwar-captain-adopted-opening.test.ts tests/world-core/postwar-captain-official-opening-review.test.ts
