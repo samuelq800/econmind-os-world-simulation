@@ -1,0 +1,35 @@
+name: Complete opening inventory chunked review (isolated)
+on:
+  pull_request:
+    paths:
+      - 'tools/derive-complete-opening-inventory-chunked.py'
+      - 'database/proposals/postwar-complete-inventory-chunked-capsule-v2.sql'
+      - 'tests/support/complete-opening-inventory-chunked-fixture.py'
+      - '.github/workflows/complete-opening-inventory-chunked-review.yml'
+permissions:
+  contents: read
+jobs:
+  native-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the exact official release and run isolated PG17
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          d=$(mktemp -d)
+          container="complete-inventory-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker stop "$container" >/dev/null 2>&1 || true; rm -rf -- "$d"' EXIT
+          curl --fail --silent --show-error --location --retry 3 'https://github.com/samuelq800/econmind-os-world-simulation/releases/download/archive-season1-opening-20261204/EconMind-World-Season1-Opening-20261204.zip' -o "$d/release.zip"
+          python3 tools/derive-complete-opening-inventory-chunked.py --release "$d/release.zip" --output "$d/packet.json"
+          python3 tests/support/complete-opening-inventory-chunked-fixture.py --packet "$d/packet.json" --proposal database/proposals/postwar-complete-inventory-chunked-capsule-v2.sql --output "$d/fixture.sql"
+          docker run -d --rm --network none --memory 512m --cpus 1 --name "$container" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17-alpine
+          ready=0
+          for i in $(seq 1 60); do
+            if docker exec "$container" psql -h 127.0.0.1 -XAt -U postgres -c 'SELECT 1' | grep -qx 1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          docker exec -i "$container" psql -h 127.0.0.1 -X -q -v ON_ERROR_STOP=1 -U postgres < "$d/fixture.sql"
