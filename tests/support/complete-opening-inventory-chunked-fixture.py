@@ -298,8 +298,11 @@ GRANT UPDATE ON world_v2.world_head,world_v2.runtime_admission_publication_permi
  THEN RAISE EXCEPTION 'UNEXPECTED_ACL'; END IF;
  END $$;
  BEGIN;
+ DO $$ DECLARE before_revision bigint; BEGIN
+ SELECT revision INTO STRICT before_revision FROM world_v2.postwar_source_revocation_fence WHERE world_id={world};
  INSERT INTO world_v2.postwar_office_projection_revocation VALUES('COUNTRY_01TRADE',{world});
- DO $$ BEGIN IF NOT EXISTS(SELECT FROM world_v2.postwar_source_revocation_fence WHERE world_id={world} AND revision=1) THEN RAISE EXCEPTION 'FENCE_REVOCATION_NOT_ADVANCED'; END IF; END $$;
+ IF NOT EXISTS(SELECT FROM world_v2.postwar_source_revocation_fence WHERE world_id={world} AND revision=before_revision+1) THEN RAISE EXCEPTION 'FENCE_REVOCATION_NOT_ADVANCED'; END IF;
+ END $$;
  SET LOCAL ROLE world_v2_postwar_projection_owner;
  DO $$ BEGIN
  BEGIN PERFORM world_v2.read_complete_inventory_v2({world},'COUNTRY_01','TRADE'); RAISE EXCEPTION 'UNEXPECTED_REVOKED_READ';
