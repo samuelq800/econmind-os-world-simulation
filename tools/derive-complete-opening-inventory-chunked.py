@@ -94,6 +94,44 @@ def derive(root):
             "seedFingerprint": FINGERPRINT, "sourceHashes": SOURCES,
             "countries": result}
 
+def trade_h0_counts(root):
+    """Observe only the verified opening. Account ownership is not spend authority."""
+    # Mirrors the country + holder + CASH key in postwar-narrow-trade-current-source.ts.
+    # Count each account once even when it participates in multiple journal legs.
+    cash = collections.defaultdict(set)
+    for batch in root["financialBatches"]:
+        for leg in batch["legs"]:
+            a = leg["account"]
+            if (a["accountClass"] == "CASH" and a["currency"] == "GCU"
+                    and a["claimId"] is None and a["counterpartyEntityId"] is None):
+                cash[a["countryId"], a["ownerId"]].add(a["accountId"])
+
+    grain = collections.defaultdict(list)
+    for row in root["inventoryEntries"]:
+        a, q = row["account"], row["quantity"]
+        if (a["commodityId"] == "GRAIN" and a["bucket"] == "AVAILABLE"
+                and a["reservationId"] is None and a["shipmentId"] is None
+                and a["unit"] == q["unit"] and decimal.Decimal(q["amount"]) > 0):
+            grain[a["countryId"]].append(a["titleHolderId"])
+
+    source = next(s for s in root["sources"] if s["sourceId"] == FINANCIAL)
+    countries = load(source["canonicalPayload"])["assembly"]["countries"]
+    roster = {c["countryId"]: c["roster"] for c in countries}
+    require(len(countries) == len(roster) == 70 and set(roster) == set(COUNTRIES), "TRADE_H0_ROSTER")
+    owners = {c: holders[0] for c, holders in grain.items() if len(holders) == 1}
+    return {
+        "authority": "NONE",
+        "countries": len(roster),
+        "singleAvailableGrainBatch": len(owners),
+        "operatorHoldsGrain": sum(holder == roster[c]["operator"] for c, holder in owners.items()),
+        "grainHolderGcuCashAccount": sum(len(cash[c, holder]) == 1 for c, holder in owners.items()),
+        "governmentGcuCashAccount": sum(len(cash[c, r["government"]]) == 1 for c, r in roster.items()),
+        "bankGcuCashAccount": sum(len(cash[c, r["bank"]]) == 1 for c, r in roster.items()),
+        "tradeRightsSourcesInSeed": sum(
+            load(s["canonicalPayload"]).get("schemaVersion") == "postwar-narrow-trade-operating-rights-v1"
+            for s in root["sources"]),
+    }
+
 def main():
     p = argparse.ArgumentParser(allow_abbrev=False)
     p.add_argument("--release", type=Path, required=True)
@@ -106,13 +144,17 @@ def main():
         require(len(children) == 1 and children[0].file_size == 125315829, "EXACT_CHILD_REQUIRED")
         raw = z.read(children[0])
     require(sha(raw) == CHILD_SHA, "CHILD_MISMATCH")
-    result = derive(load(raw))
+    root = load(raw)
     del raw
+    result = derive(root)
+    counts = trade_h0_counts(root)
+    del root
     packet = encode(result).encode("utf-8")
     with args.output.open("xb") as f:
         f.write(packet)
     print("SOURCE_ONLY", len(result["countries"]), sum(len(x["full"]) for x in result["countries"]),
           sum(len(x["legacy"]) for x in result["countries"]), "SHA256", sha(packet))
+    print("TRADE_H0_COUNTRY_COUNTS_SOURCE_ONLY", encode(counts))
 
 if __name__ == "__main__":
     main()
