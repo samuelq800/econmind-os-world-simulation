@@ -34,7 +34,7 @@ const bodies = Object.freeze({
 });
 const capsule = [
   "world_v2.complete_inventory_v2_pin(text)",
-  "world_v2.complete_inventory_v2_parent(text,text,text,text,text,text,integer)",
+  "world_v2.complete_inventory_v2_parent(text,text,text,text,text,text,text,integer)",
   "world_v2.publish_complete_inventory_v2(text,text,jsonb)",
   "world_v2.read_complete_inventory_v2(text,text,text)",
 ];
@@ -166,4 +166,24 @@ test("ordered catalog classification never grants production authority", () => {
     classifyInventoryStage({ ...all, h0: false }).next,
     "H0_NOT_CONFIRMED",
   );
+});
+
+test("catalog looks up every exact routine declared by the pinned capsule", () => {
+  const sql = readFileSync(
+    new URL(
+      "../../../database/proposals/postwar-complete-inventory-chunked-capsule-v2.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const declared = Array.from(
+    sql.matchAll(
+      /^ALTER FUNCTION (world_v2\.\w+\([^)]+\)) OWNER TO world_v2_postwar_projection_owner;/gm,
+    ),
+    ([, signature]) => signature,
+  );
+  assert.equal(declared.length, 4);
+  assert.deepEqual(capsule, declared);
+  for (const signature of declared)
+    assert.ok(inventoryStageReadOnlySql.includes("('" + signature + "')"));
 });
