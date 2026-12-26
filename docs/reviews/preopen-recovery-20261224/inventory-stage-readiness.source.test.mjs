@@ -48,7 +48,16 @@ const check = (sig, sha) =>
 export const inventoryStageReadOnlySql = `BEGIN READ ONLY;
 SELECT current_setting('transaction_read_only')='on' AS read_only,
   exists(select from world_v2.world_head where world_id='WORLD_POSTWAR_GCU_OPENING_20261029_V1' and world_version=0 and event_sequence=0) AS h0,
-  ${check(...bodies.fence)} AS fence_exact,
+  EXISTS (
+    SELECT FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_roles r ON r.rolname='world_v2_postwar_projection_owner'
+    WHERE p.oid=to_regprocedure('${bodies.fence[0]}')
+      AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='${bodies.fence[1]}'
+      AND pg_get_userbyid(p.proowner)='world_v2_revocation_fence_owner'
+      AND p.prosecdef
+      AND p.proconfig=ARRAY['search_path=pg_catalog']::text[]
+      AND has_function_privilege(r.oid,p.oid,'EXECUTE')
+  ) AS fence_exact,
   to_regclass('world_v2.postwar_complete_inventory_capsule_v2') IS NOT NULL AS capsule_present,
   (select count(*)::integer from (values ${capsule.map((s) => `('${s}')`).join(",")}) as f(signature) where to_regprocedure(f.signature) is not null) AS capsule_routine_count,
   ${check(...bodies.h0)} AS h0_reader_exact,
@@ -186,4 +195,34 @@ test("catalog looks up every exact routine declared by the pinned capsule", () =
   assert.deepEqual(capsule, declared);
   for (const signature of declared)
     assert.ok(inventoryStageReadOnlySql.includes("('" + signature + "')"));
+});
+
+test("inventory fence review includes the pinned capsule's execution prerequisites", () => {
+  const capsuleSql = readFileSync(
+    new URL(
+      "../../../database/proposals/postwar-complete-inventory-chunked-capsule-v2.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const preflight = capsuleSql.split("END $preflight$;")[0];
+  const fence = inventoryStageReadOnlySql.split(" AS fence_exact,")[0];
+  for (const fragment of [
+    bodies.fence[0],
+    bodies.fence[1],
+    "pg_get_userbyid(p.proowner)='world_v2_revocation_fence_owner'",
+    "AND p.prosecdef",
+    "AND p.proconfig=ARRAY['search_path=pg_catalog']::text[]",
+  ]) {
+    assert.ok(preflight.includes(fragment), fragment);
+    assert.ok(fence.includes(fragment), fragment);
+  }
+  assert.ok(
+    preflight.includes(
+      `has_function_privilege('world_v2_postwar_projection_owner','${bodies.fence[0]}','EXECUTE')`,
+    ),
+  );
+  // A missing projection owner must yield false, not an unresolved role error.
+  assert.ok(fence.includes("r.rolname='world_v2_postwar_projection_owner'"));
+  assert.ok(fence.includes("AND has_function_privilege(r.oid,p.oid,'EXECUTE')"));
 });
