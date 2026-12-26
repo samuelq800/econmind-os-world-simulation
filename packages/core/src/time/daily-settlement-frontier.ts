@@ -6,10 +6,15 @@
 import { SimTime, isSimTime } from '../numeric/sim-time.js';
 import { SIMULATION_TICKS_PER_DAY } from './simulation-clock.js';
 import {
+  ENGINE_STAGE_MAPPING_REGISTRY,
   ENGINE_STAGE_MAPPING_VERSION,
   SETTLEMENT_STAGE_ENTRIES,
   SETTLEMENT_STAGE_REGISTRY_VERSION,
 } from './deterministic-order.js';
+import {
+  pendingDueSimulationEventsInOrder,
+  type SimulationSchedulerState,
+} from './simulation-scheduler.js';
 
 const id = /^[A-Z][A-Z0-9_-]{0,255}$/u;
 const hash = /^[a-f0-9]{64}$/u;
@@ -149,4 +154,37 @@ export function nextDailySettlementBoundarySimTime(
   return SimTime.fromTicks(
     ((BigInt(closedThroughBoundaryIndex) + 1n) * ticksPerDay).toString(),
   );
+}
+
+/**
+ * Read-only E01 plan for the first outstanding day. The scheduler can be
+ * several days ahead of the receipt chain. Never borrow pending work from
+ * later days or replay a phase already covered by a receipt. Even an empty
+ * plan is not a completion receipt or permission to advance the clock.
+ */
+export function planDailyScheduledDrain(
+  scheduler: SimulationSchedulerState,
+  input: Omit<DailySettlementFrontierInput, 'simTime'>,
+) {
+  const frontier = deriveDailySettlementFrontier({
+    ...input,
+    simTime: scheduler.clock.simTime,
+  });
+  if (
+    scheduler.seasonStatus !== 'RUNNING' ||
+    frontier.state !== 'NEXT_PHASE_REQUIRED' ||
+    frontier.nextPhase.stageId !==
+      ENGINE_STAGE_MAPPING_REGISTRY.get('E01_DRAIN_DUE_SCHEDULED_EVENTS')
+        .stageId
+  )
+    return null;
+
+  const boundary = BigInt(frontier.boundarySimTime);
+  const due = pendingDueSimulationEventsInOrder(scheduler);
+  return Object.freeze({
+    frontier,
+    drainDue: Object.freeze(
+      due.filter((event) => event.dueSimTime.ticks <= boundary),
+    ),
+  });
 }
