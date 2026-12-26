@@ -4,6 +4,7 @@ import { readPostwarPagedCaptainHistoryOriginalsFrom } from '../../apps/world-wo
  * This proves the empty exact registry and ACL, not Owner admission/signature,
  * native concurrency, official initial capital or a production installation. */
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { beforeAll, afterAll, describe, it, expect } from 'vitest';
@@ -238,7 +239,7 @@ describe('Captain release exact registry and fixed bounded mixed source', () => 
       ['4'.repeat(64), w, s, f],
     );
     const policy = await loadAdoptedCaptainOpeningPolicy(
-        new URL('../../', import.meta.url).pathname,
+        fileURLToPath(new URL('../../', import.meta.url)),
       ),
       candidate = createAdoptedCaptainOpeningCandidate(policy, {
         worldId: w,
