@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 
@@ -74,6 +75,40 @@ const replacements = {
       ' function drawer(title,body){\n',
       " function drawer(title,body,drawerView='detail',scroll=0,focusItem){\n",
     ],
+    [
+      32225,
+      "sourceButton.textContent='◈'",
+      "sourceButton.textContent='Official source intel'",
+    ],
+    [
+      29828,
+      '<p class="national-lesson">${derived().lesson}</p>',
+      '<details class="plan-math"><summary>How this estimate works</summary><p class="national-lesson">${derived().lesson}</p></details>',
+    ],
+    [
+      29716,
+      '<div class="national-reading">',
+      '<div class="national-reading" aria-live="polite" aria-atomic="true">',
+    ],
+    [29252, '<span>${office.step}', '<span>${(i+1)*office.step}'],
+    [
+      28964,
+      '<div class="national-tokens">',
+      '<p class="plan-guide">Adjust the amount to preview the result. Local plans cannot send orders.</p><div class="national-tokens">',
+    ],
+    [
+      28784,
+      '<small>${office.label}</small>',
+      '<small id="plan-title">${office.label}</small>',
+    ],
+    [
+      28675,
+      '<section class="national-play"',
+      '<section class="national-play" aria-labelledby="plan-title"',
+    ],
+    [28658, '>⌖</button>', '>Local sites</button>'],
+    [28570, '>◷</button>', '>Decision record</button>'],
+    [28472, '>▤</button>', '>All office actions</button>'],
     [6933, '', ' let siteListScroll=0, actionListScroll=0;\n'],
   ],
   'i18n.js': [
@@ -90,6 +125,9 @@ const replacements = {
   ],
 };
 const copy = {
+  '调整数值即可试算。本地方案无法发送指令。':
+    'Adjust the amount to preview the result. Local plans cannot send orders.',
+  试算依据: 'How this estimate works',
   GRAIN区域生产群: 'Grain production cluster',
   STEEL区域生产群: 'Steel production cluster',
   REFINED_FUEL区域生产群: 'Refined fuel production cluster',
@@ -135,6 +173,14 @@ export function derivePlayerPreviewFile(file, source) {
       }
       result =
         result.slice(0, offset) + after + result.slice(offset + before.length);
+    }
+    if (file === 'country-game.css') {
+      result +=
+        '\n' +
+        readFileSync(
+          new URL('./player-country-plan.css', import.meta.url),
+          'utf8',
+        );
     }
     return result;
   }

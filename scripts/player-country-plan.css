@@ -1,0 +1,185 @@
+/* Country desk. Leave the fallback illustration and its absolute pins together. */
+body.country-map-home .country-game[data-home-map] {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(370px, 1fr);
+  grid-template-areas:
+    'hud hud'
+    'tools tools'
+    'mission plan'
+    'map plan'
+    'site plan'
+    'rooms rooms'
+    'bottom bottom'
+    'crisis crisis'
+    'edition edition';
+  gap: 16px;
+  padding: 64px clamp(14px, 2vw, 40px) 28px;
+  align-items: start;
+  background: linear-gradient(150deg, #143e3e, #081e27 70%);
+  & > * {
+    min-width: 0;
+  }
+  & .national-hud {
+    grid-area: hud;
+    margin: 0;
+  }
+  & .national-tools {
+    grid-area: tools;
+    margin: 0;
+    gap: 8px;
+    justify-content: flex-start;
+  }
+  & .national-tools button {
+    width: auto;
+    height: auto;
+    min-height: 44px;
+    max-width: 100%;
+    padding: 9px 14px;
+    border-radius: 10px;
+    font: 600 14px/1.3 system-ui;
+    white-space: normal;
+  }
+  & .national-tools [data-runtime-entry]::after {
+    content: ' Connection';
+  }
+  & .national-tools [data-office-projection-entry]::after {
+    content: ' World data';
+  }
+  & .national-tools [data-financial-intake-entry]::after {
+    content: ' Transfers';
+  }
+  &:lang(zh) .national-tools [data-runtime-entry]::after {
+    content: ' 连接';
+  }
+  &:lang(zh) .national-tools [data-office-projection-entry]::after {
+    content: ' 世界数据';
+  }
+  &:lang(zh) .national-tools [data-financial-intake-entry]::after {
+    content: ' 转账';
+  }
+  & .national-mission {
+    grid-area: mission;
+    margin: 0;
+    max-width: none;
+  }
+  & .national-mission h1 {
+    font-size: clamp(23px, 2vw, 32px);
+    margin: 6px 0;
+  }
+  & .national-mission p {
+    font-size: 15px;
+    max-width: none;
+    margin: 6px 0;
+  }
+  & .national-world {
+    grid-area: map;
+    width: 100%;
+    height: clamp(410px, 52dvh, 620px);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  & .national-play {
+    grid-area: plan;
+    max-width: none;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  & .national-destination {
+    grid-area: site;
+    width: 100%;
+    margin: 0;
+    max-width: none;
+  }
+  & .national-buildings {
+    grid-area: rooms;
+    margin: 16px 0;
+  }
+  & .national-bottom {
+    grid-area: bottom;
+    margin: 0;
+  }
+  & .econmind-home-crisis {
+    grid-area: crisis;
+  }
+  & .national-edition {
+    grid-area: edition;
+    font-size: 13px;
+    line-height: 1.5;
+    margin: 0;
+  }
+  & .national-play-heading :is(small, button),
+  & .national-resources small {
+    font-size: 13px;
+    letter-spacing: 0;
+  }
+  & .national-play-heading button,
+  & .national-slider button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  & .national-play h2 {
+    margin: 4px 0;
+    font-size: 23px;
+  }
+  &
+    :is(
+      .plan-guide,
+      .national-lesson,
+      .national-reading small,
+      .national-save-status
+    ) {
+    font: 14px/1.45 system-ui;
+    color: #daeee8;
+  }
+  & .national-tokens button {
+    width: 40px;
+    height: 40px;
+    font-size: 13px;
+  }
+  & .national-tokens button.allocated {
+    background: #9fe3cf;
+    color: #10312e;
+    opacity: 1;
+    transform: none;
+  }
+  & .national-reading {
+    padding: 10px 14px;
+    border-left: 3px solid #74d7bd;
+    background: #13393c;
+    border-radius: 8px;
+  }
+  & #national-input-source {
+    font-size: 14px !important;
+  }
+  & .plan-math summary {
+    cursor: pointer;
+    color: #ffda91;
+    font: 14px/1.5 system-ui;
+    padding: 12px 0;
+  }
+  & .national-confirm:disabled {
+    opacity: 1;
+    background: #30484d;
+    color: #edf3f4;
+    cursor: not-allowed;
+  }
+  & :is(button, summary, select, input):focus-visible {
+    outline: 3px solid #ffdc85;
+    outline-offset: 2px;
+  }
+  @media (max-width: 900px) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'hud' 'mission' 'tools' 'plan' 'map' 'site' 'rooms' 'bottom' 'crisis' 'edition';
+    & .national-tools button {
+      padding: 8px;
+      font-size: 13px;
+      flex: 1 1 100px;
+    }
+    & .national-resources small {
+      font-size: 11px;
+    }
+    & .national-world {
+      height: clamp(390px, 65dvh, 560px);
+    }
+  }
+}
