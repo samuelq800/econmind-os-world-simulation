@@ -287,14 +287,21 @@ export function orderEngineStageMappings(
 ): readonly EngineStageMapping[] {
   const seenIdentities = new Set<string>();
   const seenMappingIds = new Set<string>();
-  const canonicalMappings = mappings.map((mapping) =>
-    createEngineStageMapping(
+  const canonicalMappings = mappings.map((mapping) => {
+    // Reconstruction assigns the current version. Never relabel a stored plan.
+    if (mapping.mappingVersion !== ENGINE_STAGE_MAPPING_VERSION) {
+      throw new DomainError(
+        DOMAIN_ERROR_CODES.SETTLEMENT_MAPPING_INVALID,
+        'Expected the current Engine-to-Stage mapping version',
+      );
+    }
+    return createEngineStageMapping(
       mapping.id,
       mapping.engineId,
       mapping.operationId,
       mapping.stageId,
-    ),
-  );
+    );
+  });
   for (const canonical of canonicalMappings) {
     const identity = `${canonical.engineId}:${canonical.operationId}`;
     if (seenIdentities.has(identity) || seenMappingIds.has(canonical.id)) {
