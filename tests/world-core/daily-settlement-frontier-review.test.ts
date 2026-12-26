@@ -10,6 +10,8 @@ import {
   SETTLEMENT_STAGE_ENTRIES,
   SETTLEMENT_STAGE_REGISTRY_VERSION,
   ENGINE_STAGE_MAPPING_VERSION,
+  ENGINE_STAGE_MAPPING_ENTRIES,
+  orderEngineStageMappings,
 } from '../../packages/core/src/time/deterministic-order.js';
 const H = (v: string) => createHash('sha256').update(v).digest('hex');
 const worldId = 'WORLD_TEST',
@@ -63,6 +65,35 @@ describe('ADR-01 deterministic daily settlement frontier (not economic authority
       '172800000',
     );
   });
+  it('preserves the daily operation mapping version on replay', () => {
+    const frontier = deriveDailySettlementFrontier({
+      ...base,
+      simTime: SimTime.fromTicks('86400000'),
+    });
+    const restored = JSON.parse(
+      JSON.stringify(ENGINE_STAGE_MAPPING_ENTRIES),
+    ) as typeof ENGINE_STAGE_MAPPING_ENTRIES;
+    const ordered = orderEngineStageMappings(restored);
+    expect(ordered).toEqual(restored);
+    expect(ordered.map((mapping) => mapping.mappingVersion)).toEqual([
+      frontier.engineMappingVersion,
+    ]);
+    expect(ordered[0]?.stageId).toBe(frontier.nextPhase?.stageId);
+  });
+  it.each(['OTHER_MAPPING_VERSION', undefined])(
+    'does not relabel a stored daily operation mapping version of %s',
+    (mappingVersion) => {
+      const stored = JSON.stringify([
+        { ...ENGINE_STAGE_MAPPING_ENTRIES[0], mappingVersion },
+      ]);
+      const restored = JSON.parse(
+        stored,
+      ) as typeof ENGINE_STAGE_MAPPING_ENTRIES;
+      expect(() => orderEngineStageMappings(restored)).toThrowError(
+        expect.objectContaining({ code: 'SETTLEMENT_MAPPING_INVALID' }),
+      );
+    },
+  );
   it('requires all 15 ordered phases and returns not closed after exact receipt chain', () => {
     for (let i = 0; i < 15; i++) {
       const r = deriveDailySettlementFrontier({
