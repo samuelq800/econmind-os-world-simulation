@@ -1,3 +1,4 @@
+import { reviewCaptainCustodyBytes } from '../support/captain-opening-custody-review.js';
 import { readPostwarPagedCaptainHistoryOriginalsFrom } from '../../apps/world-worker/src/persistence/postwar-paged-office-history-originals.js';
 /** Isolated SQL mechanism with explicit TEST_ONLY adoption/header rows.
  * This proves the empty exact registry and ACL, not Owner admission/signature,
@@ -249,6 +250,17 @@ describe('Captain release exact registry and fixed bounded mixed source', () => 
           (_, i) => 'COUNTRY_' + String(i + 1).padStart(2, '0'),
         ),
       });
+    // Separate READ ONLY snapshot on the isolated fixture. The existing test
+    // administrator exercises the comparison only, not a production witness.
+    const compareCustody = async () => {
+      await db.exec('begin isolation level repeatable read read only');
+      try {
+        return await reviewCaptainCustodyBytes(executor, policy, candidate);
+      } finally {
+        await db.exec('rollback');
+      }
+    };
+    await expect(compareCustody()).rejects.toThrow('CUSTODY_BYTES_UNCONFIRMED');
     await release();
     expect(
       (
@@ -326,7 +338,25 @@ describe('Captain release exact registry and fixed bounded mixed source', () => 
         [w, f, adm, canonicalSerialize(manifest)],
       ),
     ).rejects.toThrow('EXACT_UNREVOKED');
+    await db.exec('begin read only');
+    try {
+      await expect(
+        readbackAdoptedCaptainNewScenarioFrom(executor, policy, candidate),
+      ).rejects.toMatchObject({ code: '25006' });
+    } finally {
+      await db.exec('rollback');
+    }
+    await reader();
+    await expect(compareCustody()).rejects.toMatchObject({ code: '42501' });
     await admin();
+    await expect(
+      reviewCaptainCustodyBytes(executor, policy, candidate),
+    ).rejects.toThrow('UNFILTERED_READ_ONLY_SNAPSHOT_REQUIRED');
+    await expect(compareCustody()).resolves.toEqual({
+      countries: 70,
+      fingerprint: candidate.fingerprint,
+      authority: 'NONE',
+    });
     await db.query(
       'update world_v2.world_head set world_version=1 where world_id=$1',
       [w],

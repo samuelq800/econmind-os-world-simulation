@@ -1,3 +1,4 @@
+import { reviewCaptainCustodyBytes } from '../support/captain-opening-custody-review.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
@@ -101,6 +102,47 @@ describe('official adopted Captain opening candidate (source review, no publicat
       inventoryPostings: '0',
       politicalCapitalGenerationEvents: '0',
     });
+  });
+
+  it('binds the comparison to the exact adopted roster without requesting raw documents or release authority', async () => {
+    const { policy, candidate } = await originalCandidate();
+    const seen: string[] = [];
+    const tx: SqlExecutor = {
+      async query(sql: string, values: readonly unknown[] = []) {
+        seen.push(sql);
+        expect(sql).not.toMatch(
+          /\b(insert|update|delete|grant|set|execute|call)\b|for share|world_v2\.read_captain/i,
+        );
+        expect(values).toEqual([
+          input.worldId,
+          canonicalSerialize(
+            candidate.packets.map((p) => ({
+              country: p.adoption.countryId,
+              ref: p.adoption.adoptionRef,
+              digest: hash(canonicalSerialize(p)),
+            })),
+          ),
+          input.seedId,
+          input.seedFingerprint,
+          input.worldAdmissionRef,
+        ]);
+        return { rows: [], rowCount: 0 };
+      },
+    };
+    await expect(
+      reviewCaptainCustodyBytes(tx, policy, {
+        ...candidate,
+        packets: candidate.packets.slice(1),
+      }),
+    ).rejects.toThrow('SEVENTY_COUNTRY_ROSTER');
+    await expect(
+      reviewCaptainCustodyBytes(tx, policy, { ...candidate, seedId: 'OTHER' }),
+    ).rejects.toThrow('EXACT_CANDIDATE');
+    expect(seen).toHaveLength(0);
+    await expect(
+      reviewCaptainCustodyBytes(tx, policy, candidate),
+    ).rejects.toThrow('READ_ONLY_SNAPSHOT');
+    expect(seen).toHaveLength(1);
   });
 
   it('rejects the offline candidate as publication authority before any query', async () => {
