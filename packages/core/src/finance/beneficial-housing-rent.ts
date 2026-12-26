@@ -948,6 +948,86 @@ export function synchronizeBeneficialHousingRentStates(
     }),
   );
 }
+/** Bounded scheduling evidence derived only from genuine Core rights states
+ * synchronized against one actual authoritative financial ledger. This is
+ * read evidence, not admission, writer authorization or a payment command.
+ * The runtime independently compares every count to durable SQL receipts
+ * and to the complete pinned source-index lease roster. */
+export interface BeneficialRentPaidCount {
+  readonly countryId: string;
+  readonly leaseId: string;
+  readonly genesisReceiptFingerprint: CanonicalSha256;
+  readonly paidPeriodCount: string;
+}
+export function deriveGenuineBeneficialRentPaidCounts(
+  input: {
+    readonly financial: FinancialLedgerState;
+    readonly values: readonly {
+      readonly receipt: BeneficialHousingReclassificationReceipt;
+      readonly state: BeneficialHousingRentState;
+    }[];
+  },
+  sha: Sha256Hex,
+): readonly BeneficialRentPaidCount[] {
+  if (
+    input.values.length === 0 ||
+    new Set(input.values.map((value) => value.receipt.countryId)).size !==
+      input.values.length
+  )
+    invalid('complete unique rent country input required');
+  const states = synchronizeBeneficialHousingRentStates(input, sha);
+  const result: BeneficialRentPaidCount[] = [];
+  for (const [index, value] of input.values.entries()) {
+    const state = states[index]!;
+    const leases = new Map(
+      value.receipt.leases.map((lease) => [lease.leaseId, lease]),
+    );
+    if (leases.size !== value.receipt.leases.length)
+      invalid('unique rent lease input required');
+    const paid = new Map<string, Set<bigint>>();
+    for (const period of state.paid) {
+      if (!leases.has(period.leaseId))
+        invalid('paid period has no original lease');
+      const indices = paid.get(period.leaseId) ?? new Set<bigint>();
+      const ordinal = uint(period.periodIndex);
+      if (indices.has(ordinal)) invalid('duplicate paid rent period');
+      indices.add(ordinal);
+      paid.set(period.leaseId, indices);
+    }
+    for (const lease of value.receipt.leases) {
+      const indices = paid.get(lease.leaseId) ?? new Set<bigint>();
+      const count = BigInt(indices.size);
+      if (
+        [...indices].some((ordinal) => ordinal >= count) ||
+        uint(lease.startTick) + count * uint(lease.periodTicks) >
+          uint(lease.endTick)
+      )
+        invalid('noncontiguous paid rent prefix');
+      result.push(
+        Object.freeze({
+          countryId: value.receipt.countryId,
+          leaseId: lease.leaseId,
+          genesisReceiptFingerprint: value.receipt.fingerprint,
+          paidPeriodCount: count.toString(),
+        }),
+      );
+    }
+  }
+  return Object.freeze(
+    result.sort((a, b) =>
+      a.countryId < b.countryId
+        ? -1
+        : a.countryId > b.countryId
+          ? 1
+          : a.leaseId < b.leaseId
+            ? -1
+            : a.leaseId > b.leaseId
+              ? 1
+              : 0,
+    ),
+  );
+}
+
 export interface BeneficialHousingRentDraft {
   readonly batchId: FinancialPostingBatchId;
   readonly idempotencyKey: string;
