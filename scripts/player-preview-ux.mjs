@@ -37,6 +37,7 @@ const replacements = {
       '\n/* The public drawer floats over the country, not over a page-sized scroll box. */\n@media (min-width: 601px) {\n  .country-map-home .country-game div.national-drawer {\n    position: fixed;\n    top: clamp(12px, 12dvh, 110px);\n    bottom: auto;\n    max-height: calc(100dvh - clamp(12px, 12dvh, 110px) - 16px);\n    overscroll-behavior: contain;\n  }\n\n  .country-map-home .country-game div.national-drawer .national-drawer-head {\n    position: sticky;\n    top: -20px;\n    z-index: 1;\n    margin: -20px -20px 16px;\n    padding: 20px 20px 12px;\n    background: #f9f1db;\n  }\n}\n\n.national-drawer-links {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 10px;\n  margin-top: 18px;\n}\n\n.national-drawer-links :is(button, a) {\n  display: inline-grid;\n  align-items: center;\n  min-height: 44px;\n  padding: 8px 14px;\n  border: 1px solid #bbaa72;\n  border-radius: 8px;\n  background: #fff9e8;\n  color: #294a42;\n  font: inherit;\n}\n\n.national-site-list [aria-current="true"] {\n  outline: 2px solid #356a5a;\n  outline-offset: -2px;\n}\n',
     ],
   ],
+  // Keep the source records, units and field references verbatim while localizing the drawer controls.
   'country-game.js': [
     [
       44880,
@@ -59,6 +60,22 @@ const replacements = {
       " commands['country-dismiss']=()=>{sourceRequest++;sourceSession.cancel();document.querySelector('.national-drawer').hidden=true;const trigger=drawerReturnFocus?.isConnected?drawerReturnFocus:drawerReturnSelector?document.querySelector(drawerReturnSelector):null;trigger?.focus({preventScroll:true});};\n function localSites(restore=false){\n  drawer('Local sites',`<div class=\"national-site-list\">${c().facilities.map(site=>`<button type=\"button\" data-cmd=\"country-site\" data-id=\"${esc(site.id)}\"${site.id===f().id?' aria-current=\"true\"':''}><small>${esc(site.id)}</small><h3>${esc(site.record.name)}</h3><p>${n(site.record.requiredWorkers)} people · ${n(site.record.requiredPowerMW)} MW</p><span>${site.record.operational?'Marked operational in opening source':'Proposal · not commissioned'}</span></button>`).join('')}</div>`,'site-list',restore?siteListScroll:0,restore?el=>[...el.querySelectorAll('[data-cmd=\"country-site\"]')].find(button=>button.dataset.id===f().id):undefined);\n }\n function updateSelectedSite(root,site){\n  const {record,id}=site;\n  const selected=root.querySelector('[data-selected-site]');\n  if(!office.national){\n   selected.textContent=record.name;\n   root.querySelector('.national-play h2').textContent=record.name;\n   root.querySelector('.national-play-heading [data-cmd=\"country-sites\"]').textContent=id+' ▾';\n  }\n  root.querySelector('.national-destination span').textContent=id;\n  root.querySelector('.national-destination strong').textContent=record.name;\n  root.querySelector('.national-destination small').textContent=record.operational?'Marked operational in opening source · not live':'Opening proposal · not commissioned';\n  root.querySelector('.national-lesson').textContent=derived().lesson;\n  root.querySelectorAll('.national-site-pins [data-id]').forEach(pin=>pin.classList.toggle('selected',pin.dataset.id===id));\n  refreshMetricLinks();\n  positionSites();\n  updatePlan();\n }\n commands['country-sites']=button=>localSites(button?.dataset.restore==='true');\n commands['country-site']=button=>{\n  const root=document.querySelector('.country-game');\n  const site=c().facilities.find(candidate=>candidate.id===button.dataset.id);\n  if(!root||!site)return;\n  const panel=root.querySelector('.national-drawer');\n  const fromList=!panel.hidden&&panel.dataset.drawerView==='site-list';\n  if(fromList)siteListScroll=panel.scrollTop;\n  if(f().id!==site.id&&!office.national)plan.amount=0;\n  plan.site=site.id;\n  // Never remount the geography canvas for a local site highlight.\n  updateSelectedSite(root,site);\n  drawer(site.record.name,`<p class=\"national-drawer-note\" data-no-translate>${esc(site.id)}</p><p class=\"national-drawer-note\">${n(site.record.requiredWorkers)} people · ${n(site.record.requiredPowerMW)} MW</p><p class=\"national-drawer-note\">${site.record.operational?'Marked operational in opening source':'Proposal · not commissioned'}</p>${fromList?'<div class=\"national-drawer-links\"><button type=\"button\" data-cmd=\"country-sites\" data-restore=\"true\">Back to local sites</button></div>':''}`,'site-detail');\n };\n",
     ],
     [
+      39883,
+      '<pre class="national-source-json"',
+      '<pre class="national-source-json" data-no-translate',
+    ],
+    [
+      38515,
+      '<pre class="national-source-json"',
+      '<pre class="national-source-json" data-no-translate',
+    ],
+    [
+      38408,
+      '<p class="national-drawer-note"',
+      '<p class="national-drawer-note" data-no-translate',
+    ],
+    [38358, '<small', '<small data-no-translate'],
+    [
       36195,
       '  el.innerHTML=`<div class="national-drawer-head"><h2>${title}</h2><button data-cmd="country-dismiss" aria-label="Close">×</button></div>${body}`;\n  el.querySelector(\'button\')?.focus();window.EconI18n?.refresh();\n',
       '  el.innerHTML=`<div class="national-drawer-head"><h2>${esc(title)}</h2><button type="button" data-cmd="country-dismiss" aria-label="Close">×</button></div>${body}`;\n  el.scrollTop=scroll;\n  const target=focusItem?.(el)||el.querySelector(\'button\');\n  target?.focus({preventScroll:true});window.EconI18n?.refresh();\n',
@@ -74,7 +91,29 @@ const replacements = {
       ' function drawer(title,body){\n',
       " function drawer(title,body,drawerView='detail',scroll=0,focusItem){\n",
     ],
+    [
+      18195,
+      '<p class="national-drawer-note"',
+      '<p class="national-drawer-note" data-no-translate',
+    ],
+    [
+      18093,
+      '<p class="national-drawer-note"',
+      '<p class="national-drawer-note" data-no-translate',
+    ],
+    [
+      17983,
+      '<p class="national-drawer-note"',
+      '<p class="national-drawer-note" data-no-translate',
+    ],
+    [17677, '<span', '<span data-no-translate'],
+    [17539, '<strong', '<strong data-no-translate'],
     [6933, '', ' let siteListScroll=0, actionListScroll=0;\n'],
+    [
+      6160,
+      "stocks:['commodityId','available','bufferDays']",
+      "stocks:['commodityId','available','unit','bufferDays']",
+    ],
   ],
   'i18n.js': [
     [
