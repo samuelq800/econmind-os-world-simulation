@@ -10,7 +10,18 @@ test('read-only catalogue distinguishes missing, eligible, privileged and owner-
   const db = new PGlite();
   const read = async () => {
     const r = await db.exec(READ_ONLY_CATALOG);
-    return r.find((x) => x.rows.length).rows[0];
+    const result = r.find((x) => x.rows.length);
+    // PostgreSQL wire types, not just PGlite's decoded JavaScript values.
+    assert.deepEqual(
+      result.fields.map((field) => [field.name, field.dataTypeID]),
+      [
+        ['read_only', 16],
+        ['exact_routines_present', 23],
+        ['login_members', 23],
+        ['eligible_login_count', 23],
+      ],
+    );
+    return result.rows[0];
   };
   try {
     await db.exec(
