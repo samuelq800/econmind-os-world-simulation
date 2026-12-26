@@ -107,6 +107,25 @@ describe('public World preview deployment', () => {
     expect(preview).toMatch(/const explore = \(\) => \{\s*rememberTrigger\(\)/);
   });
 
+  it('keeps visible keyboard focus inside the zoomed Atlas drawer on open, Tab and resize', () => {
+    const preview = readFileSync(
+      'apps/world-web/src/world-preview/PublicWorldPreview.tsx',
+      'utf8',
+    );
+    expect(preview).toMatch(
+      /<aside\s+ref=\{sidebar\}\s+onFocus=\{drawer \? revealDrawerFocus : undefined\}\s+className="preview-sidebar"/,
+    );
+    expect(preview).toMatch(
+      /active\?\.matches\(':focus-visible'\)\s*&&\s*sidebar\.current\?\.contains\(active\)\s*\)\s*active\.scrollIntoView\(\{ block: 'nearest' \}\);/,
+    );
+    expect(preview).toMatch(
+      /if \(!drawer\) return;\s*window\.addEventListener\('resize', revealDrawerFocus\);/,
+    );
+    expect(preview).toContain(
+      "window.removeEventListener('resize', revealDrawerFocus)",
+    );
+  });
+
   it('resets country details and brings off-screen map controls back into view', () => {
     const preview = readFileSync(
       'apps/world-web/src/world-preview/PublicWorldPreview.tsx',
