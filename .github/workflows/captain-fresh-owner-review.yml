@@ -8,6 +8,8 @@ on:
       - 'database/proposals/postwar-captain-source-publication.sql'
       - 'database/proposals/helpers/render-captain-fresh-owner-review.mjs'
       - 'tests/support/captain-fresh-owner-review.mjs'
+      - 'tests/support/captain-opening-custody-review.ts'
+      - 'tests/world-core/postwar-captain-source-publication.test.ts'
       - 'tests/world-core/postwar-captain-adopted-opening.test.ts'
       - 'tests/world-core/postwar-captain-official-opening-review.test.ts'
 permissions:
@@ -33,4 +35,28 @@ jobs:
       - name: Build existing test dependencies
         run: pnpm --filter @econmind/core build && pnpm --filter @econmind/world-worker build && pnpm --filter @econmind/world-api build
       - name: Verify exact adopted Captain opening source without publication authority
-        run: pnpm exec vitest run tests/world-core/postwar-captain-adopted-opening.test.ts tests/world-core/postwar-captain-official-opening-review.test.ts
+        run: pnpm exec vitest run tests/world-core/postwar-captain-adopted-opening.test.ts tests/world-core/postwar-captain-official-opening-review.test.ts tests/world-core/postwar-captain-source-publication.test.ts
+  windows-captain-paths:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+        # Preserve the exact bytes of the adopted policy and its receipt.
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @econmind/core build
+      - name: Read the Captain originals and run the isolated fixture on Windows
+        run: pnpm exec vitest run tests/world-core/postwar-captain-official-opening-review.test.ts tests/world-core/postwar-captain-source-publication.test.ts
