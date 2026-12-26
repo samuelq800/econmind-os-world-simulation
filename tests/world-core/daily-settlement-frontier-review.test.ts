@@ -4,13 +4,24 @@ import { SimTime } from '../../packages/core/src/numeric/sim-time.js';
 import {
   deriveDailySettlementFrontier,
   nextDailySettlementBoundarySimTime,
+  planDailyScheduledDrain,
   type DailyPhaseReceiptLineage,
 } from '../../packages/core/src/time/daily-settlement-frontier.js';
 import {
+  SCHEDULER_ORDER_VERSION,
   SETTLEMENT_STAGE_ENTRIES,
   SETTLEMENT_STAGE_REGISTRY_VERSION,
   ENGINE_STAGE_MAPPING_VERSION,
 } from '../../packages/core/src/time/deterministic-order.js';
+import { canonicalSerialize } from '../../packages/core/src/serialization/canonical.js';
+import { SIMULATION_CLOCK_VERSION } from '../../packages/core/src/time/simulation-clock.js';
+import {
+  pendingDueSimulationEventsInOrder,
+  restoreSimulationSchedulerState,
+  serializeSimulationSchedulerState,
+  SIMULATION_SCHEDULER_VERSION,
+  type SeasonStatus,
+} from '../../packages/core/src/time/simulation-scheduler.js';
 const H = (v: string) => createHash('sha256').update(v).digest('hex');
 const worldId = 'WORLD_TEST',
   startReceiptId = 'START_1',
@@ -143,5 +154,103 @@ describe('ADR-01 deterministic daily settlement frontier (not economic authority
         currentBoundaryPhaseReceipts: [valid],
       }).nextPhase?.stageId,
     ).toBe('UPDATE_STOCKS');
+  });
+});
+
+describe('daily E01 work from a restored scheduler checkpoint', () => {
+  const event = (
+    scheduledEventId: string,
+    dueSimTime: string,
+    priorityId = 'ORDER_PRIORITY_100',
+  ) => ({
+    scheduledEventId,
+    dueSimTime,
+    priorityId,
+    idempotencyKey: 'KEY_' + scheduledEventId,
+    eventType: 'TEST_OBLIGATION',
+    status: 'PENDING',
+  });
+  function checkpoint(
+    scheduledEvents: readonly ReturnType<typeof event>[],
+    seasonStatus: SeasonStatus = 'RUNNING',
+    simTime = '259200000',
+  ) {
+    return restoreSimulationSchedulerState(
+      canonicalSerialize({
+        clock: { clockVersion: SIMULATION_CLOCK_VERSION, simTime },
+        schedulerVersion: SIMULATION_SCHEDULER_VERSION,
+        orderVersion: SCHEDULER_ORDER_VERSION,
+        scheduledEvents,
+        seasonStatus,
+        pauseIntervals:
+          seasonStatus === 'PAUSED'
+            ? [{ pausedAtSimTime: simTime, resumedAtSimTime: null }]
+            : [],
+      }),
+    );
+  }
+
+  it('keeps canonical priority and ID order through the first midnight only, including after reload', () => {
+    const state = checkpoint([
+      event('A', '86400000'),
+      event('AFTER', '86400001'),
+      event('B', '86400000'),
+      event('BEFORE', '86399999'),
+      { ...event('DONE', '1'), status: 'COMPLETED' },
+      event('PRIORITY', '86400000', 'ORDER_PRIORITY_000'),
+    ]);
+    const bytes = serializeSimulationSchedulerState(state);
+    expect(pendingDueSimulationEventsInOrder(state)).toHaveLength(5);
+    const plan = planDailyScheduledDrain(state, base);
+    expect(plan?.frontier.boundaryIndex).toBe('1');
+    expect(plan?.drainDue.map((e) => e.scheduledEventId)).toEqual([
+      'BEFORE',
+      'PRIORITY',
+      'A',
+      'B',
+    ]);
+    expect(Object.isFrozen(plan?.drainDue)).toBe(true);
+    expect(
+      planDailyScheduledDrain(restoreSimulationSchedulerState(bytes), base),
+    ).toEqual(plan);
+    expect(serializeSimulationSchedulerState(state)).toBe(bytes);
+  });
+
+  it('keeps an empty E01 pending and selects the later work only at its own boundary', () => {
+    const state = checkpoint([event('AFTER', '86400001')]);
+    const empty = planDailyScheduledDrain(state, base);
+    expect(empty?.drainDue).toEqual([]);
+    expect(empty?.frontier.nextPhase.stageId).toBe('EXECUTE_SCHEDULED_EVENTS');
+    const next = planDailyScheduledDrain(state, {
+      ...base,
+      closedThroughBoundaryIndex: '1',
+    });
+    expect(next?.frontier.boundaryIndex).toBe('2');
+    expect(next?.drainDue.map((e) => e.scheduledEventId)).toEqual(['AFTER']);
+  });
+
+  it('does not repeat E01 after its receipt and keeps the original lineage checks', () => {
+    const state = checkpoint([]);
+    for (const count of [1, 15])
+      expect(
+        planDailyScheduledDrain(state, {
+          ...base,
+          currentBoundaryPhaseReceipts: receipts('1', count),
+        }),
+      ).toBeNull();
+    expect(() =>
+      planDailyScheduledDrain(state, {
+        ...base,
+        currentBoundaryPhaseReceipts: receipts('2', 1),
+      }),
+    ).toThrow('DAILY_SETTLEMENT_PHASE_RECEIPT_LINEAGE_INVALID');
+  });
+
+  it('returns no work before the boundary or outside RUNNING', () => {
+    expect(
+      planDailyScheduledDrain(checkpoint([], 'RUNNING', '86399999'), base),
+    ).toBeNull();
+    for (const status of ['PREOPEN', 'PAUSED', 'ENDED'] as const)
+      expect(planDailyScheduledDrain(checkpoint([], status), base)).toBeNull();
   });
 });
