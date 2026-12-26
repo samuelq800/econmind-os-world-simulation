@@ -60,7 +60,9 @@ export function PublicWorldPreview() {
   const [menu, setMenu] = useState(false);
   const mapHeading = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
-  const sourceTrigger = useRef<HTMLButtonElement>(null);
+  const menuToggle = useRef<HTMLButtonElement>(null);
+  const menuStart = useRef<HTMLButtonElement>(null);
+  const filterToggle = useRef<HTMLButtonElement>(null);
   const overlayTrigger = useRef<HTMLElement | null>(null);
   const mapApi = useRef<PreviewMapApi | null>(null);
   const [metrics, setMetrics] = useState<MapMetrics>({
@@ -91,6 +93,9 @@ export function PublicWorldPreview() {
     window.addEventListener('popstate', back);
     return () => window.removeEventListener('popstate', back);
   }, []);
+  useEffect(() => {
+    if (menu) menuStart.current?.focus();
+  }, [menu]);
   const select = useCallback((id: string) => {
     const country = countries.find((item) => item.id === id);
     if (!country) return;
@@ -112,6 +117,7 @@ export function PublicWorldPreview() {
     setOverlay(null);
     setMenu(false);
     setDrawer(false);
+    if (menu) menuToggle.current?.focus();
     mapApi.current?.reset();
     const url = new URL(window.location.href);
     url.searchParams.set('atlas', 'overview');
@@ -126,18 +132,22 @@ export function PublicWorldPreview() {
     else url.searchParams.delete('view');
     window.history.pushState({}, '', url);
   };
-  const openOverlay = (value: NonNullable<Overlay>) => {
-    if (value === 'layers' && selected && presentation === 'illustration')
-      changePresentation('geography');
+  const rememberTrigger = () => {
     overlayTrigger.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+  };
+  const openOverlay = (value: NonNullable<Overlay>) => {
+    if (value === 'layers' && selected && presentation === 'illustration')
+      changePresentation('geography');
+    rememberTrigger();
     setOverlay((current) => (current === value ? null : value));
     setDrawer(false);
     setMenu(false);
   };
   const explore = () => {
+    rememberTrigger();
     setDrawer(true);
     setOverlay(null);
     setMenu(false);
@@ -147,7 +157,11 @@ export function PublicWorldPreview() {
   };
   const dismiss = () => {
     setOverlay(null);
-    overlayTrigger.current?.focus();
+    setDrawer(false);
+    // The navigation may have collapsed while the panel was open.
+    if (overlayTrigger.current?.getClientRects().length)
+      overlayTrigger.current?.focus();
+    else menuToggle.current?.focus();
   };
 
   return (
@@ -160,9 +174,11 @@ export function PublicWorldPreview() {
       data-locale={locale}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
-          if (overlay) dismiss();
-          setDrawer(false);
-          setMenu(false);
+          if (overlay || drawer) dismiss();
+          if (menu) {
+            setMenu(false);
+            menuToggle.current?.focus();
+          }
         }
       }}
     >
@@ -187,8 +203,19 @@ export function PublicWorldPreview() {
           className="preview-nav"
           aria-label={text.navigation}
           data-expanded={menu}
+          onBlur={(event) => {
+            const next = event.relatedTarget;
+            if (
+              menu &&
+              next &&
+              next !== menuToggle.current &&
+              !event.currentTarget.contains(next)
+            ) {
+              setMenu(false);
+            }
+          }}
         >
-          <button className="active" onClick={reset}>
+          <button ref={menuStart} className="active" onClick={reset}>
             {text.overview}
           </button>
           <button onClick={explore}>{text.explore}</button>
@@ -199,7 +226,6 @@ export function PublicWorldPreview() {
             {text.layers}
           </button>
           <button
-            ref={sourceTrigger}
             aria-expanded={overlay === 'sources'}
             onClick={() => openOverlay('sources')}
           >
@@ -227,6 +253,7 @@ export function PublicWorldPreview() {
           </button>
         </div>
         <button
+          ref={menuToggle}
           className="preview-menu-toggle"
           aria-label={menu ? text.closeMenu : text.menu}
           aria-expanded={menu}
@@ -245,7 +272,7 @@ export function PublicWorldPreview() {
           <button
             className="preview-drawer-backdrop"
             aria-label={text.filtersClose}
-            onClick={() => setDrawer(false)}
+            onClick={dismiss}
           />
         )}
         <aside
@@ -258,7 +285,7 @@ export function PublicWorldPreview() {
             <button
               className="preview-drawer-close"
               aria-label={text.filtersClose}
-              onClick={() => setDrawer(false)}
+              onClick={dismiss}
             >
               ×
             </button>
@@ -325,7 +352,11 @@ export function PublicWorldPreview() {
                   data-country-list-id={country.number}
                   aria-pressed={selectedId === country.id}
                   aria-label={`${text.selectCountry} ${country.number} ${country.name}`}
-                  onClick={() => select(country.id)}
+                  onClick={() => {
+                    select(country.id);
+                    if (drawer)
+                      filterToggle.current?.focus({ preventScroll: true });
+                  }}
                 >
                   <b>{country.number}</b>
                   <span>{country.name}</span>
@@ -377,6 +408,7 @@ export function PublicWorldPreview() {
         >
           <div className="preview-map-heading" ref={mapHeading}>
             <button
+              ref={filterToggle}
               className="preview-filter-toggle"
               aria-label={text.filtersOpen}
               onClick={explore}
@@ -490,9 +522,6 @@ export function PublicWorldPreview() {
                         ? sceneText.sources
                         : text.sourceTitle
                 }
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') dismiss();
-                }}
               >
                 <header>
                   <h2>

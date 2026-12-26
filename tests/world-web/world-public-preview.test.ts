@@ -72,6 +72,9 @@ describe('public World preview deployment', () => {
     );
     const compact = css.slice(css.indexOf('@media (max-width: 1023px)'));
     expect(compact).toMatch(
+      /body\[data-econmind-public-preview\]\s*\{[^}]*min-width: 0;[^}]*overflow: auto;/,
+    );
+    expect(compact).toMatch(
       /body\[data-econmind-public-preview\]\s+\.public-world-preview\[data-presentation='illustration'\]\s*\{[^}]*height: auto;/,
     );
     expect(compact).toMatch(
@@ -80,6 +83,28 @@ describe('public World preview deployment', () => {
     expect(compact).toMatch(
       /min-height: calc\(\d+px \+ var\(--preview-details-height\)\);/,
     );
+  });
+
+  it('keeps compact keyboard navigation visible when panels open and close', () => {
+    const preview = readFileSync(
+      'apps/world-web/src/world-preview/PublicWorldPreview.tsx',
+      'utf8',
+    );
+    expect(preview).toMatch(
+      /<button\s+ref=\{menuToggle\}\s+className="preview-menu-toggle"/,
+    );
+    expect(preview).toMatch(/<button\s+ref=\{menuStart\}\s+className="active"/);
+    expect(preview).toContain('if (menu) menuStart.current?.focus()');
+    expect(preview).toMatch(
+      /if \(overlayTrigger\.current\?\.getClientRects\(\)\.length\)\s*overlayTrigger\.current\?\.focus\(\);\s*else menuToggle\.current\?\.focus\(\);/,
+    );
+    expect(preview).toMatch(
+      /select\(country\.id\);\s*if \(drawer\)\s*filterToggle\.current\?\.focus\(\{ preventScroll: true \}\)/,
+    );
+    expect(preview).toContain('if (overlay || drawer) dismiss()');
+    expect(preview).toContain('menuToggle.current?.focus()');
+    expect(preview).toContain('!event.currentTarget.contains(next)');
+    expect(preview).toMatch(/const explore = \(\) => \{\s*rememberTrigger\(\)/);
   });
 
   it('resets country details and brings off-screen map controls back into view', () => {

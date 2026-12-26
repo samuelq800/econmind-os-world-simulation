@@ -814,6 +814,7 @@ body[data-econmind-public-preview] {
 }
 @media (max-width: 1023px) {
   body[data-econmind-public-preview] {
+    min-width: 0;
     overflow: auto;
   }
   .public-world-preview {
