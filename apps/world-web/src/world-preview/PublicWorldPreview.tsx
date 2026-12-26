@@ -58,6 +58,7 @@ export function PublicWorldPreview() {
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [drawer, setDrawer] = useState(false);
   const [menu, setMenu] = useState(false);
+  const mapHeading = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const sourceTrigger = useRef<HTMLButtonElement>(null);
   const overlayTrigger = useRef<HTMLElement | null>(null);
@@ -103,6 +104,7 @@ export function PublicWorldPreview() {
     url.searchParams.set('country', country.number);
     url.searchParams.delete('view');
     window.history.pushState({}, '', url);
+    mapHeading.current?.scrollIntoView({ block: 'nearest' });
   }, []);
   const reset = () => {
     setSelectedId('');
@@ -145,7 +147,7 @@ export function PublicWorldPreview() {
   };
   const dismiss = () => {
     setOverlay(null);
-    overlayTrigger.current?.focus({ preventScroll: true });
+    overlayTrigger.current?.focus();
   };
 
   return (
@@ -373,7 +375,7 @@ export function PublicWorldPreview() {
           className="preview-map-region"
           aria-labelledby="preview-map-title"
         >
-          <div className="preview-map-heading">
+          <div className="preview-map-heading" ref={mapHeading}>
             <button
               className="preview-filter-toggle"
               aria-label={text.filtersOpen}
@@ -502,7 +504,7 @@ export function PublicWorldPreview() {
                           ? sceneText.sources
                           : text.sourceTitle}
                   </h2>
-                  <button aria-label={text.close} onClick={dismiss}>
+                  <button autoFocus aria-label={text.close} onClick={dismiss}>
                     ×
                   </button>
                 </header>
@@ -610,6 +612,7 @@ export function PublicWorldPreview() {
 
         {selected && (
           <aside
+            key={selected.id}
             className="preview-country-details"
             aria-label={text.detailsTitle}
           >
