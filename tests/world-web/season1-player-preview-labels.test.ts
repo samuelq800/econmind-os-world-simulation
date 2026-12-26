@@ -63,6 +63,71 @@ describe('Rhea player preview display labels', () => {
     expect(commandIds(display)).toEqual(commandIds(raw));
   });
 
+  it.each([
+    [
+      'stocks',
+      { available: '710000.001230', unit: 'tonne', bufferDays: '76' },
+      'available: 710000.001230 · unit: tonne · bufferDays: 76',
+    ],
+    [
+      'population-services',
+      { hospitalBeds: 0, waterDomesticM3Day: '0.000083' },
+      'hospitalBeds: 0 · waterDomesticM3Day: 0.000083',
+    ],
+  ] as const)(
+    'keeps %s quantities, units and source JSON verbatim in the translated drawer',
+    (slug, row, expected) => {
+      const game = published('country-game.js');
+      const render = runInNewContext(
+        game.slice(
+          game.indexOf(' const sourceGlance='),
+          game.indexOf(' let sourceCatalogue='),
+        ) +
+          game.slice(
+            game.indexOf(' function sourceRecord('),
+            game.indexOf(' function sourcePage('),
+          ) +
+          '\nsourceRecord',
+        { sourceSelected: slug, esc: String },
+      ) as (record: object, index: number) => string;
+      const html = render(row, 0);
+      expect(html).toContain(`data-no-translate>${expected}</p>`);
+      expect(html).toContain('<summary>Inspect all source fields</summary>');
+      expect(html).toContain(
+        '<pre class="national-source-json" data-no-translate',
+      );
+      expect(html).toContain(JSON.stringify(row, null, 2));
+    },
+  );
+
+  it('keeps metric provenance out of translation without hiding localized controls', () => {
+    const game = published('country-game.js');
+    const render = runInNewContext(
+      game.slice(
+        game.indexOf(' function metricEntry('),
+        game.indexOf(' function showMetric('),
+      ) + '\nmetricEntry',
+      {
+        metricSources: () => ({
+          exact: '1.20',
+          unit: 'tonne',
+          dataset: 'stocks',
+          field: 'usePerDay',
+          sourcePointer: '/15/usePerDay',
+        }),
+        sourceStats: () => [],
+        metricState: () => 'STATIC_BASELINE',
+        metricAttributes: () => '',
+        esc: String,
+      },
+    ) as (key: string) => string;
+    const html = render('stocks');
+    expect(html).toContain('<summary>Source record & units</summary>');
+    expect(html).toContain('<strong data-no-translate');
+    expect(html).toContain('<span data-no-translate>stocks · usePerDay');
+    expect(html).toContain('data-no-translate>/15/usePerDay<br>');
+  });
+
   it('localizes site labels without altering the opening fixture or stable site ID', () => {
     const grain = rhea.facilities.find(({ id }) => id === 'OPEN-70-GRAIN')!;
     expect(grain.record.name).toBe('GRAIN区域生产群');

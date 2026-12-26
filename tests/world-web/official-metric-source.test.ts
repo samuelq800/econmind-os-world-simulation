@@ -339,44 +339,6 @@ describe('six-role official metric source links', () => {
     },
   );
 
-  it.each([
-    ['trade', 'stocks', 'bufferDays', 'unit: tonne'],
-    ['social', 'population-services', 'waterDomesticM3Day', 'hospitalBeds:'],
-  ] as const)(
-    'keeps %s source keys, units and decimals out of translation',
-    async (role, slug, key, sample) => {
-      const page = game(role, { connected: true });
-      await page.commands['country-source']!();
-      await page.commands['country-source-dataset']!({ dataset: { slug } });
-      const html = page.nodes.get('.national-drawer')!.innerHTML;
-      expect(html).toContain('<summary>Inspect all source fields</summary>');
-      expect(html).toMatch(/<pre [^>]*data-no-translate[^>]*>/);
-      const highlights = [
-        ...html.matchAll(/<p [^>]*data-no-translate[^>]*>([^<]*)<\/p>/g),
-      ]
-        .map((match) => match[1])
-        .join(' ');
-      expect(highlights).toContain(key + ':');
-      expect(highlights).toContain(sample);
-      expect(highlights).toContain(
-        slug === 'stocks' ? '5345680.349308' : '19049847.736111',
-      );
-    },
-  );
-
-  it('keeps the demand field, source pointer and unit verbatim in the metric drawer', () => {
-    const page = game('trade');
-    page.commands['country-metric']!({ dataset: { metric: 'demand' } });
-    const html = page.nodes.get('.national-drawer')!.innerHTML;
-    expect(html).toMatch(
-      /<span data-no-translate>production-plans · usePerDay ·/,
-    );
-    expect(html).toMatch(/<p [^>]*data-no-translate[^>]*>\/\d+\/usePerDay<br>/);
-    expect(html).toMatch(
-      /<strong [^>]*data-no-translate[^>]*>[^<]*<em [^>]*>tonne\/day<\/em>/,
-    );
-  });
-
   it('shows C exact token and source field, even beyond Number precision', () => {
     const country = fixtureCountry();
     const field =
