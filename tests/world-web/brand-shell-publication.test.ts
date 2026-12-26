@@ -22,6 +22,8 @@ const record = verifyBrandRecord(recordBytes);
 const countryRecordPath = 'docs/reports/country-context-20261010/SOURCE.json';
 const countryRecord = JSON.parse(await readFile(countryRecordPath, 'utf8'));
 const deltaRecordPath =
+  'docs/reports/WORLD_ATLAS_COUNTRY_LAYOUT/BRAND_SOURCE_DELTA.json';
+const sceneLoadingDeltaRecordPath =
   'docs/reports/WORLD_PUBLIC_SCENE_LOADING/BRAND_SOURCE_DELTA.json';
 const imageLoadingDeltaRecordPath =
   'docs/reports/WORLD_IMAGE_LOADING_V2/BRAND_SOURCE_DELTA.json';
@@ -51,6 +53,7 @@ async function fixture() {
   await copy(recordPath);
   await copy(countryRecordPath);
   await copy(deltaRecordPath);
+  await copy(sceneLoadingDeltaRecordPath);
   await copy(imageLoadingDeltaRecordPath);
   await copy(mapPreviewDeltaRecordPath);
   await copy(previousDeltaRecordPath);
@@ -105,9 +108,25 @@ describe('pinned public brand shell derivation', () => {
     expect(sha256(mapPreviewBytes)).toBe(
       imageLoadingDelta.previousDeltaRecordSha256,
     );
-    expect(sha256(imageLoadingBytes)).toBe(delta.previousDeltaRecordSha256);
+    const sceneLoadingBytes = await readFile(sceneLoadingDeltaRecordPath);
+    const sceneLoadingDelta = JSON.parse(sceneLoadingBytes.toString('utf8'));
+    expect(sha256(imageLoadingBytes)).toBe(
+      sceneLoadingDelta.previousDeltaRecordSha256,
+    );
+    expect(sha256(sceneLoadingBytes)).toBe(delta.previousDeltaRecordSha256);
     expect(
       delta.rows
+        .filter(
+          (row, i) =>
+            row.after.sha256 !== sceneLoadingDelta.rows[i].after.sha256,
+        )
+        .map((row) => row.path),
+    ).toEqual([
+      'apps/world-web/src/world-preview/PublicWorldPreview.tsx',
+      'apps/world-web/src/world-preview/public-world-preview.css',
+    ]);
+    expect(
+      sceneLoadingDelta.rows
         .filter(
           (row, i) =>
             row.after.sha256 !== imageLoadingDelta.rows[i].after.sha256,
@@ -233,6 +252,9 @@ describe('pinned public brand shell derivation', () => {
     );
     expect(evidence.sourceCommit).toBe(record.sourceCommit);
     expect(evidence.sourceDeltaRecordSha256).toBe(brandSourceDeltaSha256);
+    expect(evidence.previousSourceDeltaRecordSha256).toBe(
+      sha256(await readFile(sceneLoadingDeltaRecordPath)),
+    );
     expect(evidence.entry.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect(evidence.pages).toHaveLength(record.immutablePageInputs.length);
     for (const page of record.immutablePageInputs) {
