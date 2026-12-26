@@ -59,6 +59,7 @@ export function PublicWorldPreview() {
   const [drawer, setDrawer] = useState(false);
   const [menu, setMenu] = useState(false);
   const mapHeading = useRef<HTMLDivElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const menuToggle = useRef<HTMLButtonElement>(null);
   const menuStart = useRef<HTMLButtonElement>(null);
@@ -96,6 +97,16 @@ export function PublicWorldPreview() {
   useEffect(() => {
     if (menu) menuStart.current?.focus();
   }, [menu]);
+  const revealDrawerFocus = useCallback(() => {
+    const active = document.activeElement;
+    if (active?.matches(':focus-visible') && sidebar.current?.contains(active))
+      active.scrollIntoView({ block: 'nearest' });
+  }, []);
+  useEffect(() => {
+    if (!drawer) return;
+    window.addEventListener('resize', revealDrawerFocus);
+    return () => window.removeEventListener('resize', revealDrawerFocus);
+  }, [drawer, revealDrawerFocus]);
   const select = useCallback((id: string) => {
     const country = countries.find((item) => item.id === id);
     if (!country) return;
@@ -276,6 +287,8 @@ export function PublicWorldPreview() {
           />
         )}
         <aside
+          ref={sidebar}
+          onFocus={drawer ? revealDrawerFocus : undefined}
           className="preview-sidebar"
           data-open={drawer}
           aria-label={text.explore}
