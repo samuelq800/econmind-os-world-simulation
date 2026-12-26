@@ -103,27 +103,29 @@ try {
   );
   await db.exec('ROLLBACK');
   await db.exec(sql.replace(sentinel, ''));
-  const initialState = JSON.stringify({
-    clock: { simTime: '86400000' },
-    scheduledEvents: [initial],
-    seasonStatus: 'RUNNING',
-  });
-  await db.query(
-    'insert into private.season1_runtime_clock_binding values($1)',
-    [world],
-  );
-  await db.query(
-    'insert into private.season1_runtime_clock_start values($1,$2,$3,$4,$5,$6)',
-    [world, start, observed, initialState, H(initialState), original],
-  );
-  await db.query(
-    'insert into private.season1_runtime_clock_head values($1,$2,1,$3,86400000,$4,$5,$6)',
-    [world, start, observed, initialState, H(initialState), original],
-  );
-  await db.query(
-    'insert into private.season1_runtime_clock_advance_fact values($1,1,$2,$3,$4,$5,86400000)',
-    [world, start, original, H(initialState), observed],
-  );
+  async function seed(scheduledEvents) {
+    const initialState = JSON.stringify({
+      clock: { simTime: '86400000' },
+      scheduledEvents,
+      seasonStatus: 'RUNNING',
+    });
+    await db.query(
+      'insert into private.season1_runtime_clock_binding values($1)',
+      [world],
+    );
+    await db.query(
+      'insert into private.season1_runtime_clock_start values($1,$2,$3,$4,$5,$6)',
+      [world, start, observed, initialState, H(initialState), original],
+    );
+    await db.query(
+      'insert into private.season1_runtime_clock_head values($1,$2,1,$3,86400000,$4,$5,$6)',
+      [world, start, observed, initialState, H(initialState), original],
+    );
+    await db.query(
+      'insert into private.season1_runtime_clock_advance_fact values($1,1,$2,$3,$4,$5,86400000)',
+      [world, start, original, H(initialState), observed],
+    );
+  }
   const read = async (
     rev = '1',
     fact = original,
@@ -136,6 +138,124 @@ try {
         [world, reg, rev, fact, boundary],
       )
     ).s;
+  // An isolated scheduler fixture, with no business sources. Generate the
+  // durable links and facts through the existing due function. Exercise one
+  // real archive batch and leave one completed event in the live checkpoint.
+  const compact = readFileSync(
+    new URL(
+      '../../database/proposals/continuous-owner/completed-schedule-compaction-review.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  assert.equal(
+    H(compact),
+    'ee4db69d412c3305c9a6ad4f83ff4609458a4d4f682374a263febb1adb8e0799',
+  );
+  await assert.rejects(
+    db.exec(compact),
+    /REVIEW_ONLY_NOT_AUTHORIZED_FOR_INSTALLATION/,
+  );
+  await db.exec('ROLLBACK');
+  const tables = compact.indexOf(
+    'create table private.season1_runtime_compact_fact',
+  );
+  const end = compact.indexOf(
+    'create or replace function world_v2.register_next_continuous_industry_schedule',
+  );
+  assert.ok(tables > 0 && end > tables);
+  await db.exec('BEGIN');
+  try {
+    await db.exec(`create table private.season1_runtime_schedule_fact (like private.season1_runtime_clock_advance_fact);
+      create function private.assert_continuous_schedule_registration_clear(text) returns boolean language sql as $$select clear from private.fixture_owner$$;
+      create function world_v2.stage_continuous_due_intent(text,text,text,jsonb,text) returns jsonb language plpgsql as $$
+      declare id text:='COMMAND_'||($4->>'scheduledEventId'); fp text:='sha256:'||$3;
+      begin
+        insert into world_v2.command_submission values($1,id,fp,86400000);
+        insert into world_v2.command_queue values($1,id,'VERSIONED_AUTOMATIC','PENDING',86400000,100);
+        return jsonb_build_object('dueKey',$3,'commandId',id,'commandFingerprint',fp);
+      end$$;`);
+    await db.exec(compact.slice(tables, end));
+    await seed(
+      Array.from({ length: 65 }, (_, i) => ({
+        ...initial,
+        scheduledEventId: 'EVENT_' + String(i).padStart(3, '0'),
+        idempotencyKey: 'KEY_' + i,
+      })),
+    );
+    await db.exec(`do $$
+      declare h jsonb; result jsonb; wanted text;
+      begin
+        for n in 1..65 loop
+          h:=private.season1_runtime_clock_current('WORLD_FIXTURE');
+          result:=world_v2.process_continuous_due_head('WORLD_FIXTURE','REG_FIXTURE',(h->>'revision')::bigint,h->>'factSha256');
+          if result->>'state' is distinct from 'BACKLOG' then raise exception 'expected pending command';end if;
+          wanted:=result->>'commandId';
+          update world_v2.command_queue set queue_state='FINALIZED' where command_id=wanted;
+          insert into world_v2.command_receipt select world_id, command_id, command_fingerprint,'COMMITTED',n,sim_time,jsonb_build_array('EFFECT_'||n)
+            from world_v2.command_submission where command_id=wanted;
+          insert into world_v2.authoritative_event values('WORLD_FIXTURE','EFFECT_'||n,n,wanted);
+          result:=world_v2.process_continuous_due_head('WORLD_FIXTURE','REG_FIXTURE',(h->>'revision')::bigint,h->>'factSha256');
+          if result->>'completedDueKey' is null then raise exception 'missing due fact';end if;
+        end loop;
+      end$$`);
+    const { head } = await row(
+      'select private.season1_runtime_clock_current($1) head',
+      [world],
+    );
+    const before = await read(head.revision, head.factSha256);
+    assert.equal(before.verifiedCompletedCount, 65);
+    const { result } = await row(
+      "select world_v2.compact_completed_continuous_schedule($1,'REG_FIXTURE',$2,$3) result",
+      [world, head.revision, head.factSha256],
+    );
+    assert.equal(result.state, 'COMPACTED');
+    assert.equal(result.archived.length, 64);
+    const { revision, factSha256 } = result.checkpoint;
+    const after = await read(revision, factSha256);
+    assert.deepEqual(after, {
+      ...before,
+      checkpointRevision: revision,
+      checkpointFactSha256: factSha256,
+    });
+    assert.deepEqual(await read(revision, factSha256), after);
+    assert.equal(
+      (await row('select count(*)::int n from world_v2.command_receipt')).n,
+      65,
+    );
+    const { ordered, original_count } = await row(
+      `
+      select encode(sha256(convert_to(jsonb_agg(
+        jsonb_build_array(l.due_key,l.command_id,f.fact_sha256,f.receipt_sha256)
+        order by f.revision)::text,'UTF8')),'hex') ordered,
+        count(*)::int original_count
+      from private.season1_runtime_due_link l
+      join private.season1_runtime_due_fact f using (world_id,due_key)
+      where l.world_id=$1`,
+      [world],
+    );
+    assert.equal(original_count, 65);
+    assert.equal(after.evidenceSha256, ordered);
+    assert.equal(
+      after.state,
+      'KNOWN_SCHEDULED_EVIDENCE_ONLY_NOT_PHASE_CLOSURE',
+    );
+    // Missing causation for an archived command must still block the read.
+    await db.exec(
+      "delete from world_v2.authoritative_event where event_id='EFFECT_1'",
+    );
+    await assert.rejects(
+      read(revision, factSha256),
+      /DAILY_EVIDENCE_EVENT_LINEAGE_INVALID/,
+    );
+    console.log(
+      'DAILY_REVIEW_ARCHIVED_64_RETAINED_1_SAME_ORDERED_EVIDENCE',
+      native ? 'PG17' : 'PGLITE',
+    );
+  } finally {
+    await db.exec('ROLLBACK');
+  }
+  await seed([initial]);
   assert.deepEqual(await read('1', original, '2'), { state: 'NOT_DUE' });
   await assert.rejects(read('0'), /DAILY_EVIDENCE_CHECKPOINT_CHANGED/);
   await assert.rejects(
