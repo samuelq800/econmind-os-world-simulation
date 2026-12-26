@@ -22,6 +22,8 @@ const record = verifyBrandRecord(recordBytes);
 const countryRecordPath = 'docs/reports/country-context-20261010/SOURCE.json';
 const countryRecord = JSON.parse(await readFile(countryRecordPath, 'utf8'));
 const deltaRecordPath =
+  'docs/reports/WORLD_ATLAS_KEYBOARD_FOCUS/BRAND_SOURCE_DELTA.json';
+const countryLayoutDeltaRecordPath =
   'docs/reports/WORLD_ATLAS_COUNTRY_LAYOUT/BRAND_SOURCE_DELTA.json';
 const sceneLoadingDeltaRecordPath =
   'docs/reports/WORLD_PUBLIC_SCENE_LOADING/BRAND_SOURCE_DELTA.json';
@@ -53,6 +55,7 @@ async function fixture() {
   await copy(recordPath);
   await copy(countryRecordPath);
   await copy(deltaRecordPath);
+  await copy(countryLayoutDeltaRecordPath);
   await copy(sceneLoadingDeltaRecordPath);
   await copy(imageLoadingDeltaRecordPath);
   await copy(mapPreviewDeltaRecordPath);
@@ -113,9 +116,25 @@ describe('pinned public brand shell derivation', () => {
     expect(sha256(imageLoadingBytes)).toBe(
       sceneLoadingDelta.previousDeltaRecordSha256,
     );
-    expect(sha256(sceneLoadingBytes)).toBe(delta.previousDeltaRecordSha256);
+    const countryLayoutBytes = await readFile(countryLayoutDeltaRecordPath);
+    const countryLayoutDelta = JSON.parse(countryLayoutBytes.toString('utf8'));
+    expect(sha256(sceneLoadingBytes)).toBe(
+      countryLayoutDelta.previousDeltaRecordSha256,
+    );
+    expect(sha256(countryLayoutBytes)).toBe(delta.previousDeltaRecordSha256);
     expect(
       delta.rows
+        .filter(
+          (row, i) =>
+            row.after.sha256 !== countryLayoutDelta.rows[i].after.sha256,
+        )
+        .map((row) => row.path),
+    ).toEqual([
+      'apps/world-web/src/world-preview/PublicWorldPreview.tsx',
+      'apps/world-web/src/world-preview/public-world-preview.css',
+    ]);
+    expect(
+      countryLayoutDelta.rows
         .filter(
           (row, i) =>
             row.after.sha256 !== sceneLoadingDelta.rows[i].after.sha256,
@@ -141,6 +160,9 @@ describe('pinned public brand shell derivation', () => {
         path,
         before,
       }));
+    expect(originalPins(countryLayoutDelta.rows)).toEqual(
+      originalPins(countryHomeDelta.rows),
+    );
     expect(originalPins(delta.rows)).toEqual(
       originalPins(countryHomeDelta.rows),
     );
@@ -253,7 +275,7 @@ describe('pinned public brand shell derivation', () => {
     expect(evidence.sourceCommit).toBe(record.sourceCommit);
     expect(evidence.sourceDeltaRecordSha256).toBe(brandSourceDeltaSha256);
     expect(evidence.previousSourceDeltaRecordSha256).toBe(
-      sha256(await readFile(sceneLoadingDeltaRecordPath)),
+      sha256(await readFile(countryLayoutDeltaRecordPath)),
     );
     expect(evidence.entry.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect(evidence.pages).toHaveLength(record.immutablePageInputs.length);
