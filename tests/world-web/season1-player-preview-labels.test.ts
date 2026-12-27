@@ -147,6 +147,59 @@ describe('Rhea player preview display labels', () => {
     );
   });
 
+  it.each([
+    [
+      '?role=trade&country=70&view=atlas#facilities',
+      '?role=trade&country=70#facilities',
+    ],
+    ['70/?role=trade&view=atlas#resources', '?role=trade&country=70#resources'],
+    ['?country=70#facilities', '?country=70#facilities'],
+  ])(
+    'keeps the country panel reloadable after dismissing %s',
+    (entry, expected) => {
+      const base = new URL('https://example.invalid/prefix/countries/');
+      const url = new URL(entry, base);
+      const dialog = Object.assign(new EventTarget(), { open: true });
+      const history = { state: { page: 1 }, replaceState: vi.fn() };
+      const location = { replace: vi.fn() };
+      const start = atlas.indexOf('mountAtlasReturn();');
+      runInNewContext(
+        atlas.slice(start, atlas.indexOf('updateView();', start)),
+        {
+          mountAtlasReturn: vi.fn(),
+          base,
+          url,
+          history,
+          location,
+          country: { number: '70' },
+          document: {
+            body: { dataset: entry.startsWith('70/') ? { country: '70' } : {} },
+            querySelector: (selector: string) =>
+              selector === '#atlas-dialog' ? dialog : null,
+          },
+        },
+      );
+      expect(url.href).toBe(new URL(entry, base).href);
+      dialog.open = false;
+      dialog.dispatchEvent(new Event('close'));
+      expect(url.href).toBe(new URL(expected, base).href);
+      if (entry.startsWith('70/')) {
+        expect(location.replace).toHaveBeenCalledWith(url.href);
+        expect(history.replaceState).not.toHaveBeenCalled();
+      } else {
+        expect(location.replace).not.toHaveBeenCalled();
+        if (entry === expected)
+          expect(history.replaceState).not.toHaveBeenCalled();
+        else
+          expect(history.replaceState).toHaveBeenCalledWith(
+            history.state,
+            '',
+            url,
+          );
+      }
+    },
+  );
+
   it('only raises thumbnail priority for a single explicitly filtered country', () => {
     const run = (search: string) => {
       const card = { loading: 'lazy', fetchPriority: 'auto' };
