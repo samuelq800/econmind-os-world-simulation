@@ -1,0 +1,44 @@
+name: Continuous Industry wage source link (review only)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/continuous-industry-wage-source-review.yml
+      - database/proposals/continuous-owner/industry-wage-due-source-review.sql
+      - tests/support/industry-wage-due-source-review.mjs
+      - tools/office-connection/postwar-schema-delta.mjs
+      - tests/world-core/postwar-schema-delta.test.ts
+permissions:
+  contents: read
+jobs:
+  exact-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Actual-shaped source link and scope denial in disposable embedded PG
+        run: node tests/support/industry-wage-due-source-review.mjs
+      - name: Native PG17 exact source and publication mapping, no access enrollment
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=industry-wage-due-disposable
+          docker run --rm -d --name "$container" --network host -e POSTGRES_USER=fixture_super -e POSTGRES_DB=postgres -e POSTGRES_PASSWORD=disposable-wage-due-fixture-password -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c cluster_name=econmind_industry_wage_due_fixture -c listen_addresses=127.0.0.1 -p 55490
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55490 -U fixture_super; then break; fi
+            sleep 1
+          done
+          ECONMIND_WAGE_DUE_PG17_TEST=1 FIXTURE_PORT=55490 node tests/support/industry-wage-due-source-review.mjs
+      - name: Preserve ordinary schema exclusion and exact inventory
+        run: pnpm exec vitest run tests/world-core/postwar-schema-delta.test.ts
