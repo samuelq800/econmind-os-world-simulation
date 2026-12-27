@@ -6,6 +6,8 @@ on:
       - .github/workflows/continuous-social-day-zero-owner-link-review.yml
       - database/proposals/continuous-owner/social-match-day-zero-*-link-review.sql
       - database/proposals/helpers/render-social-match-day-zero-publication-link-review.mjs
+      - database/proposals/continuous-owner/social-day-zero-source-scope-review.sql
+      - config/postwar-genesis/social-match-day-zero-chunked-pins.v1.json
       - tests/support/test-social-match-day-zero-owner-link-review.mjs
       - apps/world-api/src/runtime/registered-continuous-resident-binding.ts
       - tools/office-connection/postwar-schema-delta.mjs
