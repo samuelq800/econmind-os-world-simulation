@@ -63,6 +63,71 @@ describe('Rhea player preview display labels', () => {
     expect(commandIds(display)).toEqual(commandIds(raw));
   });
 
+  it.each([
+    [
+      'stocks',
+      { available: '710000.001230', unit: 'tonne', bufferDays: '76' },
+      'available: 710000.001230 · unit: tonne · bufferDays: 76',
+    ],
+    [
+      'population-services',
+      { hospitalBeds: 0, waterDomesticM3Day: '0.000083' },
+      'hospitalBeds: 0 · waterDomesticM3Day: 0.000083',
+    ],
+  ] as const)(
+    'keeps %s quantities, units and source JSON verbatim in the translated drawer',
+    (slug, row, expected) => {
+      const game = published('country-game.js');
+      const render = runInNewContext(
+        game.slice(
+          game.indexOf(' const sourceGlance='),
+          game.indexOf(' let sourceCatalogue='),
+        ) +
+          game.slice(
+            game.indexOf(' function sourceRecord('),
+            game.indexOf(' function sourcePage('),
+          ) +
+          '\nsourceRecord',
+        { sourceSelected: slug, esc: String },
+      ) as (record: object, index: number) => string;
+      const html = render(row, 0);
+      expect(html).toContain(`data-no-translate>${expected}</p>`);
+      expect(html).toContain('<summary>Inspect all source fields</summary>');
+      expect(html).toContain(
+        '<pre class="national-source-json" data-no-translate',
+      );
+      expect(html).toContain(JSON.stringify(row, null, 2));
+    },
+  );
+
+  it('keeps metric provenance out of translation without hiding localized controls', () => {
+    const game = published('country-game.js');
+    const render = runInNewContext(
+      game.slice(
+        game.indexOf(' function metricEntry('),
+        game.indexOf(' function showMetric('),
+      ) + '\nmetricEntry',
+      {
+        metricSources: () => ({
+          exact: '1.20',
+          unit: 'tonne',
+          dataset: 'stocks',
+          field: 'usePerDay',
+          sourcePointer: '/15/usePerDay',
+        }),
+        sourceStats: () => [],
+        metricState: () => 'STATIC_BASELINE',
+        metricAttributes: () => '',
+        esc: String,
+      },
+    ) as (key: string) => string;
+    const html = render('stocks');
+    expect(html).toContain('<summary>Source record & units</summary>');
+    expect(html).toContain('<strong data-no-translate');
+    expect(html).toContain('<span data-no-translate>stocks · usePerDay');
+    expect(html).toContain('data-no-translate>/15/usePerDay<br>');
+  });
+
   it('localizes site labels without altering the opening fixture or stable site ID', () => {
     const grain = rhea.facilities.find(({ id }) => id === 'OPEN-70-GRAIN')!;
     expect(grain.record.name).toBe('GRAIN区域生产群');
@@ -127,5 +192,123 @@ describe('Rhea player preview display labels', () => {
     });
     expect(run('Rhea').html).toContain('Rhea');
     expect(run('Rhea').html).not.toContain('Avenor');
+  });
+});
+
+describe('country planning desk', () => {
+  it('shows the actual cumulative allocation on every finance preset', () => {
+    const game = published('country-game.js');
+    const tokens = game.slice(
+      game.indexOf('<div class="national-tokens">'),
+      game.indexOf('<div class="national-slider">'),
+    );
+    const markup = runInNewContext('`' + tokens + '`', {
+      office: { max: 30, step: 5, label: 'Operating cover', unit: 'days' },
+      plan: { amount: 10 },
+      role: 'finance',
+    }) as string;
+    for (const days of [5, 10, 15, 20, 25, 30]) {
+      expect(markup).toMatch(
+        new RegExp(
+          'data-value="' + days + '"[^>]*><span>' + days + 'd</span>',
+          'u',
+        ),
+      );
+    }
+    expect(markup.match(/class="allocated"/gu)).toHaveLength(2);
+  });
+
+  it('explains local-only controls and announces results in the published page', () => {
+    expect(published('country-game.js')).toContain(
+      'aria-live="polite" aria-atomic="true"',
+    );
+    expect(translate('zh')('How this estimate works')).toBe('试算依据');
+    expect(translate('zh')('Official source intel')).toBe('官方来源资料');
+    expect(
+      translate('zh')(
+        'Adjust the amount to preview the result. Local plans cannot send orders.',
+      ),
+    ).toBe('调整数值即可试算。本地方案无法发送指令。');
+    expect(published('country-game.css')).toContain('grid-area: plan');
+  });
+});
+
+describe('source dossier display and recovery', () => {
+  const game = published('country-game.js');
+
+  it('localizes empty, unavailable and recovery labels without rewriting the source identifier', () => {
+    const zh = translate('zh');
+    const en = translate('en');
+    for (const [label, localized] of [
+      ['Source intel', '来源资料'],
+      ['No source row for this country.', '本国暂无来源记录。'],
+      [
+        'Source unavailable. No value substituted.',
+        '来源暂不可用，未使用替代值。',
+      ],
+      ['Retry read →', '重新读取 →'],
+      ['← All dossiers', '← 全部资料'],
+      ['Inspect all source fields', '查看全部来源字段'],
+      [
+        'stocks · Source units · Proposals unexecuted',
+        'stocks · 原始单位 · 提案未执行',
+      ],
+    ] as const) {
+      expect(zh(label)).toBe(localized);
+      expect(en(label)).toBe(label);
+    }
+    expect(game).toContain('Records: ${result.total}');
+    expect(zh('This country · Records: 0')).toBe('本国 · 记录数: 0');
+    expect(zh('Global source · Records: 1')).toBe('全球来源 · 记录数: 1');
+  });
+
+  it('restores the selected row and scroll only within the same open source drawer', () => {
+    const close = { focus: vi.fn() };
+    const row = { dataset: { slug: 'stocks' }, focus: vi.fn() };
+    const panel = {
+      hidden: true,
+      scrollTop: 0,
+      style: {},
+      dataset: {},
+      querySelector: () => close,
+      querySelectorAll: () => [row],
+    };
+    const { drawer, sourceList } = runInNewContext(
+      game.slice(
+        game.indexOf(' function drawer('),
+        game.indexOf(' function sourceRecord('),
+      ) + '\n({drawer,sourceList})',
+      {
+        document: { querySelector: () => panel },
+        window: {},
+        esc: String,
+        sourceRequest: 0,
+        sourceSession: { cancel: vi.fn() },
+        role: 'demo',
+        sourceOffice: {},
+        sourceCatalogue: [
+          { dataset: 'stocks', associations: { countryFields: ['country'] } },
+        ],
+        sourceSelected: 'stocks',
+        sourceReturn: null,
+        c: () => ({ name: 'Demo' }),
+      },
+    ) as {
+      drawer: (title: string, body: string) => void;
+      sourceList: () => void;
+    };
+    sourceList();
+    expect(close.focus).toHaveBeenCalledOnce();
+    panel.scrollTop = 640;
+    drawer('Source intel', 'Reading…');
+    drawer('Source intel', 'No source row for this country.');
+    sourceList();
+    expect(panel.scrollTop).toBe(640);
+    expect(row.focus).toHaveBeenCalledWith({ preventScroll: true });
+    drawer('Source intel', 'Details');
+    panel.hidden = true;
+    sourceList();
+    expect(panel.scrollTop).toBe(0);
+    expect(row.focus).toHaveBeenCalledOnce();
   });
 });
