@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { assertContinuousRentDueOriginal } from '../../apps/world-worker/src/persistence/assert-continuous-rent-due-original.js';
+import {
+  assertContinuousRentDueOriginal,
+  indexContinuousRentPeriods,
+} from '../../apps/world-worker/src/persistence/assert-continuous-rent-due-original.js';
 const fp = ('sha256:' + 'a'.repeat(64)) as `sha256:${string}`;
 const input = {
   worldId: 'WORLD_FIXTURE',
@@ -38,6 +41,32 @@ const original = {
   state: 'DUE',
 };
 describe('exact SQL/Core independently read rent due original', () => {
+  it('keeps interleaved payments local to a single discovery', () => {
+    const a = { leaseId: 'LEASE_A' };
+    const b = { leaseId: 'LEASE_B' };
+    const c = { leaseId: 'LEASE_C' };
+    const lookup = indexContinuousRentPeriods([b, a, c], [b, a, b], [due]);
+    expect(lookup(a.leaseId)).toEqual({ due, nextPeriodIndex: '1' });
+    expect(lookup(b.leaseId)).toEqual({ due: undefined, nextPeriodIndex: '2' });
+    expect(lookup(c.leaseId)).toEqual({ due: undefined, nextPeriodIndex: '0' });
+    expect(indexContinuousRentPeriods([a], [], [])(a.leaseId)).toEqual({
+      due: undefined,
+      nextPeriodIndex: '0',
+    });
+    expect(() => lookup('UNKNOWN')).toThrow('MISMATCH');
+  });
+  it('refuses duplicate or unknown rights and skipped due periods', () => {
+    const a = { leaseId: 'LEASE_A' };
+    const b = { leaseId: 'LEASE_B' };
+    for (const check of [
+      () => indexContinuousRentPeriods([a, a], [], []),
+      () => indexContinuousRentPeriods([a], [b], []),
+      () => indexContinuousRentPeriods([b], [], [due]),
+      () => indexContinuousRentPeriods([a], [a], [due, due]),
+      () => indexContinuousRentPeriods([a], [], [due]),
+    ])
+      expect(check).toThrow('MISMATCH');
+  });
   it('accepts only the exact same next period, head and scope', () => {
     expect(() =>
       assertContinuousRentDueOriginal({

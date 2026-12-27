@@ -1002,9 +1002,17 @@ export function deriveBeneficialHousingRentDuePeriods(input: {
     invalid('genuine current rights/financial state required');
   aggregateBeneficialHousingLiquidClaim(financialBefore, receipt);
   if (simTime.ticks === 0n) return Object.freeze([]);
+  // Keep the original receipt order and check each lease's complete history
+  // below, without scanning every other lease's payments for each one.
+  const byLease = new Map<string, BeneficialRentPaidReceipt[]>();
+  for (const payment of state.paid) {
+    const group = byLease.get(payment.leaseId);
+    if (group) group.push(payment);
+    else byLease.set(payment.leaseId, [payment]);
+  }
   const due: BeneficialHousingRentDuePeriod[] = [];
   for (const lease of receipt.leases) {
-    const paid = state.paid.filter((p) => p.leaseId === lease.leaseId);
+    const paid = byLease.get(lease.leaseId) ?? [];
     // Genuine state guarantees exact append-only settlement lineage; check
     // contiguity explicitly before deriving the next period.
     const periods = new Set(paid.map((p) => p.periodIndex));

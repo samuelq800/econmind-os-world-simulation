@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import {
   assertContinuousRentDueOriginal,
   CONTINUOUS_RENT_DUE_ORIGINAL_BATCH_SQL,
+  indexContinuousRentPeriods,
 } from './assert-continuous-rent-due-original.js';
 import {
   BENEFICIAL_HOUSING_RENT_COMMAND,
@@ -1327,6 +1328,11 @@ function constructRentRuntime(
             financialBefore: current.financial,
             simTime: SimTime.fromTicks(registered.simTime),
           });
+          const lookup = indexContinuousRentPeriods(
+            rights.leases,
+            state.paid,
+            periods,
+          );
           // Independently read every genuine lease at the same registered
           // tick/head in one reader statement, reducing network round trips
           // without changing the SQL original, grants, or Core replay.
@@ -1348,10 +1354,7 @@ function constructRentRuntime(
               const original = result.rows[index]!;
               if (original.lease_id !== lease.leaseId)
                 invalid('CONTINUOUS_SQL_RENT_DUE_ORIGINAL_REQUIRED');
-              const due = periods.find((x) => x.leaseId === lease.leaseId);
-              const nextPeriodIndex = String(
-                state.paid.filter((x) => x.leaseId === lease.leaseId).length,
-              );
+              const { due, nextPeriodIndex } = lookup(lease.leaseId);
               assertContinuousRentDueOriginal({
                 worldId: world,
                 countryId,
