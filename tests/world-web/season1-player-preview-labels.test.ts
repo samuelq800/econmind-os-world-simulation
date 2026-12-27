@@ -129,3 +129,40 @@ describe('Rhea player preview display labels', () => {
     expect(run('Rhea').html).not.toContain('Avenor');
   });
 });
+
+describe('country planning desk', () => {
+  it('shows the actual cumulative allocation on every finance preset', () => {
+    const game = published('country-game.js');
+    const tokens = game.slice(
+      game.indexOf('<div class="national-tokens">'),
+      game.indexOf('<div class="national-slider">'),
+    );
+    const markup = runInNewContext('`' + tokens + '`', {
+      office: { max: 30, step: 5, label: 'Operating cover', unit: 'days' },
+      plan: { amount: 10 },
+      role: 'finance',
+    }) as string;
+    for (const days of [5, 10, 15, 20, 25, 30]) {
+      expect(markup).toMatch(
+        new RegExp(
+          'data-value="' + days + '"[^>]*><span>' + days + 'd</span>',
+          'u',
+        ),
+      );
+    }
+    expect(markup.match(/class="allocated"/gu)).toHaveLength(2);
+  });
+
+  it('explains local-only controls and announces results in the published page', () => {
+    expect(published('country-game.js')).toContain(
+      'aria-live="polite" aria-atomic="true"',
+    );
+    expect(translate('zh')('How this estimate works')).toBe('试算依据');
+    expect(
+      translate('zh')(
+        'Adjust the amount to preview the result. Local plans cannot send orders.',
+      ),
+    ).toBe('调整数值即可试算。本地方案无法发送指令。');
+    expect(published('country-game.css')).toContain('grid-area: plan');
+  });
+});
