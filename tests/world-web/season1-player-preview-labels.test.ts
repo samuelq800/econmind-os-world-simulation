@@ -196,6 +196,112 @@ describe('Rhea player preview display labels', () => {
 });
 
 describe('country planning desk', () => {
+  it('keeps the map focus ring inside the clipped scene and strengthens only narrow atlas backdrops', () => {
+    expect(published('country-game.css')).toMatch(
+      /\.national-geographic-viewport:focus-visible\s*\{\s*outline-offset:\s*-\d+px;/u,
+    );
+    const file = 'countries/countries.css';
+    const backdrop =
+      '@media(max-width:360px){.atlas-country:after{background:linear-gradient(transparent,#021821f2)}}\n';
+    const css = published(file);
+    expect(css).toContain(backdrop);
+    expect(css.replace(backdrop, '')).toBe(source(file));
+  });
+
+  it('names the office and late-mounted map separately across language changes', () => {
+    const start = translations.indexOf('const mapTools=');
+    const end = translations.indexOf(
+      "let control=document.querySelector('#language-switch')",
+      start,
+    );
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    let label: string | null = null;
+    const toolbar = {
+      getAttribute: () => label,
+      setAttribute: (name: string, value: string) => {
+        expect(name).toBe('aria-label');
+        label = value;
+      },
+    };
+    const apply = (language: 'en' | 'zh', mounted = true) =>
+      runInNewContext(translations.slice(start, end), {
+        document: {
+          querySelector: (selector: string) =>
+            mounted && selector.includes('.national-map-toolbar')
+              ? toolbar
+              : null,
+        },
+        translate: translate(language),
+        englishSource,
+      });
+    apply('en', false);
+    expect(label).toBeNull();
+    apply('zh');
+    expect(label).toBe('地图工具');
+    apply('en');
+    expect(label).toBe('Map tools');
+    label = 'Custom map name';
+    apply('zh');
+    expect(label).toBe('Custom map name');
+    expect(published('country-game.js')).toContain(
+      '<nav class="national-tools" aria-label="Office tools">',
+    );
+    expect(translate('zh')('Office tools')).toBe('操作台工具');
+  });
+
+  it('labels the language group on each translation and separates country and map names', () => {
+    expect(translations).toContain("control.setAttribute('role','group')");
+    expect(translations).toContain(
+      "control.setAttribute('aria-label',translate('Interface language'))",
+    );
+    expect(translate('zh')('Interface language')).toBe('界面语言');
+    expect(atlas).toContain('aria-label="${esc(country.name)} · 互动地图"');
+    expect(translate('en')('Sample · 互动地图')).toBe(
+      'Sample · Interactive map',
+    );
+  });
+
+  it('keeps partially visible keyboard presets and toolbar buttons in view without moving the drawer', () => {
+    const game = published('country-game.js');
+    const anchor =
+      "root.querySelector('.national-tools').append(sourceButton);";
+    const start = game.indexOf(anchor);
+    const end = game.indexOf(
+      "root.querySelector('.national-world-status strong')",
+      start,
+    );
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const scrollBy = vi.fn();
+    const listen = vi.fn();
+    runInNewContext(game.slice(start + anchor.length, end), {
+      root: { addEventListener: listen },
+      window: { innerHeight: 390, scrollBy },
+    });
+    const focus = listen.mock.calls.find(([event]) => event === 'focusin')?.[1];
+    expect(focus).toBeTypeOf('function');
+    const move = (button: string, top: number, bottom: number) =>
+      focus({
+        target: {
+          matches: (selector: string) => selector.split(', ').includes(button),
+          getBoundingClientRect: () => ({ top, bottom }),
+        },
+      });
+    move('.national-tokens button:focus-visible', 363.32, 403.32);
+    move('.national-tools button:focus-visible', -11.78, 32.22);
+    expect(scrollBy.mock.calls).toEqual([
+      [{ top: 20, behavior: 'instant' }],
+      [{ top: -18, behavior: 'instant' }],
+    ]);
+    scrollBy.mockClear();
+    move('.national-tokens button:focus-visible', 140, 180);
+    move('.national-tools button:focus-visible', 410, 454);
+    move('.national-tokens button', 363, 403);
+    move('.national-drawer button:focus-visible', -12, 32);
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
   it('shows the actual cumulative allocation on every finance preset', () => {
     const game = published('country-game.js');
     const tokens = game.slice(

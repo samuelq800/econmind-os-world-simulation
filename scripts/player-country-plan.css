@@ -78,6 +78,10 @@ body.country-map-home .country-game[data-home-map] {
     border-radius: 16px;
     overflow: hidden;
   }
+  /* The map fills its clipped parent, so its keyboard ring must sit inside. */
+  & .national-geographic-viewport:focus-visible {
+    outline-offset: -5px;
+  }
   & .national-play {
     grid-area: plan;
     max-width: none;
