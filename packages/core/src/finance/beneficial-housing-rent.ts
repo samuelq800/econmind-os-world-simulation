@@ -33,6 +33,8 @@ import {
   createOpeningSource,
   createOpeningSeed,
   rebuildV08LedgersFromLineage,
+  isValidatedOpeningSeed,
+  type RebuiltV08Ledgers,
   OPENING_SOURCE_SCHEMA_VERSION,
   type OpeningSeed,
   type FinancialOpeningLeg,
@@ -332,10 +334,25 @@ export function reclassifyBeneficialHousingSeed(
   seed: Readonly<OpeningSeed>;
   receipt: BeneficialHousingReclassificationReceipt;
 }> {
-  const before = rebuildV08LedgersFromLineage({
-    seed: input.seed,
-    sha256Hex: sha,
-  });
+  return reclassifyAgainstVerifiedParent(
+    input,
+    sha,
+    rebuildV08LedgersFromLineage({
+      seed: input.seed,
+      sha256Hex: sha,
+    }),
+  );
+}
+/** Internal only: one exact immutable parent replay can be reused inside a
+ * synchronous family verification. No caller-provided ledger is accepted. */
+function reclassifyAgainstVerifiedParent(
+  input: BeneficialHousingReclassificationInput,
+  sha: Sha256Hex,
+  before: Readonly<RebuiltV08Ledgers>,
+): Readonly<{
+  seed: Readonly<OpeningSeed>;
+  receipt: BeneficialHousingReclassificationReceipt;
+}> {
   countryId(input.countryId);
   legalEntityId(input.householdEntityId);
   openingSourceId(input.allocationId);
@@ -604,6 +621,105 @@ export function verifyBeneficialHousingReclassification(
   );
   equal(rebuilt.receipt, receipt, 'reclassification receipt differs');
   return rebuilt.receipt;
+}
+/** Independently verify every original against the same genuine retained
+ * parent. Each original still goes through the exact reclassification
+ * algorithm and its individual child ledger replay. Compare only the genuine
+ * generated supplemental source/batch against the composed child: its
+ * retained parent sources, batches, inventory, and replay binding are checked
+ * exactly once. No memoized cross-call proof or caller ledger is accepted. */
+export function verifyBeneficialHousingReclassificationFamily(
+  parent: Readonly<OpeningSeed>,
+  composed: Readonly<OpeningSeed>,
+  originals: readonly BeneficialHousingReclassificationReceipt[],
+  sha: Sha256Hex,
+): readonly BeneficialHousingReclassificationReceipt[] {
+  if (!isValidatedOpeningSeed(parent) || !isValidatedOpeningSeed(composed))
+    invalid('genuine family opening seeds required');
+  if (
+    composed.worldId !== parent.worldId ||
+    composed.seedId !== parent.seedId ||
+    composed.openingWorldVersion !== '0' ||
+    parent.openingWorldVersion !== '0'
+  )
+    invalid('exact family world and opening required');
+  equal(
+    composed.replayBinding,
+    parent.replayBinding,
+    'family replay binding differs',
+  );
+  equal(
+    composed.inventoryEntries,
+    parent.inventoryEntries,
+    'family inventory differs',
+  );
+  if (
+    !Array.isArray(originals) ||
+    originals.length < 1 ||
+    originals.length > 70 ||
+    new Set(originals.map((r) => r.countryId)).size !== originals.length
+  )
+    invalid('complete unique finite country family required');
+  const sources = new Map(composed.sources.map((x) => [x.sourceId, x])),
+    batches = new Map(composed.financialBatches.map((x) => [x.batchId, x])),
+    seenSources = new Set(parent.sources.map((x) => x.sourceId)),
+    seenBatches = new Set(parent.financialBatches.map((x) => x.batchId));
+  equal(
+    composed.sources.filter((x) => seenSources.has(x.sourceId)),
+    parent.sources,
+    'family retained parent sources differ',
+  );
+  equal(
+    composed.financialBatches.filter((x) => seenBatches.has(x.batchId)),
+    parent.financialBatches,
+    'family retained parent batches differ',
+  );
+  const before = rebuildV08LedgersFromLineage({ seed: parent, sha256Hex: sha });
+  const verified = originals.map((original) => {
+    if (original.parentSeedFingerprint !== parent.fingerprint)
+      invalid('exact family parent fingerprint required');
+    const rebuilt = reclassifyAgainstVerifiedParent(
+      {
+        seed: parent,
+        allocationId: original.allocationId,
+        policyRef: original.policyRef,
+        sourcePopulationRef: original.sourcePopulationRef,
+        countryId: original.countryId,
+        householdEntityId: original.householdEntityId,
+        parentAccountId: original.originalAccount.accountId,
+        regions: original.regions,
+        groups: original.groups,
+        pools: original.pools,
+        leases: original.leases,
+      },
+      sha,
+      before,
+    );
+    equal(rebuilt.receipt, original, 'reclassification receipt differs');
+    const sourceId = openingSourceId(rebuilt.receipt.supplementalSourceId),
+      batchId = financialOpeningBatchId(
+        rebuilt.receipt.reclassificationBatchId,
+      ),
+      source = rebuilt.seed.sources.find((x) => x.sourceId === sourceId),
+      batch = rebuilt.seed.financialBatches.find((x) => x.batchId === batchId);
+    if (
+      !source ||
+      !batch ||
+      !sources.has(sourceId) ||
+      !batches.has(batchId) ||
+      seenSources.has(sourceId) ||
+      seenBatches.has(batchId)
+    )
+      invalid('unique actual family source and batch required');
+    equal(source, sources.get(sourceId), 'family supplemental source differs');
+    equal(batch, batches.get(batchId), 'family reclassification batch differs');
+    seenSources.add(sourceId);
+    seenBatches.add(batchId);
+    return rebuilt.receipt;
+  });
+  if (seenSources.size !== sources.size || seenBatches.size !== batches.size)
+    invalid('complete family source and batch coverage required');
+  return Object.freeze(verified);
 }
 /** Current balances always come from actual Core ledger positions, never a
  * second beneficial balance table. Claims aggregate to the unchanged legal HH/bank mirror. */

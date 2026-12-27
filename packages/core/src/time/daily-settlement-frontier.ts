@@ -3,13 +3,13 @@
  * each supplied immutable receipt and own the atomic closure transaction.
  * This pure frontier prevents skipping a crossed day or renumbering Engines.
  */
-import { SimTime, isSimTime } from "../numeric/sim-time.js";
-import { SIMULATION_TICKS_PER_DAY } from "./simulation-clock.js";
+import { SimTime, isSimTime } from '../numeric/sim-time.js';
+import { SIMULATION_TICKS_PER_DAY } from './simulation-clock.js';
 import {
   ENGINE_STAGE_MAPPING_VERSION,
   SETTLEMENT_STAGE_ENTRIES,
   SETTLEMENT_STAGE_REGISTRY_VERSION,
-} from "./deterministic-order.js";
+} from './deterministic-order.js';
 
 const id = /^[A-Z][A-Z0-9_-]{0,255}$/u;
 const hash = /^[a-f0-9]{64}$/u;
@@ -47,16 +47,16 @@ export type DailySettlementFrontier = Readonly<
     predecessorFactSha256: string;
     phaseCount: number;
   } & (
-    | { state: "NO_CROSSED_BOUNDARY"; nextPhase: null }
+    | { state: 'NO_CROSSED_BOUNDARY'; nextPhase: null }
     | {
-        state: "NEXT_PHASE_REQUIRED";
+        state: 'NEXT_PHASE_REQUIRED';
         nextPhase: Readonly<{
           phase: number;
           stageId: string;
           constitutionSourceId: string;
         }>;
       }
-    | { state: "BOUNDARY_RECEIPT_CHAIN_COMPLETE_NOT_CLOSED"; nextPhase: null }
+    | { state: 'BOUNDARY_RECEIPT_CHAIN_COMPLETE_NOT_CLOSED'; nextPhase: null }
   )
 >;
 /** Deterministic next day. No economic simulation action is performed. */
@@ -72,10 +72,10 @@ export function deriveDailySettlementFrontier(
     !Array.isArray(input.currentBoundaryPhaseReceipts) ||
     input.currentBoundaryPhaseReceipts.length > SETTLEMENT_STAGE_ENTRIES.length
   )
-    throw Error("DAILY_SETTLEMENT_FRONTIER_EXACT_SCOPE_REQUIRED");
+    throw Error('DAILY_SETTLEMENT_FRONTIER_EXACT_SCOPE_REQUIRED');
   const closed = BigInt(input.closedThroughBoundaryIndex);
   const current = input.simTime.ticks / ticksPerDay;
-  if (closed > current) throw Error("DAILY_SETTLEMENT_CLOSED_FUTURE_BOUNDARY");
+  if (closed > current) throw Error('DAILY_SETTLEMENT_CLOSED_FUTURE_BOUNDARY');
   const boundary = closed + 1n,
     due = (boundary * ticksPerDay).toString();
   let predecessor = input.closedHeadFactSha256;
@@ -94,7 +94,7 @@ export function deriveDailySettlementFrontier(
       !hash.test(r.factSha256) ||
       seen.has(r.factSha256)
     )
-      throw Error("DAILY_SETTLEMENT_PHASE_RECEIPT_LINEAGE_INVALID");
+      throw Error('DAILY_SETTLEMENT_PHASE_RECEIPT_LINEAGE_INVALID');
     seen.add(r.factSha256);
     predecessor = r.factSha256;
   }
@@ -110,10 +110,10 @@ export function deriveDailySettlementFrontier(
   } as const;
   if (boundary > current) {
     if (input.currentBoundaryPhaseReceipts.length)
-      throw Error("DAILY_SETTLEMENT_RECEIPT_BEFORE_DUE");
+      throw Error('DAILY_SETTLEMENT_RECEIPT_BEFORE_DUE');
     return Object.freeze({
       ...base,
-      state: "NO_CROSSED_BOUNDARY",
+      state: 'NO_CROSSED_BOUNDARY',
       nextPhase: null,
     });
   }
@@ -122,12 +122,12 @@ export function deriveDailySettlementFrontier(
   if (!next)
     return Object.freeze({
       ...base,
-      state: "BOUNDARY_RECEIPT_CHAIN_COMPLETE_NOT_CLOSED",
+      state: 'BOUNDARY_RECEIPT_CHAIN_COMPLETE_NOT_CLOSED',
       nextPhase: null,
     });
   return Object.freeze({
     ...base,
-    state: "NEXT_PHASE_REQUIRED",
+    state: 'NEXT_PHASE_REQUIRED',
     nextPhase: Object.freeze({
       phase: next.phase,
       stageId: next.id,
@@ -141,7 +141,7 @@ export function nextDailySettlementBoundarySimTime(
   closedThroughBoundaryIndex: string,
 ): SimTime {
   if (!integer.test(closedThroughBoundaryIndex))
-    throw Error("DAILY_SETTLEMENT_BOUNDARY_INDEX_INVALID");
+    throw Error('DAILY_SETTLEMENT_BOUNDARY_INDEX_INVALID');
   return SimTime.fromTicks(
     ((BigInt(closedThroughBoundaryIndex) + 1n) * ticksPerDay).toString(),
   );

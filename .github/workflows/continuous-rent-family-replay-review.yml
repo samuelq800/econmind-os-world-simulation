@@ -1,0 +1,36 @@
+name: Continuous rent family exact replay optimization
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/continuous-rent-family-replay-review.yml
+      - packages/core/src/finance/beneficial-housing-rent.ts
+      - packages/core/src/index.ts
+      - apps/world-worker/src/persistence/postwar-beneficial-housing-rent-source.ts
+      - tests/world-core/beneficial-housing-rent.test.ts
+permissions:
+  contents: read
+jobs:
+  exact-family:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          pnpm --filter @econmind/core build
+          pnpm --filter @econmind/world-worker build
+          pnpm --filter @econmind/world-api build
+      - run: pnpm exec vitest run tests/world-core/beneficial-housing-rent.test.ts -t 'reuses the genuine parent|reclassifies exactly|enumerates exact earliest'
+      - run: pnpm exec vitest run tests/world-api/registered-node-beneficial-rent-loader.test.ts tests/world-core/postwar-beneficial-housing-rent-verified-preparation.test.ts
+      - run: pnpm exec vitest run tests/world-core/postwar-beneficial-housing-rent-runtime.test.ts -t 'refuses omitted/duplicate originals'
