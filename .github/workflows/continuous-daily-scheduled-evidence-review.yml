@@ -1,0 +1,42 @@
+name: Continuous daily scheduled evidence (review only)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/continuous-daily-scheduled-evidence-review.yml
+      - database/proposals/continuous-owner/continuous-daily-scheduled-evidence-review.sql
+      - tests/support/test-continuous-daily-scheduled-evidence-review.mjs
+      - tools/office-connection/postwar-schema-delta.mjs
+      - tests/world-core/postwar-schema-delta.test.ts
+permissions:
+  contents: read
+jobs:
+  exact-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node tests/support/test-continuous-daily-scheduled-evidence-review.mjs
+      - shell: bash
+        run: |
+          set -euo pipefail
+          container=econmind-daily-evidence-disposable
+          docker run --rm -d --name "$container" --network host -e POSTGRES_PASSWORD=disposable-daily-evidence-fixture -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 -c cluster_name=econmind_daily_evidence_fixture -c listen_addresses=127.0.0.1 -p 55501
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55501 -U postgres; then break; fi
+            sleep 1
+          done
+          ECONMIND_DAILY_EVIDENCE_PG17=1 node tests/support/test-continuous-daily-scheduled-evidence-review.mjs
+      - run: pnpm exec vitest run tests/world-core/postwar-schema-delta.test.ts

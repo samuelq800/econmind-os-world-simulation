@@ -1,24 +1,24 @@
 /** Exact source-only composition. Preserve existing WORK/WAGE rules, add the
  * committed Social day-zero intent. No trigger attachment or new grants. */
-import { createHash } from "node:crypto";
-const H = (x) => createHash("sha256").update(x).digest("hex");
+import { createHash } from 'node:crypto';
+const H = (x) => createHash('sha256').update(x).digest('hex');
 const one = (s, a, b) => {
   if (s.split(a).length !== 2)
-    throw Error("SOCIAL_DRAIN_EXACT_ANCHOR_REQUIRED");
+    throw Error('SOCIAL_DRAIN_EXACT_ANCHOR_REQUIRED');
   return s.replace(a, () => b);
 };
 export function renderSocialMatchDayZeroDrainReview(wage, capture) {
   if (
     H(wage) !==
-      "ffdc790176d2c264bbe8444c56c0141302cda43b82b76680f344337c77453187" ||
+      'ffdc790176d2c264bbe8444c56c0141302cda43b82b76680f344337c77453187' ||
     H(capture) !==
-      "9622e6be4c140c57eeae50f99d49c8b59dec324b2ba8de286f6c6032c762aaf1"
+      '9622e6be4c140c57eeae50f99d49c8b59dec324b2ba8de286f6c6032c762aaf1'
   )
-    throw Error("SOCIAL_DRAIN_EXACT_ORIGINAL_BYTES_REQUIRED");
+    throw Error('SOCIAL_DRAIN_EXACT_ORIGINAL_BYTES_REQUIRED');
   let reg = wage.match(
     /create or replace function world_v2\.register_next_continuous_industry_schedule\([\s\S]*?\nend \$fn\$;/iu,
   )?.[0];
-  if (!reg) throw Error("SOCIAL_DRAIN_EXACT_FUNCTION_REQUIRED");
+  if (!reg) throw Error('SOCIAL_DRAIN_EXACT_FUNCTION_REQUIRED');
   reg = one(
     reg,
     "when 'INDUSTRY_OPERATING_WAGE_DUE_V1' then private.continuous_industry_wage_due_source(p_world,event) is not null else false end",
@@ -68,12 +68,12 @@ REVOKE ALL ON FUNCTION world_v2.read_continuous_social_match_day_zero_due_source
   const sql =
     "BEGIN ISOLATION LEVEL READ COMMITTED;\nDO $review_only$ BEGIN RAISE EXCEPTION 'CONTINUOUS_SOCIAL_DAY_ZERO_DRAIN_REVIEW_ONLY_UNBOUND'; END $review_only$;\n" +
     src +
-    "\n" +
+    '\n' +
     reg +
-    "\n" +
+    '\n' +
     read +
-    "\nCOMMIT;";
+    '\nCOMMIT;';
   if (/\bGRANT\b|CREATE TRIGGER|ALTER ROLE/i.test(sql))
-    throw Error("SOCIAL_DRAIN_NO_GRANTS_OR_TRIGGER");
-  return { classification: "REVIEW_ONLY_NOT_EXECUTABLE", sql, sha256: H(sql) };
+    throw Error('SOCIAL_DRAIN_NO_GRANTS_OR_TRIGGER');
+  return { classification: 'REVIEW_ONLY_NOT_EXECUTABLE', sql, sha256: H(sql) };
 }
