@@ -7,6 +7,8 @@ on:
       - 'database/proposals/continuous-owner/**'
       - 'docs/reviews/preopen-recovery-20261224/continuous-compaction-foundation-review*.mjs'
       - 'database/proposals/season1-runtime-clock-*.sql'
+      - 'docs/reviews/preopen-recovery-20261224/continuous-successor-readback.sql'
+      - 'tests/support/continuous-successor-readback-pg17.sql'
       - 'apps/world-api/src/runtime.ts'
       - 'apps/world-api/src/runtime/registered-continuous-*.ts'
       - 'apps/world-api/src/runtime/registered-node-service.ts'
@@ -66,6 +68,10 @@ jobs:
               if docker exec "$container" pg_isready -h 127.0.0.1 -p 55483 -U postgres >/dev/null; then break; fi
               sleep 1
             done
+            if [[ "$fixture" == continuous-owner-pg17 ]]; then
+              sed '/^-- INSERT_READBACK_HERE/r docs/reviews/preopen-recovery-20261224/continuous-successor-readback.sql' tests/support/continuous-successor-readback-pg17.sql |
+                docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -p 55483 -d postgres
+            fi
             FIXTURE_PORT=55483 node "tests/support/${fixture}.mjs"
             docker stop "$container" >/dev/null
             trap - EXIT
