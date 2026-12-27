@@ -38,4 +38,54 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION world_v2.verify_rent_source_scope(text,text) FROM PUBLIC,anon,authenticated,service_role;
 ALTER FUNCTION world_v2.verify_rent_source_scope(text,text) OWNER TO world_v2_beneficial_rent_source_owner;
+
+-- Reader-side registration prerequisite only. The protected caller must
+-- independently bind the checkpoint, publisher, recovery and due adapter.
+-- Walk committed history from the ledger, not from a supplied lease list:
+-- otherwise a payment for a missing right can silently escape discovery.
+CREATE FUNCTION world_v2.verify_rent_replay_scope(
+ p_world text,p_admission text,p_tick bigint,p_version bigint,p_sequence bigint)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp
+SET econmind.beneficial_rent_world='' AS $fn$
+DECLARE payment record; original jsonb;
+BEGIN
+ IF current_user<>'world_v2_beneficial_rent_source_owner' OR p_tick IS NULL OR p_tick<0
+  OR world_v2.verify_rent_source_scope(p_world,p_admission) IS NOT TRUE THEN RETURN false; END IF;
+ -- H0 has no payments. Still require the real owner-side reader contract
+ -- and its separated ACL before an empty history can pass.
+ IF NOT EXISTS(SELECT FROM pg_proc p WHERE p.oid=to_regprocedure(
+    'world_v2.read_continuous_beneficial_rent_due_original(text,text,text,bigint,bigint,bigint)')
+   AND p.prokind='f' AND p.prosecdef AND NOT p.proretset AND p.prorettype='jsonb'::regtype
+   AND p.proowner='world_v2_beneficial_rent_source_owner'::regrole
+   AND has_function_privilege('world_v2_beneficial_rent_source_reader',p.oid,'EXECUTE')
+   AND NOT EXISTS(SELECT FROM unnest(ARRAY['anon','authenticated','service_role',
+     'world_v2_beneficial_rent_source_publisher']) client WHERE has_function_privilege(client,p.oid,'EXECUTE')))
+ THEN RETURN false; END IF;
+ -- The admission guard above holds the head FOR SHARE. Its function-local
+ -- RLS setting is restored on return, including on an empty payment history.
+ PERFORM set_config('econmind.beneficial_rent_world',p_world,true);
+ IF NOT EXISTS(SELECT FROM world_v2.world_head WHERE world_id=p_world
+   AND world_version=p_version AND event_sequence=p_sequence) THEN RETURN false; END IF;
+ -- A filtered or incomplete receipt/command join is not an empty history.
+ -- One COMMITTED transition advances the native head by exactly one.
+ IF (SELECT count(*) FROM world_v2.command_receipt r JOIN world_v2.command_submission c
+      USING(world_id,command_id,command_fingerprint)
+      WHERE r.world_id=p_world AND r.outcome='COMMITTED') IS DISTINCT FROM p_version
+ THEN RETURN false; END IF;
+ FOR payment IN
+  SELECT c.country_id,c.canonical_payload::jsonb->>'leaseId' AS lease_id,count(*) AS periods
+  FROM world_v2.command_submission c JOIN world_v2.command_receipt r USING(world_id,command_id)
+  WHERE c.world_id=p_world AND c.command_type='POSTWAR_BENEFICIAL_HOUSING_RENT_V1' AND r.outcome='COMMITTED'
+  GROUP BY 1,2 ORDER BY 1,2
+ LOOP
+  -- The existing owner checks the real locked lease, contiguous periods,
+  -- receipt, event and exact head. Any exception aborts registration.
+  original:=world_v2.read_continuous_beneficial_rent_due_original(
+   p_world,payment.country_id,payment.lease_id,p_tick,p_version,p_sequence);
+  IF original->>'periodIndex' IS DISTINCT FROM payment.periods::text THEN RETURN false; END IF;
+ END LOOP;
+ RETURN true;
+END $fn$;
+REVOKE ALL ON FUNCTION world_v2.verify_rent_replay_scope(text,text,bigint,bigint,bigint) FROM PUBLIC,anon,authenticated,service_role;
+ALTER FUNCTION world_v2.verify_rent_replay_scope(text,text,bigint,bigint,bigint) OWNER TO world_v2_beneficial_rent_source_owner;
 COMMIT;

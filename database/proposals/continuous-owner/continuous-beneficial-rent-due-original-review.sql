@@ -21,7 +21,7 @@ CREATE FUNCTION world_v2.read_continuous_beneficial_rent_due_original(
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
 DECLARE prev text;source world_v2.postwar_beneficial_rent_source; h record;l jsonb;v record;
  paid bigint:=0;due numeric;starts numeric;ends numeric;period numeric;
- ans jsonb;lease_count bigint;event_count bigint;previous_version bigint:=-1;
+ ans jsonb;lease_count bigint;event_count bigint;event_ok boolean;previous_sequence bigint:=0;next_sequence bigint;previous_version bigint:=-1;
 BEGIN
  prev:=current_setting('econmind.beneficial_rent_world',true);
  IF coalesce(p_world,'')!~'^[A-Z][A-Z0-9_-]{0,255}$' OR coalesce(p_country,'')!~'^COUNTRY_(0[1-9]|[1-6][0-9]|70)$'
@@ -60,18 +60,28 @@ BEGIN
  LOOP
   IF paid>=10000 THEN RAISE EXCEPTION 'CONTINUOUS_RENT_DUE_BOUNDED_HISTORY_REQUIRED';END IF;
   IF v.office_id IS NOT NULL OR v.command_fingerprint IS DISTINCT FROM v.receipt_fp
-   OR v.canonical_payload::jsonb->>'schemaVersion' IS DISTINCT FROM 'beneficial-housing-rent-command.v1'
-   OR v.canonical_payload::jsonb->>'genesisReceiptFingerprint' IS DISTINCT FROM source.receipt_fingerprint
-   OR v.canonical_payload::jsonb->>'periodIndex' IS DISTINCT FROM paid::text
+   OR v.canonical_payload::jsonb IS DISTINCT FROM jsonb_build_object(
+    'schemaVersion','beneficial-housing-rent-command.v1','genesisReceiptFingerprint',source.receipt_fingerprint,
+    'leaseId',p_lease,'periodIndex',paid::text)
    OR v.world_version_after<=previous_version OR v.world_version_after>p_version
    OR v.command_sim IS DISTINCT FROM v.receipt_sim OR v.receipt_sim>p_tick
    OR v.receipt_sim<starts+(paid+1)::numeric*period OR starts+(paid+1)::numeric*period>ends
    OR jsonb_typeof(v.event_ids) IS DISTINCT FROM 'array' OR jsonb_array_length(v.event_ids)<1
   THEN RAISE EXCEPTION 'CONTINUOUS_RENT_DUE_COMMITTED_PERIOD_LINEAGE_INVALID';END IF;
-  SELECT count(*) INTO event_count FROM world_v2.authoritative_event e WHERE e.world_id=p_world AND e.causation_command_id=v.command_id
-    AND e.world_version=v.world_version_after AND e.event_id IN(SELECT jsonb_array_elements_text(v.event_ids))
-    AND e.event_type='POSTWAR_BENEFICIAL_HOUSING_RENT_SETTLED_V1';
-  IF event_count<>jsonb_array_length(v.event_ids) THEN RAISE EXCEPTION 'CONTINUOUS_RENT_DUE_EVENT_LINEAGE_INVALID';END IF;
+  -- Core settles one event per command. Count the entire causal set first
+  -- so a second, unlisted event cannot disappear behind the receipt filter.
+  SELECT count(*),min(e.event_sequence),bool_and(
+    e.world_version=v.world_version_after AND e.sim_time=v.receipt_sim
+    AND e.event_sequence>previous_sequence AND e.event_sequence<=p_sequence
+    AND v.event_ids=jsonb_build_array(e.event_id)
+    AND e.event_type='POSTWAR_BENEFICIAL_HOUSING_RENT_SETTLED_V1'
+    AND e.canonical_payload::jsonb @> jsonb_build_object(
+      'schemaVersion','beneficial-housing-rent-event.v1',
+      'genesisReceiptFingerprint',source.receipt_fingerprint,'leaseId',p_lease,'periodIndex',paid::text))
+  INTO event_count,next_sequence,event_ok FROM world_v2.authoritative_event e
+  WHERE e.world_id=p_world AND e.causation_command_id=v.command_id;
+  IF event_count<>1 OR event_ok IS NOT TRUE THEN RAISE EXCEPTION 'CONTINUOUS_RENT_DUE_EVENT_LINEAGE_INVALID';END IF;
+  previous_sequence:=next_sequence;
   previous_version:=v.world_version_after;paid:=paid+1;
  END LOOP;
  due:=starts+(paid+1)::numeric*period;

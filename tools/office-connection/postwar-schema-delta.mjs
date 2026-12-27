@@ -89,6 +89,9 @@ const protectedContinuousClockPaths = new Set([
   'database/proposals/continuous-owner/registered-host-attestation.sql',
 ]);
 const protectedContinuousClockSourceSha256 = new Set([
+  // Rent registration replay and exact causal event checks. Retain previous pins.
+  '6f6d572b67133a0cfda2a0c6c3c6c76558f1bd7bddaa2f4a27722997c8cd946c',
+  'c5ae9b61b4d36f726bd89b49d964cf34f241e6ab651ff1d07e6aabe8567e43b3',
   // Protect the reviewed registration, Social and Rent candidates even
   // before installation, plus revised E01. Retain the previous E01 pin.
   'c2ad6c0a8b34dbca40725b05cae3990ad24977e274789f08a9e6a98b17ebea2a',
