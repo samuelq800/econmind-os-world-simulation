@@ -11,6 +11,39 @@ function invalid(): never {
     'BENEFICIAL_RENT_SOURCE:CONTINUOUS_SQL_CORE_DUE_ORIGINAL_MISMATCH',
   );
 }
+/** Per-discovery lookup only. Never reuse it across head or clock changes. */
+export function indexContinuousRentPeriods(
+  leases: readonly { readonly leaseId: string }[],
+  paid: readonly { readonly leaseId: string }[],
+  periods: readonly BeneficialHousingRentDuePeriod[],
+) {
+  const counts = new Map<string, number>();
+  for (const { leaseId } of leases) {
+    if (counts.has(leaseId)) invalid();
+    counts.set(leaseId, 0);
+  }
+  for (const { leaseId } of paid) {
+    const n = counts.get(leaseId);
+    if (n === undefined) invalid();
+    counts.set(leaseId, n + 1);
+  }
+  const due = new Map<string, BeneficialHousingRentDuePeriod>();
+  for (const period of periods) {
+    const n = counts.get(period.leaseId);
+    if (
+      n === undefined ||
+      period.periodIndex !== String(n) ||
+      due.has(period.leaseId)
+    )
+      invalid();
+    due.set(period.leaseId, period);
+  }
+  return (leaseId: string) => {
+    const n = counts.get(leaseId);
+    if (n === undefined) invalid();
+    return { due: due.get(leaseId), nextPeriodIndex: String(n) };
+  };
+}
 export function assertContinuousRentDueOriginal(
   input: Readonly<{
     worldId: string;
