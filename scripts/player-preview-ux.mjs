@@ -128,6 +128,7 @@ const copy = {
   '调整数值即可试算。本地方案无法发送指令。':
     'Adjust the amount to preview the result. Local plans cannot send orders.',
   试算依据: 'How this estimate works',
+  官方来源资料: 'Official source intel',
   GRAIN区域生产群: 'Grain production cluster',
   STEEL区域生产群: 'Steel production cluster',
   REFINED_FUEL区域生产群: 'Refined fuel production cluster',
