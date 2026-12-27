@@ -5,6 +5,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 // Keep the selected prototype byte-identical. These public display patches
 // touch only the static output; the exact preimages and patch spans are pinned.
 const inputSha256 = Object.freeze({
+  'countries/countries.css':
+    'bc1dceb1926d5ee2b809c1af481a6ac6c23a4f6cf1548efc99e8f320e4b10326',
   'countries/countries.js':
     '4a0c417b7938154d7439eff9fdd52afb9c8c5e09f92294eae316763856992685',
   'country-game.css':
@@ -24,11 +26,23 @@ const inputSha256 = Object.freeze({
 // Each hunk is [UTF-16 offset, selected text, display replacement].
 // Descending offsets keep the original spans stable while applying hunks.
 const replacements = {
+  'countries/countries.css': [
+    [
+      15552,
+      '',
+      '@media(max-width:360px){.atlas-country:after{background:linear-gradient(transparent,#021821f2)}}\n',
+    ],
+  ],
   'countries/countries.js': [
     [
       13877,
       "function fillAtlas(){const list=countries.filter(c=>(c.name.toLowerCase().includes(search.toLowerCase())||c.number.includes(search))&&(countryFilter==='all'||(countryFilter==='coast')===c.coastal));document.querySelector('#country-count').textContent=list.length+' / 70 国';document.querySelector('#atlas-grid').innerHTML=list.map(c=>`<a class=\"atlas-country ${c.id===country.id?'selected':''}\" href=\"${countryHref(c.number)}\"><img src=\"${asset(c.scene)}\" alt=\"\" loading=\"lazy\"><div><small>${c.number} / ${c.climate}</small><h3>${c.name}</h3><p>${c.facilities} 处设施 · ${c.resources} 处资源</p></div><span>↗</span></a>`).join('')||'<p class=\"empty-state\">没有匹配的国家。</p>'}\n",
       "function fillAtlas(){const list=countries.filter(c=>(c.name.toLowerCase().includes(search.toLowerCase())||c.number.includes(search))&&(countryFilter==='all'||(countryFilter==='coast')===c.coastal));document.querySelector('#country-count').textContent=list.length+' / 70 国';document.querySelector('#atlas-grid').innerHTML=list.map(c=>`<a class=\"atlas-country ${c.id===country.id?'selected':''}\" href=\"${countryHref(c.number)}\"><img src=\"${asset(c.scene)}\" alt=\"\" loading=\"lazy\"><div><small>${c.number} / ${c.climate}</small><h3>${c.name}</h3><p>${c.facilities} 处设施 · ${c.resources} 处资源</p></div><span>↗</span></a>`).join('')||'<p class=\"empty-state\">没有匹配的国家。</p>';\n // The single visible match should not wait behind offscreen atlas cards.\n if(search.trim()&&list.length===1){\n  const match=document.querySelector('#atlas-grid .atlas-country img');\n  if(match){match.loading='eager';match.fetchPriority='high';}\n }\n}\n",
+    ],
+    [
+      4306,
+      'aria-label="${esc(country.name)}互动地图"',
+      'aria-label="${esc(country.name)} · 互动地图"',
     ],
   ],
   'country-game.css': [
@@ -159,6 +173,11 @@ const replacements = {
     [28570, '>◷</button>', '>Decision record</button>'],
     [28472, '>▤</button>', '>All office actions</button>'],
     [
+      28349,
+      '<nav class="national-tools">',
+      '<nav class="national-tools" aria-label="Office tools">',
+    ],
+    [
       18195,
       '<p class="national-drawer-note"',
       '<p class="national-drawer-note" data-no-translate',
@@ -188,6 +207,21 @@ const replacements = {
   ],
   'i18n.js': [
     [
+      3809,
+      "control.querySelectorAll('button').forEach",
+      "control.setAttribute('aria-label',translate('Interface language'));control.querySelectorAll('button').forEach",
+    ],
+    [
+      3575,
+      "control.setAttribute('aria-label','Interface language');",
+      "control.setAttribute('role','group');",
+    ],
+    [
+      3440,
+      "let control=document.querySelector('#language-switch')",
+      "// The map owns its text and opts out of the generic translation pass.\n const mapTools=document.querySelector('.country-game nav.national-map-toolbar:not([aria-labelledby])');\n if(mapTools){\n  const previous=mapTools.getAttribute('aria-label'),label=translate('Map tools');\n  if(previous!==label&&[null,'Map tools',englishSource['Map tools']].includes(previous))mapTools.setAttribute('aria-label',label);\n }\n let control=document.querySelector('#language-switch')",
+    ],
+    [
       1505,
       " return output.replace(/(\\d[\\d,.]*)\\s*人次/g,'$1 visits').replace(/(\\d[\\d,.]*)\\s*人/g,'$1 people').replace(/(\\d[\\d,.]*)\\s*台/g,'$1 units').replace(/(\\d[\\d,.]*)\\s*点/g,'$1 points').replace(/(\\d[\\d,.]*)\\s*项/g,'$1 items').replace(/(\\d[\\d,.]*)\\s*日/g,'$1 days').replace(/(\\d[\\d,.]*)\\s*国/g,'$1 countries').replace(/(\\d[\\d,.]*)\\s*处设施/g,'$1 sites').replace(/(\\d[\\d,.]*)\\s*处资源/g,'$1 resources').replace(/\\s*\\/日/g,' / day').replace(/；/g,'; ').replace(/，/g,', ').replace(/。/g,'. ').replace(/、/g,', ');\n",
       " return output.replace(/(\\d[\\d,.]*)\\s*人次/g,'$1 visits').replace(/(\\d[\\d,.]*)\\s*人/g,'$1 people').replace(/(\\d[\\d,.]*)\\s*台/g,'$1 units').replace(/(\\d[\\d,.]*)\\s*点/g,'$1 points').replace(/(\\d[\\d,.]*)\\s*项/g,'$1 items').replace(/(\\d[\\d,.]*)\\s*日/g,'$1 days').replace(/(\\d[\\d,.]*)\\s*国/g,'$1 countries').replace(/\\s*\\/日/g,' / day').replace(/；/g,'; ').replace(/，/g,', ').replace(/。/g,'. ').replace(/、/g,', ');\n",
@@ -202,6 +236,9 @@ const replacements = {
 const copy = {
   '调整数值即可试算。本地方案无法发送指令。':
     'Adjust the amount to preview the result. Local plans cannot send orders.',
+  地图工具: 'Map tools',
+  操作台工具: 'Office tools',
+  界面语言: 'Interface language',
   试算依据: 'How this estimate works',
   官方来源资料: 'Official source intel',
   来源资料: 'Source intel',
