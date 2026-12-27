@@ -209,7 +209,7 @@ SET SESSION AUTHORIZATION postgres;
   );
   assert.equal(
     H(capturedSql),
-    '9622e6be4c140c57eeae50f99d49c8b59dec324b2ba8de286f6c6032c762aaf1',
+    'b1cd7144840de336bab519d545568fbf34d30a26a83fc84e37a835ff647b0cdb',
   );
   assert.equal(
     H(drainSql),
