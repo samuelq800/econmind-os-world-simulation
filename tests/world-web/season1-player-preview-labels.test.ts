@@ -158,6 +158,7 @@ describe('country planning desk', () => {
       'aria-live="polite" aria-atomic="true"',
     );
     expect(translate('zh')('How this estimate works')).toBe('试算依据');
+    expect(translate('zh')('Official source intel')).toBe('官方来源资料');
     expect(
       translate('zh')(
         'Adjust the amount to preview the result. Local plans cannot send orders.',

@@ -131,6 +131,9 @@ body.country-map-home .country-game[data-home-map] {
     font: 14px/1.45 system-ui;
     color: #daeee8;
   }
+  & .national-tokens {
+    grid-template-columns: repeat(auto-fill, minmax(max(40px, 10% - 5px), 1fr));
+  }
   & .national-tokens button {
     width: 40px;
     height: 40px;
