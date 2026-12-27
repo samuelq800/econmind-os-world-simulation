@@ -232,3 +232,83 @@ describe('country planning desk', () => {
     expect(published('country-game.css')).toContain('grid-area: plan');
   });
 });
+
+describe('source dossier display and recovery', () => {
+  const game = published('country-game.js');
+
+  it('localizes empty, unavailable and recovery labels without rewriting the source identifier', () => {
+    const zh = translate('zh');
+    const en = translate('en');
+    for (const [label, localized] of [
+      ['Source intel', '来源资料'],
+      ['No source row for this country.', '本国暂无来源记录。'],
+      [
+        'Source unavailable. No value substituted.',
+        '来源暂不可用，未使用替代值。',
+      ],
+      ['Retry read →', '重新读取 →'],
+      ['← All dossiers', '← 全部资料'],
+      ['Inspect all source fields', '查看全部来源字段'],
+      [
+        'stocks · Source units · Proposals unexecuted',
+        'stocks · 原始单位 · 提案未执行',
+      ],
+    ] as const) {
+      expect(zh(label)).toBe(localized);
+      expect(en(label)).toBe(label);
+    }
+    expect(game).toContain('Records: ${result.total}');
+    expect(zh('This country · Records: 0')).toBe('本国 · 记录数: 0');
+    expect(zh('Global source · Records: 1')).toBe('全球来源 · 记录数: 1');
+  });
+
+  it('restores the selected row and scroll only within the same open source drawer', () => {
+    const close = { focus: vi.fn() };
+    const row = { dataset: { slug: 'stocks' }, focus: vi.fn() };
+    const panel = {
+      hidden: true,
+      scrollTop: 0,
+      style: {},
+      dataset: {},
+      querySelector: () => close,
+      querySelectorAll: () => [row],
+    };
+    const { drawer, sourceList } = runInNewContext(
+      game.slice(
+        game.indexOf(' function drawer('),
+        game.indexOf(' function sourceRecord('),
+      ) + '\n({drawer,sourceList})',
+      {
+        document: { querySelector: () => panel },
+        window: {},
+        esc: String,
+        sourceRequest: 0,
+        sourceSession: { cancel: vi.fn() },
+        role: 'demo',
+        sourceOffice: {},
+        sourceCatalogue: [
+          { dataset: 'stocks', associations: { countryFields: ['country'] } },
+        ],
+        sourceSelected: 'stocks',
+        sourceReturn: null,
+        c: () => ({ name: 'Demo' }),
+      },
+    ) as {
+      drawer: (title: string, body: string) => void;
+      sourceList: () => void;
+    };
+    sourceList();
+    expect(close.focus).toHaveBeenCalledOnce();
+    panel.scrollTop = 640;
+    drawer('Source intel', 'Reading…');
+    drawer('Source intel', 'No source row for this country.');
+    sourceList();
+    expect(panel.scrollTop).toBe(640);
+    expect(row.focus).toHaveBeenCalledWith({ preventScroll: true });
+    drawer('Source intel', 'Details');
+    panel.hidden = true;
+    sourceList();
+    expect(panel.scrollTop).toBe(0);
+    expect(row.focus).toHaveBeenCalledOnce();
+  });
+});
