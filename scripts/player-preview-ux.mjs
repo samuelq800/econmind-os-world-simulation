@@ -40,6 +40,25 @@ const replacements = {
       "function fillAtlas(){const list=countries.filter(c=>(c.name.toLowerCase().includes(search.toLowerCase())||c.number.includes(search))&&(countryFilter==='all'||(countryFilter==='coast')===c.coastal));document.querySelector('#country-count').textContent=list.length+' / 70 国';document.querySelector('#atlas-grid').innerHTML=list.map(c=>`<a class=\"atlas-country ${c.id===country.id?'selected':''}\" href=\"${countryHref(c.number)}\"><img src=\"${asset(c.scene)}\" alt=\"\" loading=\"lazy\"><div><small>${c.number} / ${c.climate}</small><h3>${c.name}</h3><p>${c.facilities} 处设施 · ${c.resources} 处资源</p></div><span>↗</span></a>`).join('')||'<p class=\"empty-state\">没有匹配的国家。</p>';\n // The single visible match should not wait behind offscreen atlas cards.\n if(search.trim()&&list.length===1){\n  const match=document.querySelector('#atlas-grid .atlas-country img');\n  if(match){match.loading='eager';match.fetchPriority='high';}\n }\n}\n",
     ],
     [
+      6301,
+      'mountAtlasReturn();updateView();',
+      `mountAtlasReturn();
+ const dialog = document.querySelector('#atlas-dialog');
+ dialog.addEventListener('close', () => {
+  if (dialog.open || url.searchParams.get('view') !== 'atlas') return;
+  url.searchParams.delete('view');
+  // Numbered pages redirect home without the flag. Load the gallery shell so relative assets still resolve.
+  if (document.body.dataset.country) {
+   url.pathname = base.pathname;
+   if (!url.searchParams.has('country')) url.searchParams.set('country', country.number);
+   location.replace(url.href);
+   return;
+  }
+  history.replaceState(history.state, '', url);
+ });
+ updateView();`,
+    ],
+    [
       4306,
       'aria-label="${esc(country.name)}互动地图"',
       'aria-label="${esc(country.name)} · 互动地图"',
