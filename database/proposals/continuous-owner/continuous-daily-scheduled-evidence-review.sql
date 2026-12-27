@@ -47,6 +47,15 @@ BEGIN
  -- A link absent from the hot head is not itself proof of archival.
  IF row_security_active('private.season1_runtime_due_link') OR row_security_active('private.season1_runtime_due_fact')
  THEN RAISE EXCEPTION 'DAILY_EVIDENCE_DUE_VISIBILITY_REQUIRED';END IF;
+ -- Validate identity before the boundary filter. A changed hot time must
+ -- never suppress a due link by reusing its ID on the far side of the day.
+ IF EXISTS(
+  SELECT FROM jsonb_array_elements(events) e_hot(item)
+  JOIN private.season1_runtime_due_link d
+    ON d.world_id=p_world AND d.event_id=e_hot.item->>'scheduledEventId'
+  WHERE d.start_receipt_id IS DISTINCT FROM h->>'startReceiptId'
+     OR d.event_original IS DISTINCT FROM jsonb_set(e_hot.item,'{status}','"PENDING"'::jsonb,false)
+ ) THEN RAISE EXCEPTION 'DAILY_EVIDENCE_HOT_LINK_CONFLICT';END IF;
  FOR e,is_archived IN
   WITH hot AS (SELECT x FROM jsonb_array_elements(events)x),
   scope AS (
