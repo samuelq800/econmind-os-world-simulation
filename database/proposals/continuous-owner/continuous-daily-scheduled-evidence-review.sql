@@ -9,7 +9,7 @@ SET search_path=pg_catalog,pg_temp SET timezone='UTC' SET datestyle='ISO,YMD' AS
 DECLARE a jsonb;h jsonb;events jsonb;e jsonb;bound numeric;key text;clear boolean;
  l private.season1_runtime_due_link;f private.season1_runtime_due_fact;
  c world_v2.command_submission;q world_v2.command_queue;r world_v2.command_receipt;
- is_archived boolean; evidence jsonb[]:='{}';receipt_hash text;matches bigint;n integer:=0;late integer:=0;
+ is_archived boolean; evidence jsonb[]:='{}';receipt_hash text;matches bigint;causal_count bigint;n integer:=0;late integer:=0;
 BEGIN
  IF p_boundary IS NULL OR p_boundary<1 OR p_revision IS NULL OR p_revision<0
  OR coalesce(p_fact_sha,'')!~'^[a-f0-9]{64}$' THEN RAISE EXCEPTION 'DAILY_EVIDENCE_SCOPE_REQUIRED' USING errcode='22023';END IF;
@@ -104,9 +104,13 @@ BEGIN
   OR r.outcome<>'COMMITTED' OR r.sim_time>f.sim_time OR r.sim_time<(e->>'dueSimTime')::numeric
   OR receipt_hash<>f.receipt_sha256 OR jsonb_typeof(r.event_ids) IS DISTINCT FROM 'array' OR jsonb_array_length(r.event_ids)<1
   THEN RAISE EXCEPTION 'DAILY_EVIDENCE_RECEIPT_INVALID';END IF;
-  SELECT count(*) INTO matches FROM world_v2.authoritative_event x WHERE x.world_id=p_world
-   AND x.causation_command_id=l.command_id AND x.world_version=r.world_version_after AND x.event_id IN(SELECT jsonb_array_elements_text(r.event_ids));
-  IF matches<>jsonb_array_length(r.event_ids) THEN RAISE EXCEPTION 'DAILY_EVIDENCE_EVENT_LINEAGE_INVALID';END IF;
+  -- This is an exact causal event set, not just a subset of one version.
+  IF row_security_active('world_v2.authoritative_event') THEN RAISE EXCEPTION 'DAILY_EVIDENCE_EVENT_VISIBILITY_REQUIRED';END IF;
+  SELECT count(*),count(*) FILTER(WHERE x.world_version=r.world_version_after
+   AND x.event_id IN(SELECT jsonb_array_elements_text(r.event_ids))) INTO causal_count,matches
+   FROM world_v2.authoritative_event x WHERE x.world_id=p_world AND x.causation_command_id=l.command_id;
+  IF causal_count<>jsonb_array_length(r.event_ids) OR matches<>causal_count
+  THEN RAISE EXCEPTION 'DAILY_EVIDENCE_EVENT_LINEAGE_INVALID';END IF;
   -- Bind the original due fact fields, not merely a checksum supplied by caller.
   IF f.fact_original::jsonb IS DISTINCT FROM jsonb_build_array('season1-due-committed-v1',p_world,l.start_receipt_id,
      f.revision::text,f.predecessor_sha256,key,l.command_id,receipt_hash,to_char(f.observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),f.sim_time::text,f.scheduler_sha256)
