@@ -114,9 +114,42 @@ INSERT INTO private.fixture_clock VALUES ('WORLD_FIXTURE','{"startReceiptId":"ST
     )[0].n.toString(),
     '0',
   );
-  await db.exec(
-    'CREATE TRIGGER social_capture_fixture AFTER INSERT ON world_v2.command_receipt FOR EACH ROW EXECUTE FUNCTION private.capture_continuous_social_match_day_zero()',
+  // The real installer must refuse the missing full-season verifier. No
+  // authorizing stub is installed, even in this disposable fixture.
+  const attachment = readFileSync(
+    'docs/reviews/preopen-recovery-20261224/social-capture-attachment-review.sql',
+    'utf8',
   );
+  await db.exec(attachment);
+  await assert.rejects(
+    db.query(
+      'select pg_temp.attach_social_day_zero_capture($1,$2,NULL,NULL,NULL)',
+      [world, 'REG'],
+    ),
+    /FULL_SEASON_SOCIAL_OWNER_REQUIRED/,
+  );
+  const installed = async () =>
+    rows(`select tgname, tgtype, tgenabled, tgnargs, tgqual is null as unconditional
+      from pg_trigger where tgrelid='world_v2.command_receipt'::regclass
+      and tgfoid='private.capture_continuous_social_match_day_zero()'::regprocedure`);
+  assert.deepEqual(await installed(), []);
+  // Exercise only the exact DDL in the existing disposable capture test.
+  const statements = attachment.match(/CREATE TRIGGER[^;]+;/gu);
+  assert.equal(statements?.length, 1);
+  await db.exec('BEGIN');
+  await db.exec(statements[0]);
+  assert.deepEqual(await installed(), [
+    {
+      tgname: 'capture_continuous_social_match_day_zero',
+      tgtype: 5,
+      tgenabled: 'O',
+      tgnargs: 0,
+      unconditional: true,
+    },
+  ]);
+  await db.exec('ROLLBACK');
+  assert.deepEqual(await installed(), []);
+  await db.exec(statements[0]);
   async function plan(id, patch = {}, eventPatch = {}) {
     const terms = {
       schemaVersion: 'social-employment-service-plan-v1',

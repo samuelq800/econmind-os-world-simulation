@@ -4,6 +4,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'database/proposals/continuous-owner/social-match-day-zero-capture-review.sql'
+      - 'docs/reviews/preopen-recovery-20261224/social-capture-attachment-review.sql'
       - 'tests/support/test-social-match-day-zero-capture-review.mjs'
       - '.github/workflows/continuous-social-day-zero-capture-review.yml'
       - 'tools/office-connection/postwar-schema-delta.mjs'
