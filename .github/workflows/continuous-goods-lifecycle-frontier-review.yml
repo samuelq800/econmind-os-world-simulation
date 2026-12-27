@@ -6,6 +6,8 @@ on:
       - .github/workflows/continuous-goods-lifecycle-frontier-review.yml
       - database/proposals/postwar-narrow-trade-automatic-source.sql
       - database/proposals/postwar-narrow-trade-paged-source.sql
+      - database/proposals/postwar-complete-opening-inventory-read-repair.sql
+      - tests/world-core/postwar-complete-opening-inventory-repair.test.ts
       - tests/world-core/postwar-narrow-trade-automatic-candidate.test.ts
       - tests/world-core/postwar-narrow-trade-paged-source.test.ts
       - packages/core/src/commands/finance-budget-native.ts
@@ -33,3 +35,4 @@ jobs:
           pnpm --filter @econmind/core build
           pnpm --filter @econmind/world-worker build
       - run: pnpm exec vitest run tests/world-core/postwar-narrow-trade-mixed-replay.test.ts tests/world-core/postwar-narrow-trade-automatic-candidate.test.ts tests/world-core/postwar-narrow-trade-paged-source.test.ts
+      - run: pnpm exec vitest run tests/world-core/postwar-complete-opening-inventory-repair.test.ts
