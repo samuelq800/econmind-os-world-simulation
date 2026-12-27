@@ -256,6 +256,88 @@ SET SESSION AUTHORIZATION postgres;
     [world],
   );
   await db.exec('SET SESSION AUTHORIZATION supabase_admin');
+  // Exercise only the source boundary inside a disposable transaction.
+  const sourceSql = readFileSync(
+    'database/proposals/continuous-owner/social-day-zero-source-scope-review.sql',
+    'utf8',
+  );
+  const rawPins = readFileSync(
+    'config/postwar-genesis/social-match-day-zero-chunked-pins.v1.json',
+    'utf8',
+  );
+  assert.equal(
+    H(rawPins),
+    '41f582e6056a795d2067015956889a30003ff8416b6a57a1fd6d8a39a1820060',
+  );
+  const pins = JSON.parse(rawPins);
+  await assert.rejects(db.exec(sourceSql), /SOCIAL_SCOPE_REVIEW_ONLY_UNBOUND/);
+  await db.exec('ROLLBACK');
+  await db.exec('BEGIN ISOLATION LEVEL REPEATABLE READ');
+  await db.exec(`
+    ALTER TABLE world_v2.social_operating_source_registration ADD COLUMN source_id text, ADD COLUMN source_payload_hash text, ADD COLUMN issuer_role name, ADD COLUMN revision bigint;
+    CREATE FUNCTION world_v2.finance_social_exact_chunked_opening_sha(text,text) RETURNS text LANGUAGE sql AS $$select '${pins.canonicalSeedSha256}'::text$$;
+    CREATE FUNCTION world_v2.fixture_scope(text,text) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER AS $$begin return world_v2.verify_social_day_zero_source_scope($1,$2); end$$;
+    ALTER FUNCTION world_v2.fixture_scope(text,text) OWNER TO ${own};
+    GRANT USAGE ON SCHEMA world_v2 TO fixture_worker;
+  `);
+  await db.exec(
+    sourceSql.slice(
+      sourceSql.indexOf('CREATE FUNCTION'),
+      sourceSql.lastIndexOf('COMMIT;'),
+    ),
+  );
+  await db.query(
+    'INSERT INTO world_v2.runtime_opening_admission VALUES($1,$2,$3,$4)',
+    [world, pins.seedFingerprint, admission, pins.seedId],
+  );
+  await db.query(
+    `INSERT INTO world_v2.social_operating_source_registration
+    SELECT $1,c,'SOCIAL_REG_'||upper(encode(sha256(convert_to(jsonb_build_array($1::text,c,$2::text,$3::text)::text,'UTF8')),'hex')),$2,$4,$3,$5,'world_v2_social_source_publisher',1
+    FROM unnest($6::text[]) c`,
+    [
+      world,
+      pins.seedFingerprint,
+      pins.operatingSourceId,
+      admission,
+      pins.operatingSourcePayloadHash,
+      pins.countries.map((x) => x.countryId),
+    ],
+  );
+  const checkScope = async (expected) => {
+    await db.exec(
+      "SET SESSION AUTHORIZATION fixture_worker; SET econmind.social_custody_world='PRIOR'; SET econmind.revocation_fence_world='FENCE'",
+    );
+    assert.equal(
+      (
+        await rows('select world_v2.fixture_scope($1,$2) ok', [
+          world,
+          admission,
+        ])
+      )[0].ok,
+      expected,
+    );
+    assert.deepEqual(await scope(), { s: 'PRIOR', f: 'FENCE' });
+    await db.exec('SET SESSION AUTHORIZATION supabase_admin');
+  };
+  await checkScope(false);
+  await db.exec(`INSERT INTO world_v2.social_operating_match_publisher
+    SELECT world_id,country_id,'SOCIAL_MATCH_GRANT_'||upper(h),registration_ref,admission_ref,issuer_role,'ACTOR_SOCIAL_MATCH_'||upper(h),
+    (substr(h,1,8)||'-'||substr(h,9,4)||'-4'||substr(h,14,3)||'-a'||substr(h,18,3)||'-'||substr(h,21,12))::uuid,'SOCIAL_JOB_MATCH_RULE_V1',0,1,1
+    FROM (SELECT *,encode(sha256(convert_to(jsonb_build_array(world_id,country_id,registration_ref,'SOCIAL_JOB_MATCH_RULE_V1')::text,'UTF8')),'hex') h FROM world_v2.social_operating_source_registration) x`);
+  await checkScope(true);
+  for (const change of [
+    "DELETE FROM world_v2.social_operating_match_publisher WHERE country_id='COUNTRY_70'",
+    "UPDATE world_v2.social_operating_match_publisher SET actor_id='OTHER' WHERE country_id='COUNTRY_02'",
+    "UPDATE world_v2.social_operating_source_registration SET source_payload_hash='OTHER' WHERE country_id='COUNTRY_04'",
+    'INSERT INTO world_v2.social_operating_source_revocation SELECT registration_ref FROM world_v2.social_operating_source_registration LIMIT 1',
+    'INSERT INTO world_v2.social_operating_match_publisher_revocation SELECT grant_ref FROM world_v2.social_operating_match_publisher LIMIT 1',
+  ]) {
+    await db.exec('SAVEPOINT changed');
+    await db.exec(change);
+    await checkScope(false);
+    await db.exec('ROLLBACK TO changed');
+  }
+  await db.exec('ROLLBACK');
   await db.query(
     'INSERT INTO world_v2.runtime_opening_admission VALUES($1,$2,$3,$4)',
     [world, fprint, admission, seed],
