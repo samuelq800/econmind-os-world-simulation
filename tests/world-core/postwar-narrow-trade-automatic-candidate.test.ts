@@ -60,6 +60,7 @@ async function queue(
   f: Awaited<ReturnType<typeof createPostwarNarrowTradeGoodsFixture>>,
   c: C.CanonicalCommand,
   available = 0,
+  claimedAt: string = f.c.at,
 ) {
   await f.reset();
   await f.db.query(
@@ -89,7 +90,7 @@ async function queue(
   );
   await f.db.query(
     `update world_v2.command_queue set queue_state='CLAIMED',claimed_by=$3,claimed_at_real=$4::timestamptz,claim_fencing_token=1,attempt_count=1 where world_id=$1 and command_id=$2`,
-    [f.world, c.commandId, f.holder, f.c.at],
+    [f.world, c.commandId, f.holder, claimedAt],
   );
   await f.db.exec('set session authorization ' + f.readerRole);
 }
@@ -244,6 +245,21 @@ describe('fixed automatic Goods candidates and same-transaction source cutoff', 
           }),
         ),
       ).rejects.toThrow('inventory differs from actual source');
+      await f.reset();
+      const laterClaim = lifecycle(f, 'DELIVER', '1', '_LATER_CLAIM');
+      await queue(
+        f,
+        laterClaim,
+        0,
+        new Date(Date.parse(f.c.at) + 1).toISOString(),
+      );
+      await expect(
+        auto.deliveryCandidateFactory.prepare({
+          command: laterClaim,
+          commitAuthorization: null,
+          observedAtReal: f.c.at,
+        }),
+      ).rejects.toThrow('ACTIVE_UNFINISHED_CLAIM_REQUIRED');
       await f.reset();
       const notDue = lifecycle(f, 'SHIP', '1', '_NOT_DUE');
       await queue(f, notDue, 1);
