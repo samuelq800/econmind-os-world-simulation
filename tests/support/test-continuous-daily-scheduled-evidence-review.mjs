@@ -219,6 +219,20 @@ try {
       checkpointFactSha256: factSha256,
     });
     assert.deepEqual(await read(revision, factSha256), after);
+    // Present a conflicting hot checkpoint in this disposable transaction.
+    // An ID match alone cannot move a committed due link past the boundary.
+    await db.exec(`SAVEPOINT shifted;
+      ALTER FUNCTION private.season1_runtime_clock_current(text) RENAME TO fixture_unshifted;
+      CREATE FUNCTION private.season1_runtime_clock_current(text) RETURNS jsonb LANGUAGE sql AS $$
+       SELECT jsonb_set(h,'{schedulerBytes}',to_jsonb(jsonb_set((h->>'schedulerBytes')::jsonb,
+         '{scheduledEvents,0,dueSimTime}','"86400001"')::text))
+       FROM private.fixture_unshifted($1) h
+      $$;`);
+    await assert.rejects(
+      read(revision, factSha256),
+      /DAILY_EVIDENCE_HOT_LINK_CONFLICT/,
+    );
+    await db.exec('ROLLBACK TO shifted');
     assert.equal(
       (await row('select count(*)::int n from world_v2.command_receipt')).n,
       65,

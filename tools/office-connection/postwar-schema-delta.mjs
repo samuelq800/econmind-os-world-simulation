@@ -62,6 +62,9 @@ const chunkedProtectedSourceSha256 = new Set([
 // never appear in the ordinary, explicitly non-Clock schema packaging path,
 // including when the exact approved source bytes are mislabeled or moved.
 const protectedContinuousClockPaths = new Set([
+  'database/proposals/continuous-owner/register-domain-families-review.sql',
+  'database/proposals/continuous-owner/social-day-zero-source-scope-review.sql',
+  'database/proposals/continuous-owner/rent-source-scope-review.sql',
   'database/proposals/season1-runtime-clock-start.sql',
   'database/proposals/season1-runtime-clock-continuous.sql',
   'database/proposals/continuous-owner/industry-due-publication-link.sql',
@@ -86,6 +89,12 @@ const protectedContinuousClockPaths = new Set([
   'database/proposals/continuous-owner/registered-host-attestation.sql',
 ]);
 const protectedContinuousClockSourceSha256 = new Set([
+  // Protect the reviewed registration, Social and Rent candidates even
+  // before installation, plus revised E01. Retain the previous E01 pin.
+  'c2ad6c0a8b34dbca40725b05cae3990ad24977e274789f08a9e6a98b17ebea2a',
+  'acfceccf817e147078ad1e25fdf334ac408bc83bcab12f60780918ebaffea053',
+  '1aed3789f01b5b314d00e7c2cf420f332f0af95709e072710f798fed2c3606ec',
+  'b2dccabfa156fcda458d598e7f1a32142b3f79c94c38e7132f45008bbf108f41',
   '1805249e6a3abe0aa06849d2a5e02e3d121b890c4eeb3fc6d74eeac1003ac477',
   'a7824c5932ba3001e7bb6b4682c628a943be273bcc8e74961a97d4a6c73279f6',
   '2615bcd40c8435a8c4b03eb4a61ff58a5a925efca4da70b1bcfa5b1611034cd7',
