@@ -15,7 +15,11 @@ export const brandRecordSha256 =
 export const countryRecordSha256 =
   '356cf7aabd1e5cd47bfbc60b6b0457c4edbda1c03e0b2f18807841b35b2c0855';
 const deltaRecordPath =
+  'docs/reports/WORLD_ATLAS_DRAWER_EXIT/BRAND_SOURCE_DELTA.json';
+const zoomSearchDeltaRecordPath =
   'docs/reports/WORLD_ATLAS_ZOOM_SEARCH/BRAND_SOURCE_DELTA.json';
+const zoomSearchDeltaRecordSha256 =
+  '6ed878e242c5f62269a7e6d500be4bf9b6c35f9f52021c1b56c9004af08b207b';
 const keyboardFocusDeltaRecordPath =
   'docs/reports/WORLD_ATLAS_KEYBOARD_FOCUS/BRAND_SOURCE_DELTA.json';
 const keyboardFocusDeltaRecordSha256 =
@@ -49,7 +53,7 @@ const previousDeltaRecordSha256 =
 const countryHomeDeltaRecordSha256 =
   '0a29ae18ed2212c5ee426791feb1b21637db499417255030c4639255cebaf959';
 export const brandSourceDeltaSha256 =
-  '6ed878e242c5f62269a7e6d500be4bf9b6c35f9f52021c1b56c9004af08b207b';
+  '67338be78ce144ef8c52be476942e00b8fe7172e21dba1d448490e1c3d6a827b';
 const sourceDeltaProofs = new WeakMap();
 export const sha256 = (bytes) =>
   createHash('sha256').update(bytes).digest('hex');
@@ -90,7 +94,7 @@ export function verifyBrandSourceDelta(bytes) {
     delta.schemaVersion !== 'BRAND_REVIEWED_SOURCE_DELTA_V1' ||
     delta.historicalRecordPins[recordPath] !== brandRecordSha256 ||
     delta.historicalRecordPins[countryRecordPath] !== countryRecordSha256 ||
-    delta.previousDeltaRecordSha256 !== keyboardFocusDeltaRecordSha256 ||
+    delta.previousDeltaRecordSha256 !== zoomSearchDeltaRecordSha256 ||
     JSON.stringify(delta.rows.map((r) => [r.sourceRecord, r.path])) !==
       JSON.stringify(expected)
   )
@@ -189,6 +193,11 @@ export async function publishBrandShell(root = repositoryRoot) {
     keyboardFocusDeltaRecordSha256
   )
     throw new Error('BRAND_KEYBOARD_FOCUS_SOURCE_DELTA_HASH_MISMATCH');
+  if (
+    sha256(await readFile(path.join(root, zoomSearchDeltaRecordPath))) !==
+    zoomSearchDeltaRecordSha256
+  )
+    throw new Error('BRAND_ZOOM_SEARCH_SOURCE_DELTA_HASH_MISMATCH');
   const deltaProof = verifyBrandSourceDelta(
     await readFile(path.join(root, deltaRecordPath)),
   );
@@ -225,7 +234,7 @@ export async function publishBrandShell(root = repositoryRoot) {
     sourceRecordSha256: brandRecordSha256,
     countryContextRecordSha256: countryRecordSha256,
     sourceDeltaRecordSha256: brandSourceDeltaSha256,
-    previousSourceDeltaRecordSha256: keyboardFocusDeltaRecordSha256,
+    previousSourceDeltaRecordSha256: zoomSearchDeltaRecordSha256,
     sourceCommit: record.sourceCommit,
     worldBaseCommit: record.worldBaseCommit,
     phase: 'before existing official-source-read configuration',

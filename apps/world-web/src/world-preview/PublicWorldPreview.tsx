@@ -282,6 +282,7 @@ export function PublicWorldPreview() {
         {drawer && (
           <button
             className="preview-drawer-backdrop"
+            tabIndex={-1}
             aria-label={text.filtersClose}
             onClick={dismiss}
           />
@@ -291,6 +292,18 @@ export function PublicWorldPreview() {
           onFocus={drawer ? revealDrawerFocus : undefined}
           className="preview-sidebar"
           data-open={drawer}
+          onBlur={(event) => {
+            const next = event.relatedTarget;
+            // Let the backdrop click restore focus itself. Tab should keep its destination.
+            if (
+              drawer &&
+              next instanceof Element &&
+              !event.currentTarget.contains(next) &&
+              !next.matches('.preview-drawer-backdrop')
+            ) {
+              setDrawer(false);
+            }
+          }}
           aria-label={text.explore}
         >
           <div className="preview-sidebar-heading">

@@ -126,6 +126,22 @@ describe('public World preview deployment', () => {
     );
   });
 
+  it('keeps Tab and Shift+Tab out of the covered map when leaving the drawer', () => {
+    const preview = readFileSync(
+      'apps/world-web/src/world-preview/PublicWorldPreview.tsx',
+      'utf8',
+    );
+    const drawer = preview.slice(
+      preview.indexOf('className="preview-drawer-backdrop"'),
+      preview.indexOf('className="preview-sidebar-heading"'),
+    );
+    expect(drawer).toMatch(/tabIndex=\{-1\}[\s\S]*onClick=\{dismiss\}/);
+    expect(drawer).toContain('onBlur=');
+    expect(drawer).toContain('!event.currentTarget.contains(next)');
+    expect(drawer).toContain("!next.matches('.preview-drawer-backdrop')");
+    expect(drawer).toContain('setDrawer(false)');
+  });
+
   it('resets country details and brings off-screen map controls back into view', () => {
     const preview = readFileSync(
       'apps/world-web/src/world-preview/PublicWorldPreview.tsx',

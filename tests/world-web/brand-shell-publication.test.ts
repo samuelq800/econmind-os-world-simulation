@@ -22,6 +22,8 @@ const record = verifyBrandRecord(recordBytes);
 const countryRecordPath = 'docs/reports/country-context-20261010/SOURCE.json';
 const countryRecord = JSON.parse(await readFile(countryRecordPath, 'utf8'));
 const deltaRecordPath =
+  'docs/reports/WORLD_ATLAS_DRAWER_EXIT/BRAND_SOURCE_DELTA.json';
+const zoomSearchDeltaRecordPath =
   'docs/reports/WORLD_ATLAS_ZOOM_SEARCH/BRAND_SOURCE_DELTA.json';
 const keyboardFocusDeltaRecordPath =
   'docs/reports/WORLD_ATLAS_KEYBOARD_FOCUS/BRAND_SOURCE_DELTA.json';
@@ -57,6 +59,7 @@ async function fixture() {
   await copy(recordPath);
   await copy(countryRecordPath);
   await copy(deltaRecordPath);
+  await copy(zoomSearchDeltaRecordPath);
   await copy(keyboardFocusDeltaRecordPath);
   await copy(countryLayoutDeltaRecordPath);
   await copy(sceneLoadingDeltaRecordPath);
@@ -129,9 +132,21 @@ describe('pinned public brand shell derivation', () => {
     expect(sha256(countryLayoutBytes)).toBe(
       keyboardFocusDelta.previousDeltaRecordSha256,
     );
-    expect(sha256(keyboardFocusBytes)).toBe(delta.previousDeltaRecordSha256);
+    const zoomSearchBytes = await readFile(zoomSearchDeltaRecordPath);
+    const zoomSearchDelta = JSON.parse(zoomSearchBytes.toString('utf8'));
+    expect(sha256(keyboardFocusBytes)).toBe(
+      zoomSearchDelta.previousDeltaRecordSha256,
+    );
+    expect(sha256(zoomSearchBytes)).toBe(delta.previousDeltaRecordSha256);
     expect(
       delta.rows
+        .filter(
+          (row, i) => row.after.sha256 !== zoomSearchDelta.rows[i].after.sha256,
+        )
+        .map((row) => row.path),
+    ).toEqual(['apps/world-web/src/world-preview/PublicWorldPreview.tsx']);
+    expect(
+      zoomSearchDelta.rows
         .filter(
           (row, i) =>
             row.after.sha256 !== keyboardFocusDelta.rows[i].after.sha256,
@@ -180,6 +195,9 @@ describe('pinned public brand shell derivation', () => {
       originalPins(countryHomeDelta.rows),
     );
     expect(originalPins(keyboardFocusDelta.rows)).toEqual(
+      originalPins(countryHomeDelta.rows),
+    );
+    expect(originalPins(zoomSearchDelta.rows)).toEqual(
       originalPins(countryHomeDelta.rows),
     );
     expect(originalPins(delta.rows)).toEqual(
@@ -294,7 +312,7 @@ describe('pinned public brand shell derivation', () => {
     expect(evidence.sourceCommit).toBe(record.sourceCommit);
     expect(evidence.sourceDeltaRecordSha256).toBe(brandSourceDeltaSha256);
     expect(evidence.previousSourceDeltaRecordSha256).toBe(
-      sha256(await readFile(keyboardFocusDeltaRecordPath)),
+      sha256(await readFile(zoomSearchDeltaRecordPath)),
     );
     expect(evidence.entry.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect(evidence.pages).toHaveLength(record.immutablePageInputs.length);
