@@ -196,6 +196,46 @@ describe('Rhea player preview display labels', () => {
 });
 
 describe('country planning desk', () => {
+  it('keeps partially visible keyboard presets and toolbar buttons in view without moving the drawer', () => {
+    const game = published('country-game.js');
+    const anchor =
+      "root.querySelector('.national-tools').append(sourceButton);";
+    const start = game.indexOf(anchor);
+    const end = game.indexOf(
+      "root.querySelector('.national-world-status strong')",
+      start,
+    );
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const scrollBy = vi.fn();
+    const listen = vi.fn();
+    runInNewContext(game.slice(start + anchor.length, end), {
+      root: { addEventListener: listen },
+      window: { innerHeight: 390, scrollBy },
+    });
+    const focus = listen.mock.calls.find(([event]) => event === 'focusin')?.[1];
+    expect(focus).toBeTypeOf('function');
+    const move = (button: string, top: number, bottom: number) =>
+      focus({
+        target: {
+          matches: (selector: string) => selector.split(', ').includes(button),
+          getBoundingClientRect: () => ({ top, bottom }),
+        },
+      });
+    move('.national-tokens button:focus-visible', 363.32, 403.32);
+    move('.national-tools button:focus-visible', -11.78, 32.22);
+    expect(scrollBy.mock.calls).toEqual([
+      [{ top: 20, behavior: 'instant' }],
+      [{ top: -18, behavior: 'instant' }],
+    ]);
+    scrollBy.mockClear();
+    move('.national-tokens button:focus-visible', 140, 180);
+    move('.national-tools button:focus-visible', 410, 454);
+    move('.national-tokens button', 363, 403);
+    move('.national-drawer button:focus-visible', -12, 32);
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
   it('shows the actual cumulative allocation on every finance preset', () => {
     const game = published('country-game.js');
     const tokens = game.slice(
