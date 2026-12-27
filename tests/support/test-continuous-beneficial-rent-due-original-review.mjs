@@ -146,6 +146,75 @@ try {
   await db.exec('ROLLBACK');
   await db.exec(sql.replace(sentinel, ''));
   await db.exec('SET SESSION AUTHORIZATION supabase_admin');
+  const verifier = readFileSync(
+    'database/proposals/continuous-owner/rent-source-scope-review.sql',
+    'utf8',
+  );
+  const compact = readFileSync(
+    'database/proposals/beneficial-rent-chunked-opening/beneficial-rent-compact-scope.sql',
+    'utf8',
+  );
+  const bundle = compact.match(/m\.bundle_sha256='([a-f0-9]{64})'/u)[1];
+  await assert.rejects(db.exec(verifier), /RENT_SCOPE_REVIEW_ONLY_UNBOUND/);
+  await db.exec('ROLLBACK');
+  // Disposable source-only transaction. The existing role, RLS, header and
+  // canonicalizer are real. The compact admission response is fixture-only.
+  await db.exec('BEGIN');
+  await db.exec(
+    compact.slice(
+      compact.indexOf(
+        'CREATE FUNCTION world_v2.beneficial_rent_compact_canonical_json',
+      ),
+      compact.indexOf(
+        'CREATE FUNCTION world_v2.assert_beneficial_rent_compact_scope_original',
+      ),
+    ),
+  );
+  await db.exec(
+    verifier.slice(
+      verifier.indexOf('CREATE FUNCTION'),
+      verifier.lastIndexOf('COMMIT;'),
+    ),
+  );
+  await db.exec(`
+   DELETE FROM world_v2.postwar_beneficial_rent_source;
+   CREATE FUNCTION world_v2.fixture_verify_rent(text,text) RETURNS boolean LANGUAGE sql SECURITY DEFINER AS $$SELECT world_v2.verify_rent_source_scope($1,$2)$$;
+   ALTER FUNCTION world_v2.fixture_verify_rent(text,text) OWNER TO ${owner};
+   INSERT INTO world_v2.postwar_beneficial_rent_source
+   SELECT '${world}',c,'BENEFICIAL_RENT_'||upper(encode(sha256(convert_to(jsonb_build_array('${world}',c,'SEED_FP','${bundle}')::text,'UTF8')),'hex')),
+    'SEED','SEED_FP','PARENT','ADMISSION','SEED_SHA','${bundle}','FP_'||c,
+    jsonb_build_object('countryId',c,'fingerprint','FP_'||c,'reclassificationBatchId','BATCH')::text,'SOURCE','HASH'
+   FROM (select 'COUNTRY_'||lpad(i::text,2,'0') c from generate_series(1,70) i) x;
+   CREATE TEMP TABLE fixture_compact AS SELECT jsonb_build_object('bundle_sha256','${bundle}','canonical_seed_sha256','SEED_SHA','parent_seed_fingerprint','PARENT',
+    'scope_tuples',jsonb_agg(jsonb_build_array(country_id,receipt_fingerprint,source_id,source_payload_hash,'BATCH',encode(sha256(convert_to(world_v2.beneficial_rent_compact_canonical_json(receipt_bytes::jsonb),'UTF8')),'hex')))) proof
+   FROM world_v2.postwar_beneficial_rent_source;
+   CREATE FUNCTION world_v2.read_beneficial_rent_compact_scope(text,text,text,text,text,integer) RETURNS jsonb LANGUAGE sql SECURITY DEFINER AS $$SELECT proof FROM pg_temp.fixture_compact WHERE $6=645032$$;
+  `);
+  const verify = async (expected) => {
+    await db.exec('SET LOCAL ROLE ' + reader);
+    assert.equal(
+      (
+        await rows("SELECT world_v2.fixture_verify_rent($1,'ADMISSION') ok", [
+          world,
+        ])
+      )[0].ok,
+      expected,
+    );
+    await db.exec('RESET ROLE');
+  };
+  await verify(true);
+  for (const change of [
+    "DELETE FROM world_v2.postwar_beneficial_rent_source WHERE country_id='COUNTRY_70'",
+    "UPDATE world_v2.postwar_beneficial_rent_source SET source_payload_hash='DRIFT' WHERE country_id='COUNTRY_01'",
+    "UPDATE world_v2.postwar_beneficial_rent_source SET receipt_bytes=(receipt_bytes::jsonb || '{\"extra\":true}'::jsonb)::text WHERE country_id='COUNTRY_12'",
+    "INSERT INTO world_v2.postwar_beneficial_rent_revocation SELECT world_id,registration_ref,'REVOKED' FROM world_v2.postwar_beneficial_rent_source LIMIT 1",
+  ]) {
+    await db.exec('SAVEPOINT changed');
+    await db.exec(change);
+    await verify(false);
+    await db.exec('ROLLBACK TO changed');
+  }
+  await db.exec('ROLLBACK');
   const call = async (
     tick = '20',
     version = '0',

@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/continuous-beneficial-rent-due-original-review.yml
       - database/proposals/continuous-owner/continuous-beneficial-rent-due-original-review.sql
+      - database/proposals/continuous-owner/rent-source-scope-review.sql
+      - database/proposals/beneficial-rent-chunked-opening/beneficial-rent-compact-scope.sql
       - tests/support/test-continuous-beneficial-rent-due-original-review.mjs
       - tests/world-core/continuous-beneficial-rent-due-agreement.test.ts
       - apps/world-worker/src/persistence/assert-continuous-rent-due-original.ts
