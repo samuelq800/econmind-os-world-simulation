@@ -28,7 +28,7 @@ WITH target AS (
  ('DUE','world_v2.process_continuous_due_head(text,text,bigint,text)','jsonb'::regtype,false,'worker')
 ), catalog AS (
  SELECT q.*, p.oid AS proc_oid,
-  p.proowner='postgres'::regrole AND p.prosecdef AND p.prokind='f'
+  p.proowner=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='postgres') AND p.prosecdef AND p.prokind='f'
    AND p.prorettype=q.return_type AND p.proretset=q.returns_set AS exact_contract,
   CASE WHEN p.prokind='f' THEN encode(sha256(convert_to(pg_get_functiondef(p.oid),'UTF8')),'hex') END AS observed_sha256,
   EXISTS(SELECT FROM unnest(ARRAY['anon','authenticated','service_role']) role_name
