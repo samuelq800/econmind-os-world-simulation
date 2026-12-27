@@ -29,6 +29,7 @@ const homeMapMessages = {
     switchCountry: '切换地图国家',
     returnWorld: '返回世界 ↗',
     returnGeography: '返回连续地理图',
+    loadingGeography: '正在加载地理图…',
     showIllustration: '查看原场景插图',
     mapHelp: '本国地图：方向键平移，加减键缩放',
     continuousMap: '连续地理地图',
@@ -49,6 +50,7 @@ const homeMapMessages = {
     switchCountry: 'Switch map country',
     returnWorld: 'Return to world ↗',
     returnGeography: 'Return to continuous geography',
+    loadingGeography: 'Loading geography…',
     showIllustration: 'View original scene illustration',
     mapHelp: 'Country map: arrow keys to pan, plus/minus to zoom',
     continuousMap: 'continuous geographic map',
@@ -116,9 +118,14 @@ async function loadTerrain() {
       'src/assets/asterra-satellite-terrain-v8.png',
       terrainHash,
       'TERRAIN',
-    ).then((bytes) =>
-      URL.createObjectURL(new Blob([bytes], { type: 'image/png' })),
-    );
+    )
+      .then((bytes) =>
+        URL.createObjectURL(new Blob([bytes], { type: 'image/png' })),
+      )
+      .catch((error) => {
+        terrainPromise = undefined;
+        throw error;
+      });
   return terrainPromise;
 }
 
@@ -128,7 +135,8 @@ const displayTerrainPromises = new Map();
 
 function loadLegacyDisplayTerrain(publicationBase) {
   if (!publicationBase) return loadTerrain();
-  const url = new URL('assets/country-surroundings-v1.webp', publicationBase).href;
+  const url = new URL('assets/country-surroundings-v1.webp', publicationBase)
+    .href;
   if (!displayTerrainPromises.has(url)) {
     displayTerrainPromises.set(
       url,
@@ -202,7 +210,7 @@ function node(name, attributes = {}) {
   return element;
 }
 
-export function regionalSvg(partition, country) {
+export function regionalSvg(partition, country, { deferTerrain = false } = {}) {
   const selected = partition.territories.find(
     (territory) => territory.id === country.id,
   );
@@ -219,8 +227,14 @@ export function regionalSvg(partition, country) {
   });
   svg.append(
     node('image', {
-      href: new URL('src/assets/asterra-satellite-terrain-v8.png', sourceRoot)
-        .href,
+      ...(deferTerrain
+        ? {}
+        : {
+            href: new URL(
+              'src/assets/asterra-satellite-terrain-v8.png',
+              sourceRoot,
+            ).href,
+          }),
       width: partition.width,
       height: partition.height,
     }),
@@ -411,9 +425,8 @@ export async function mountCountrySurroundings(root, country) {
   }
   disposePrevious = unsubscribeLocale;
   try {
-    const [partition, terrain, detailIndex] = await Promise.all([
+    const [partition, detailIndex] = await Promise.all([
       loadPartition(),
-      loadTerrain(),
       loadDetailIndex(),
     ]);
     if (!root.isConnected) {
@@ -421,7 +434,7 @@ export async function mountCountrySurroundings(root, country) {
       return;
     }
     const scene = root.querySelector('.national-world');
-    const svg = regionalSvg(partition, country);
+    const svg = regionalSvg(partition, country, { deferTerrain: true });
     if (!scene || !svg) throw Error('SURROUNDINGS_COUNTRY_MISSING');
     const detailBox = country.viewBox;
     if (
@@ -439,7 +452,6 @@ export async function mountCountrySurroundings(root, country) {
       '--national-scene-art',
       `url("${new URL(`season1-immersive/countries/${country.scene}`, moduleUrl).href}")`,
     );
-    svg.children[0].setAttribute('href', terrain);
     svg.classList.add('national-home-terrain');
     const selected = partition.territories.find((t) => t.id === country.id);
     const neighborDetails = node('g', {
@@ -489,22 +501,16 @@ export async function mountCountrySurroundings(root, country) {
     });
     clip.append(node('path', { d: selected.path }));
     clipDefs.append(clip);
-    svg.append(
-      clipDefs,
-      node('image', {
-        href: new URL(
-          `season1-immersive/countries/${country.detail}#svgView(preserveAspectRatio(none))`,
-          moduleUrl,
-        ).href,
-        x: detailBox[0],
-        y: detailBox[1],
-        width: detailBox[2],
-        height: detailBox[3],
-        preserveAspectRatio: 'none',
-        'clip-path': `url(#${clipId})`,
-        'data-canonical-detail': country.id,
-      }),
-    );
+    const detail = node('image', {
+      x: detailBox[0],
+      y: detailBox[1],
+      width: detailBox[2],
+      height: detailBox[3],
+      preserveAspectRatio: 'none',
+      'clip-path': `url(#${clipId})`,
+      'data-canonical-detail': country.id,
+    });
+    svg.append(clipDefs, detail);
     root.dataset.homeMap = 'true';
     root.dataset.cameraPolicy = 'COUNTRY_CENTERED_UNMAPPED_EDGE_BLANK';
     scene.setAttribute('role', 'region');
@@ -792,11 +798,13 @@ export async function mountCountrySurroundings(root, country) {
       },
       { passive: false },
     );
+    let terrainState = 'idle';
     const localize = () => {
       text = homeMapMessages[homeMapLocale()];
       const illustrated =
         root.dataset.mapPresentation === 'independent-illustration';
-      note.textContent = text.note;
+      note.textContent =
+        terrainState === 'failed' ? text.unavailable : text.note;
       viewport.setAttribute('aria-label', text.mapHelp);
       countries.setAttribute('aria-label', text.switchCountry);
       for (const [index, option] of Array.from(countries.children).entries()) {
@@ -807,9 +815,12 @@ export async function mountCountrySurroundings(root, country) {
             : `${text.country} ${territory.number}`;
       }
       worldLink.textContent = text.returnWorld;
-      mode.textContent = illustrated
-        ? text.returnGeography
-        : text.showIllustration;
+      mode.textContent =
+        terrainState === 'loading'
+          ? text.loadingGeography
+          : illustrated
+            ? text.returnGeography
+            : text.showIllustration;
       summary.textContent = text.chooseSite;
       scene.setAttribute(
         'aria-label',
@@ -859,7 +870,35 @@ export async function mountCountrySurroundings(root, country) {
       inspector.hidden = true;
       if (!illustrated) render();
     };
-    mode.addEventListener('click', () => {
+    // Even a hidden SVG can request its images as soon as href is set.
+    // Keep the illustration visible until the first requested terrain is verified.
+    mode.addEventListener('click', async () => {
+      if (terrainState === 'loading') return;
+      if (terrainState !== 'ready') {
+        terrainState = 'loading';
+        mode.setAttribute('aria-busy', 'true');
+        localize();
+        try {
+          const terrain = await loadTerrain();
+          if (!root.isConnected) return;
+          svg.children[0].setAttribute('href', terrain);
+          detail.setAttribute(
+            'href',
+            new URL(
+              `season1-immersive/countries/${country.detail}#svgView(preserveAspectRatio(none))`,
+              moduleUrl,
+            ).href,
+          );
+          terrainState = 'ready';
+        } catch {
+          if (!root.isConnected) return;
+          terrainState = 'failed';
+          localize();
+          return;
+        } finally {
+          mode.setAttribute('aria-busy', 'false');
+        }
+      }
       present(root.dataset.mapPresentation === 'geographic');
     });
     scene.append(viewport, toolbar, controls, mode, chooser, inspector);
