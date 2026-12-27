@@ -626,7 +626,7 @@ begin
  return next;
 end;$newbody$;
  execute replace(f.definition,f.prosrc,replacement);
- if(select encode(sha256(convert_to(prosrc,'UTF8')),'hex')from pg_proc where oid=f.oid)<>'dda90c55fb02af9ef1fb9dfb3c5558714689c063811040ab89ac600260d4729c'then raise exception 'COMPLETE_INVENTORY_EXACT_NEW_FUNCTION_REQUIRED'using errcode='55000';end if;
+ if(select encode(sha256(convert_to(prosrc,'UTF8')),'hex')from pg_proc where oid=f.oid)<>'bee55136cc2ae4071c6802297065883faac4d29ca3a8d32e87db852a176b654b'then raise exception 'COMPLETE_INVENTORY_EXACT_NEW_FUNCTION_REQUIRED'using errcode='55000';end if;
 end;$adapt$;
 
 -- Fixed adaptation: world_v2.read_postwar_narrow_trade_current_paged_scope(text,text,text,text,uuid,text,text)
@@ -731,7 +731,7 @@ begin
  return next;
 end;$newbody$;
  execute replace(f.definition,f.prosrc,replacement);
- if(select encode(sha256(convert_to(prosrc,'UTF8')),'hex')from pg_proc where oid=f.oid)<>'5ada845e0009edd1b61bfa842c0519a0c715df1a091f40d8533270e78247edc3'then raise exception 'COMPLETE_INVENTORY_EXACT_NEW_FUNCTION_REQUIRED'using errcode='55000';end if;
+ if(select encode(sha256(convert_to(prosrc,'UTF8')),'hex')from pg_proc where oid=f.oid)<>'31769643889bcf4c162778ff913b12a907ae75fbe6da55232fa304d937591510'then raise exception 'COMPLETE_INVENTORY_EXACT_NEW_FUNCTION_REQUIRED'using errcode='55000';end if;
 end;$adapt$;
 
 -- Fixed adaptation: world_v2.postwar_projection_current_inventory_balance(text,jsonb,bigint)
