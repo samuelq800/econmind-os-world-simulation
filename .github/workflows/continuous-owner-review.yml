@@ -17,6 +17,7 @@ on:
       - 'tests/support/h0-standby-liveness.test.mjs'
       - 'tests/support/continuous-*-pg17.mjs'
       - 'tests/support/season1-runtime-clock-continuous-pglite.mjs'
+      - 'tests/support/continuous-domain-registration-pglite.mjs'
       - 'tests/support/continuous-schedule-compaction-current-pglite.mjs'
       - 'tests/world-api/season1-*.test.ts'
 permissions:
@@ -50,6 +51,7 @@ jobs:
           pnpm exec vitest run tests/world-api/season1-admin-launch-route.test.ts tests/world-api/season1-runtime-clock-start.test.ts
           node --test tests/support/h0-standby-liveness.test.mjs
           node tests/support/season1-runtime-clock-continuous-pglite.mjs
+          node tests/support/continuous-domain-registration-pglite.mjs
           node tests/support/continuous-schedule-compaction-current-pglite.mjs
           node --test docs/reviews/preopen-recovery-20261224/continuous-compaction-foundation-review.source.test.mjs
       - name: Fresh local PostgreSQL 17 owner and due fixtures
