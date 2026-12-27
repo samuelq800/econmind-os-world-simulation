@@ -2,6 +2,7 @@
 // Actual bridge + owner + #261 start + dynamic host attestation;
 // synthetic opening/capacity and separately controlled due-ownership oracle.
 import pg from 'pg';
+import { assertContinuousRentCheckpoint } from '../../apps/world-worker/dist/persistence/assert-continuous-rent-due-original.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -448,12 +449,79 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
     ).rows[0].h;
   assert.equal((await pulse(3)).sequence, '4');
   const orig = await head();
+  const registration = JSON.parse(cutoff.registration_text);
+  const mismatch = /CONTINUOUS_WORKER_CHECKPOINT_MISMATCH/;
+  // Use the actual registered SCRAM session and locked cutoff, including
+  // the same SET LOCAL role restoration used by the Rent reader.
+  await k.query('begin');
+  try {
+    const locked = (
+      await k.query(
+        "select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",
+        [world],
+      )
+    ).rows[0];
+    assert.equal(locked.registration_text, cutoff.registration_text);
+    await k.query('set local role business_worker');
+    await assertContinuousRentCheckpoint(k, registration);
+    for (const change of [
+      { consumerRole: 'other_worker' },
+      { clockRevision: '1' },
+      { clockFactSha256: '0'.repeat(64) },
+      { simTime: '1' },
+      { startReceiptId: 'START_' + '0'.repeat(64) },
+    ])
+      await assert.rejects(
+        assertContinuousRentCheckpoint(k, { ...registration, ...change }),
+        mismatch,
+      );
+  } finally {
+    await k.query('rollback');
+  }
+  await k.query('begin isolation level repeatable read');
+  try {
+    await assert.rejects(
+      assertContinuousRentCheckpoint(k, registration),
+      mismatch,
+    );
+  } finally {
+    await k.query('rollback');
+  }
+  // Same credentials on a fresh backend must not inherit the live ticket.
+  const replacement = c('business_worker');
+  await replacement.connect();
+  try {
+    await assert.rejects(
+      assertContinuousRentCheckpoint(replacement, registration),
+      { code: '42501' },
+    );
+  } finally {
+    await replacement.end();
+  }
+  assert.deepEqual(await head(), orig);
   const next = (
     await k.query(
       "select world_v2.advance_season1_runtime_clock($1,'CONTINUOUS_REF',$2,$3) h",
       [world, orig.revision, orig.factSha256],
     )
   ).rows[0].h;
+  await assert.rejects(
+    assertContinuousRentCheckpoint(k, registration),
+    mismatch,
+  );
+  const refreshed = JSON.parse(
+    (
+      await k.query(
+        "select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",
+        [world],
+      )
+    ).rows[0].registration_text,
+  );
+  await assertContinuousRentCheckpoint(k, refreshed);
+  assert.deepEqual(await head(), next);
+  console.log(
+    'RENT_REGISTERED_CHECKPOINT_SCRAM_RESTART_AND_STALE_REVISION_PASS PG17',
+  );
   const due = async (h) =>
     (
       await k.query(
@@ -691,6 +759,9 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
     "update private.season1_continuous_host_pulse set observed_at=now()-interval '16 seconds'",
   );
   await assert.rejects(pulse(8), { code: '55000' });
+  await assert.rejects(assertContinuousRentCheckpoint(k, refreshed), {
+    code: '42501',
+  });
   await assert.rejects(
     k.query(
       "select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",
