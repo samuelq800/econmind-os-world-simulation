@@ -110,6 +110,21 @@ const replacements = {
       " function drawer(title,body,drawerView='detail',scroll=0,focusItem){\n",
     ],
     [
+      32254,
+      "root.querySelector('.national-tools').append(sourceButton);\n",
+      `root.querySelector('.national-tools').append(sourceButton);
+ // Native Tab navigation can leave part of the focused button outside a short viewport.
+ root.addEventListener('focusin',({target})=>{
+  if(!target.matches('.national-tokens button:focus-visible, .national-tools button:focus-visible'))return;
+  const {top,bottom}=target.getBoundingClientRect();
+  const height=window.innerHeight, inset=6; // Leave room for the keyboard focus ring.
+  if(bottom<=0||top>=height)return;
+  if(top<inset)window.scrollBy({top:Math.floor(top)-inset,behavior:'instant'});
+  else if(bottom>height-inset)window.scrollBy({top:Math.ceil(bottom)+inset-height,behavior:'instant'});
+ });
+`,
+    ],
+    [
       32225,
       "sourceButton.textContent='◈'",
       "sourceButton.textContent='Official source intel'",
