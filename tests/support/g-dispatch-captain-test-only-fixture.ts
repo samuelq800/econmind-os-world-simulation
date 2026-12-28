@@ -51,10 +51,12 @@ export function captainTestOnlyCommand(
 }
 
 /** Actual explicit TEST_ONLY quantities and reason, not an official/admitted genesis issuer. */
-export function captainTestOnlySnapshot(): CaptainPoliticalCapitalSourceSnapshot {
+export function captainTestOnlySnapshot(
+  country = COUNTRY,
+): CaptainPoliticalCapitalSourceSnapshot {
   const capital = {
     capitalRef: 'CAPITAL.TEST_ONLY.ADAPTER',
-    countryRef: COUNTRY,
+    countryRef: country,
     opening: q('35'),
     generated: q('7'),
     total: q('42'),
@@ -67,7 +69,7 @@ export function captainTestOnlySnapshot(): CaptainPoliticalCapitalSourceSnapshot
     })),
   };
   const reason = {
-    countryRef: COUNTRY,
+    countryRef: country,
     recordRef: 'CABINET.TEST_ONLY.ADAPTER.RECORD',
     reason: 'TEST_ONLY existing support reallocation record.',
   };
@@ -101,7 +103,7 @@ export function captainTestOnlySnapshot(): CaptainPoliticalCapitalSourceSnapshot
   });
   const scope = {
     worldId: WORLD,
-    countryId: COUNTRY,
+    countryId: country,
     worldVersion: '0',
     lastEventSequence: '0',
   };
