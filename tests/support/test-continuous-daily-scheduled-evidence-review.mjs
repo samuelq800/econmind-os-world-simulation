@@ -349,6 +349,30 @@ try {
     "insert into world_v2.authoritative_event values($1,'EFFECT',1,'CMD_FIXTURE')",
     [world],
   );
+  // The receipt must enumerate every causal event, not just a valid subset.
+  for (const version of [1, 2]) {
+    await db.query(
+      "insert into world_v2.authoritative_event values($1,'UNRECEIPTED_EFFECT',$2,'CMD_FIXTURE')",
+      [world, version],
+    );
+    await assert.rejects(
+      read(done.checkpoint.revision, done.checkpoint.factSha256),
+      /DAILY_EVIDENCE_EVENT_LINEAGE_INVALID/,
+    );
+    await db.query(
+      "delete from world_v2.authoritative_event where world_id=$1 and event_id='UNRECEIPTED_EFFECT'",
+      [world],
+    );
+  }
+  // Events belonging to other command/world scopes must not affect this receipt.
+  await db.query(
+    "insert into world_v2.authoritative_event values($1,'UNRELATED_EFFECT',1,'OTHER'),('OTHER_WORLD','CROSS_WORLD_EFFECT',1,'CMD_FIXTURE')",
+    [world],
+  );
+  assert.deepEqual(
+    await read(done.checkpoint.revision, done.checkpoint.factSha256),
+    p,
+  );
   await db.query('UPDATE private.fixture_owner SET ok=false');
   await assert.rejects(
     read(done.checkpoint.revision, done.checkpoint.factSha256),
