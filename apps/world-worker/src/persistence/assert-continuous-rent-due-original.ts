@@ -1,6 +1,47 @@
 /** Exact independent SQL-vs-Core data agreement, not a credential or
  * publisher grant. Never infer a paid period or a new clock from SQL alone. */
 import type { BeneficialHousingRentDuePeriod } from '@econmind/core';
+import type { RegisteredWorldExecutionState } from '../time/registered-world-execution-state.js';
+import type { SqlExecutor } from './sql-database.js';
+
+/** Called on the same transaction as the locked execution registration, after
+ * restoring the worker from the Rent reader role. READ_CLOCK verifies the live
+ * SCRAM backend, ticket, host, lease and start lineage again. Never take a
+ * checkpoint or a simulated time from the caller of discoverContinuousDueData.
+ */
+export async function assertContinuousRentCheckpoint(
+  tx: SqlExecutor,
+  registration: Extract<
+    RegisteredWorldExecutionState,
+    { controlMode: 'CONTINUOUS' }
+  >,
+): Promise<void> {
+  const result = await tx.query<{ matches: boolean }>(
+    `with checkpoint as materialized (
+       select world_v2.read_season1_runtime_clock_checkpoint($1,$2) as h
+     )
+     select current_user = session_user and session_user::text = $3
+       and current_setting('transaction_isolation') = 'read committed'
+       and h @> jsonb_build_object('startReceiptId',$4::text,'revision',$5::text,
+                                  'factSha256',$6::text,'simTime',$7::text)
+       and encode(sha256(convert_to(h->>'schedulerBytes','UTF8')),'hex') = h->>'schedulerSha256'
+       and (h->>'schedulerBytes')::jsonb @> jsonb_build_object(
+         'seasonStatus','RUNNING','clock',jsonb_build_object('clockVersion','SIMULATION_CLOCK_V1','simTime',$7::text))
+       as matches from checkpoint`,
+    [
+      registration.worldId,
+      registration.registrationRef,
+      registration.consumerRole,
+      registration.startReceiptId,
+      registration.clockRevision,
+      registration.clockFactSha256,
+      registration.simTime,
+    ],
+  );
+  if (result.rows.length !== 1 || result.rows[0]?.matches !== true)
+    throw Error('BENEFICIAL_RENT_SOURCE:CONTINUOUS_WORKER_CHECKPOINT_MISMATCH');
+}
+
 /** One round trip per country, still invoking the same original RPC once
  * per genuine lease in the caller's existing reader transaction. */
 export const CONTINUOUS_RENT_DUE_ORIGINAL_BATCH_SQL =

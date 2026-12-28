@@ -16,6 +16,7 @@ import {
 import { createHash } from 'node:crypto';
 import {
   assertContinuousRentDueOriginal,
+  assertContinuousRentCheckpoint,
   CONTINUOUS_RENT_DUE_ORIGINAL_BATCH_SQL,
   indexContinuousRentPeriods,
 } from './assert-continuous-rent-due-original.js';
@@ -1278,6 +1279,7 @@ function constructRentRuntime(
           )
             invalid('CONTINUOUS_REAL_PAGED_RENT_SCOPE_REQUIRED');
           const b = base();
+          await assertDirectRentWorker(tx, config.workerRole);
           const registered = await registeredFrom(tx, b);
           if (
             !registered ||
@@ -1374,6 +1376,9 @@ function constructRentRuntime(
               });
             }
           });
+          // Never return data read across an expired session or a changed
+          // registered checkpoint, even if the due list is empty.
+          await assertContinuousRentCheckpoint(tx, registered);
           return freeze<Readonly<ContinuousBeneficialRentDueData>>({
             classification:
               'CORE_REPLAYED_RENT_DUE_DATA_NOT_EXECUTION_AUTHORITY',
