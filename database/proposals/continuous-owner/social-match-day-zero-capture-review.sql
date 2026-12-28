@@ -31,6 +31,10 @@ BEGIN
   OR EXISTS(SELECT FROM world_v2.financial_posting_batch x WHERE x.world_id=p_world AND x.causation_command_id=p_plan)
   OR EXISTS(SELECT FROM world_v2.inventory_posting x WHERE x.world_id=p_world AND x.causation_command_id=p_plan)
   THEN RETURN NULL;END IF;
+ -- A one-event receipt is exact only if no other causal event exists.
+ IF row_security_active('world_v2.authoritative_event') OR
+  (SELECT count(*) FROM world_v2.authoritative_event x WHERE x.world_id=p_world AND x.causation_command_id=p_plan)<>1
+ THEN RETURN NULL;END IF;
  SELECT * INTO e FROM world_v2.authoritative_event x WHERE x.world_id=p_world AND x.event_id=r.event_ids->>0
   AND x.causation_command_id=p_plan AND x.event_type='SOCIAL_EMPLOYMENT_SERVICE_PLANNED_V1'
   AND x.world_version=r.world_version_after AND x.sim_time=c.sim_time AND x.corrects_event_id IS NULL;
