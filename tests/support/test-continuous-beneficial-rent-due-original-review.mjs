@@ -105,7 +105,7 @@ try {
  CREATE TABLE world_v2.postwar_beneficial_rent_revocation(world_id text,registration_ref text,reason_ref text);
  CREATE TABLE world_v2.command_submission(world_id text,country_id text,command_id text,command_fingerprint text,command_type text,office_id text,canonical_payload text,sim_time bigint);
  CREATE TABLE world_v2.command_receipt(world_id text,command_id text,command_fingerprint text,outcome text,world_version_after bigint,sim_time bigint,event_ids jsonb);
- CREATE TABLE world_v2.authoritative_event(world_id text,event_id text,causation_command_id text,world_version bigint,event_type text);
+ CREATE TABLE world_v2.authoritative_event(world_id text,event_id text,causation_command_id text,world_version bigint,event_type text,event_sequence bigint,sim_time bigint,canonical_payload text);
  ALTER TABLE world_v2.postwar_beneficial_rent_source OWNER TO ${owner};
  ALTER TABLE world_v2.postwar_beneficial_rent_revocation OWNER TO ${owner};
  ALTER TABLE world_v2.postwar_beneficial_rent_source ENABLE ROW LEVEL SECURITY;ALTER TABLE world_v2.postwar_beneficial_rent_source FORCE ROW LEVEL SECURITY;
@@ -146,6 +146,12 @@ try {
   await db.exec('ROLLBACK');
   await db.exec(sql.replace(sentinel, ''));
   await db.exec('SET SESSION AUTHORIZATION supabase_admin');
+  const payload = JSON.stringify({
+    schemaVersion: 'beneficial-housing-rent-command.v1',
+    leaseId: lease,
+    periodIndex: '0',
+    genesisReceiptFingerprint: fp,
+  });
   const verifier = readFileSync(
     'database/proposals/continuous-owner/rent-source-scope-review.sql',
     'utf8',
@@ -180,16 +186,104 @@ try {
    DELETE FROM world_v2.postwar_beneficial_rent_source;
    CREATE FUNCTION world_v2.fixture_verify_rent(text,text) RETURNS boolean LANGUAGE sql SECURITY DEFINER AS $$SELECT world_v2.verify_rent_source_scope($1,$2)$$;
    ALTER FUNCTION world_v2.fixture_verify_rent(text,text) OWNER TO ${owner};
+   CREATE FUNCTION world_v2.fixture_replay_rent(text,text,bigint,bigint,bigint) RETURNS boolean LANGUAGE sql SECURITY DEFINER AS $$SELECT world_v2.verify_rent_replay_scope($1,$2,$3,$4,$5)$$;
+   ALTER FUNCTION world_v2.fixture_replay_rent(text,text,bigint,bigint,bigint) OWNER TO ${owner};
    INSERT INTO world_v2.postwar_beneficial_rent_source
    SELECT '${world}',c,'BENEFICIAL_RENT_'||upper(encode(sha256(convert_to(jsonb_build_array('${world}',c,'SEED_FP','${bundle}')::text,'UTF8')),'hex')),
     'SEED','SEED_FP','PARENT','ADMISSION','SEED_SHA','${bundle}','FP_'||c,
     jsonb_build_object('countryId',c,'fingerprint','FP_'||c,'reclassificationBatchId','BATCH')::text,'SOURCE','HASH'
    FROM (select 'COUNTRY_'||lpad(i::text,2,'0') c from generate_series(1,70) i) x;
+   UPDATE world_v2.postwar_beneficial_rent_source SET receipt_fingerprint='${fp}',
+    receipt_bytes=('${receipt}'::jsonb || jsonb_build_object('reclassificationBatchId','BATCH'))::text
+    WHERE country_id='${country}';
    CREATE TEMP TABLE fixture_compact AS SELECT jsonb_build_object('bundle_sha256','${bundle}','canonical_seed_sha256','SEED_SHA','parent_seed_fingerprint','PARENT',
     'scope_tuples',jsonb_agg(jsonb_build_array(country_id,receipt_fingerprint,source_id,source_payload_hash,'BATCH',encode(sha256(convert_to(world_v2.beneficial_rent_compact_canonical_json(receipt_bytes::jsonb),'UTF8')),'hex')))) proof
    FROM world_v2.postwar_beneficial_rent_source;
    CREATE FUNCTION world_v2.read_beneficial_rent_compact_scope(text,text,text,text,text,integer) RETURNS jsonb LANGUAGE sql SECURITY DEFINER AS $$SELECT proof FROM pg_temp.fixture_compact WHERE $6=645032$$;
   `);
+  const insertEvent = async () => {
+    await db.query(
+      "INSERT INTO world_v2.authoritative_event VALUES($1,'E0','CMD_0',1,'POSTWAR_BENEFICIAL_HOUSING_RENT_SETTLED_V1',1,20,$2)",
+      [
+        world,
+        JSON.stringify({
+          ...JSON.parse(payload),
+          schemaVersion: 'beneficial-housing-rent-event.v1',
+        }),
+      ],
+    );
+  };
+  const replay = async (v, seq, tick = '30', admission = 'ADMISSION') => {
+    await db.exec('SET LOCAL ROLE ' + reader);
+    const [{ ok }] = await rows(
+      'SELECT world_v2.fixture_replay_rent($1,$2,$3,$4,$5) ok',
+      [world, admission, tick, v, seq],
+    );
+    await db.exec('RESET ROLE');
+    return ok;
+  };
+  assert.equal(await replay(0, 0), true);
+  const dueReader =
+    'world_v2.read_continuous_beneficial_rent_due_original(text,text,text,bigint,bigint,bigint)';
+  for (const change of [
+    `REVOKE EXECUTE ON FUNCTION ${dueReader} FROM ${reader}`,
+    `GRANT EXECUTE ON FUNCTION ${dueReader} TO ${publisher}`,
+    `GRANT EXECUTE ON FUNCTION ${dueReader} TO PUBLIC`,
+    `ALTER FUNCTION ${dueReader} RENAME TO fixture_missing_due_reader`,
+  ]) {
+    await db.exec('SAVEPOINT changed_reader');
+    await db.exec(change);
+    assert.equal(await replay(0, 0), false);
+    await db.exec('ROLLBACK TO changed_reader');
+  }
+  assert.equal(await replay(1, 0), false);
+  assert.equal(await replay(0, 0, '30', 'OTHER'), false);
+  assert.equal(await replay(0, 0, null), false);
+  assert.equal(
+    (
+      await rows(
+        "SELECT has_function_privilege($1,'world_v2.verify_rent_replay_scope(text,text,bigint,bigint,bigint)','EXECUTE') ok",
+        [reader],
+      )
+    )[0].ok,
+    false,
+  );
+  await db.query(
+    "INSERT INTO world_v2.command_submission VALUES($1,$2,'CMD_0',$3,'POSTWAR_BENEFICIAL_HOUSING_RENT_V1',NULL,$4,20)",
+    [world, country, commandFp, payload],
+  );
+  await db.query(
+    "INSERT INTO world_v2.command_receipt VALUES($1,'CMD_0',$2,'COMMITTED',1,20,'[\"E0\"]')",
+    [world, commandFp],
+  );
+  await db.exec(
+    'UPDATE world_v2.world_head SET world_version=1,event_sequence=1',
+  );
+  await insertEvent();
+  assert.equal(await replay(1, 1), true);
+  for (const table of ['command_submission', 'command_receipt']) {
+    await db.exec('SAVEPOINT incomplete_history');
+    await db.exec('DELETE FROM world_v2.' + table);
+    assert.equal(await replay(1, 1), false);
+    await db.exec('ROLLBACK TO incomplete_history');
+  }
+  assert.equal(await replay(1, 1), true);
+  for (const [change, error] of [
+    [
+      "UPDATE world_v2.command_submission SET canonical_payload=jsonb_set(canonical_payload::jsonb,'{leaseId}','\"UNKNOWN\"')::text",
+      /EXACT_LEASE_REQUIRED/,
+    ],
+    ['DELETE FROM world_v2.authoritative_event', /EVENT_LINEAGE_INVALID/],
+    [
+      "UPDATE world_v2.command_submission SET canonical_payload=jsonb_set(canonical_payload::jsonb,'{periodIndex}','\"2\"')::text",
+      /COMMITTED_PERIOD_LINEAGE_INVALID/,
+    ],
+  ]) {
+    await db.exec('SAVEPOINT bad_history');
+    await db.exec(change);
+    await assert.rejects(replay(1, 1), error);
+    await db.exec('ROLLBACK TO bad_history');
+  }
   const verify = async (expected) => {
     await db.exec('SET LOCAL ROLE ' + reader);
     assert.equal(
@@ -212,6 +306,7 @@ try {
     await db.exec('SAVEPOINT changed');
     await db.exec(change);
     await verify(false);
+    assert.equal(await replay(1, 1), false);
     await db.exec('ROLLBACK TO changed');
   }
   await db.exec('ROLLBACK');
@@ -303,12 +398,6 @@ try {
     call('20', '0', '0', lease, publisher),
     /permission denied/,
   );
-  const payload = JSON.stringify({
-    schemaVersion: 'beneficial-housing-rent-command.v1',
-    leaseId: lease,
-    periodIndex: '0',
-    genesisReceiptFingerprint: fp,
-  });
   await db.query(
     "INSERT INTO world_v2.command_submission VALUES($1,$2,'CMD_0',$3,'POSTWAR_BENEFICIAL_HOUSING_RENT_V1',NULL,$4,20)",
     [world, country, commandFp, payload],
@@ -326,10 +415,35 @@ try {
     [world],
   );
   await assert.rejects(call('30', '1', '1'), /EVENT_LINEAGE_INVALID/);
-  await db.query(
-    "INSERT INTO world_v2.authoritative_event VALUES($1,'E0','CMD_0',1,'POSTWAR_BENEFICIAL_HOUSING_RENT_SETTLED_V1')",
-    [world],
-  );
+  await insertEvent();
+  for (const change of [
+    'UPDATE world_v2.authoritative_event SET event_sequence=2',
+    'UPDATE world_v2.authoritative_event SET sim_time=21',
+    "UPDATE world_v2.authoritative_event SET canonical_payload=jsonb_set(canonical_payload::jsonb,'{leaseId}','\"LEASE_B\"')::text",
+    "UPDATE world_v2.authoritative_event SET canonical_payload=jsonb_set(canonical_payload::jsonb,'{periodIndex}','\"1\"')::text",
+    "UPDATE world_v2.authoritative_event SET canonical_payload='{}'",
+    "INSERT INTO world_v2.authoritative_event SELECT world_id,'E1',causation_command_id,world_version,event_type,2,sim_time,canonical_payload FROM world_v2.authoritative_event",
+    'UPDATE world_v2.command_receipt SET event_ids=\'["E0","E1"]\'; INSERT INTO world_v2.authoritative_event SELECT world_id,\'E1\',causation_command_id,world_version,event_type,2,sim_time,canonical_payload FROM world_v2.authoritative_event; UPDATE world_v2.world_head SET event_sequence=2',
+  ]) {
+    await db.exec('BEGIN');
+    try {
+      await db.exec(change);
+      const [{ event_sequence: seq }] = await rows(
+        'SELECT event_sequence FROM world_v2.world_head',
+      );
+      await db.exec('SET LOCAL ROLE ' + reader);
+      await assert.rejects(
+        rows(
+          'SELECT world_v2.read_continuous_beneficial_rent_due_original($1,$2,$3,30,1,$4)',
+          [world, country, lease, seq],
+        ),
+        /EVENT_LINEAGE_INVALID/,
+        change,
+      );
+    } finally {
+      await db.exec('ROLLBACK');
+    }
+  }
   const next = await call('30', '1', '1');
   assert.equal(next.periodIndex, '1');
   assert.equal(next.dueSimTime, '30');
