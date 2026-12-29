@@ -65,6 +65,38 @@ describe('public World preview deployment', () => {
       readFileSync(`${assets}/asterra-satellite-terrain-v8.png`).length,
     ).toBe(2_590_149);
   });
+  it('keeps compact Atlas maps in flow below the public links bar', () => {
+    const css = readFileSync(
+      'apps/world-web/src/world-preview/public-world-preview.css',
+      'utf8',
+    );
+    const compact = css.slice(css.indexOf('@media (max-width: 1023px)'));
+    expect(compact).toMatch(
+      /body\[data-econmind-public-preview\]\s+\.public-world-preview\[data-presentation='illustration'\]\s*\{[^}]*height: auto;/,
+    );
+    expect(compact).toMatch(
+      /orientation: landscape\)[^{]*\{\s*\.preview-map-stack\[data-presentation='illustration'\]\s*\{[^}]*grid-template-rows: auto \d+dvh auto;/,
+    );
+    expect(compact).toMatch(
+      /min-height: calc\(\d+px \+ var\(--preview-details-height\)\);/,
+    );
+  });
+
+  it('resets country details and brings off-screen map controls back into view', () => {
+    const preview = readFileSync(
+      'apps/world-web/src/world-preview/PublicWorldPreview.tsx',
+      'utf8',
+    );
+    expect(preview).toMatch(
+      /<aside\s+key=\{selected\.id\}\s+className="preview-country-details"/,
+    );
+    expect(preview).toContain(
+      "mapHeading.current?.scrollIntoView({ block: 'nearest' })",
+    );
+    expect(preview).toMatch(/<button\s+autoFocus\s+aria-label=\{text\.close\}/);
+    expect(preview).toContain('overlayTrigger.current?.focus()');
+  });
+
   it('bounds desktop country height while allowing mobile document flow and long field values', () => {
     const css = readFileSync(
       'apps/world-web/src/map-explorer/world-explorer.css',
