@@ -118,6 +118,8 @@ const protectedContinuousClockSourceSha256 = new Set([
   '6fe70608f995f6ffa510bbb3ace0fdd6e18dba5822297566a8faab29e7e9b25a',
   '6e1b55e91d7ecf607fd70057c59aea78482d84b0752e0e653d32ce03092475e4',
   '9622e6be4c140c57eeae50f99d49c8b59dec324b2ba8de286f6c6032c762aaf1',
+  // Protect revised Social exact causal event evidence; retain earlier pin.
+  'b1cd7144840de336bab519d545568fbf34d30a26a83fc84e37a835ff647b0cdb',
   'ccfba488133628a402da093c8ff7435732c61eabf55895e3e13826bacb67009e',
   '17ad759c152cd245cc977a82e2fc7ff5ad430d69cb21c20e102ce056324521fa',
   '98869ddb1ea7d38c51aed66b92c59c4a97a59fcdc9ca3f4d2ef866d842078509',

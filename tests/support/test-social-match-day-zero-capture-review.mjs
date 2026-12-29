@@ -260,6 +260,32 @@ INSERT INTO private.fixture_clock VALUES ('WORLD_FIXTURE','{"startReceiptId":"ST
       )
     )[0].command_fingerprint,
   );
+  for (const version of [1, 2]) {
+    await db.query(
+      "insert into world_v2.authoritative_event select world_id,'UNRECEIPTED_EVENT',causation_command_id,event_type,corrects_event_id,$1,payload_sha256,event_fingerprint,canonical_payload,sim_time,schema_version,correlation_id,event_sequence+1 from world_v2.authoritative_event where world_id=$2 and event_id='PLAN_A_EVENT'",
+      [version, world],
+    );
+    assert.equal(
+      (
+        await rows(
+          "select private.continuous_social_match_day_zero_plan('WORLD_FIXTURE','PLAN_A') s",
+        )
+      )[0].s,
+      null,
+    );
+    await db.query(
+      "delete from world_v2.authoritative_event where event_id='UNRECEIPTED_EVENT' and world_id=$1",
+      [world],
+    );
+  }
+  assert.deepEqual(
+    (
+      await rows(
+        "select private.continuous_social_match_day_zero_plan('WORLD_FIXTURE','PLAN_A') s",
+      )
+    )[0].s,
+    read,
+  );
   await assert.rejects(good(), /duplicate key/i);
   let future = await plan('PLAN_FUTURE', { dueDayIndex: '1' });
   await assert.rejects(future(), /EXACT_DAY_ZERO_PLAN_REQUIRED/);
