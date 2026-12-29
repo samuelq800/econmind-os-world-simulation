@@ -65,6 +65,98 @@ describe('public World preview deployment', () => {
       readFileSync(`${assets}/asterra-satellite-terrain-v8.png`).length,
     ).toBe(2_590_149);
   });
+  it('keeps compact Atlas maps in flow below the public links bar', () => {
+    const css = readFileSync(
+      'apps/world-web/src/world-preview/public-world-preview.css',
+      'utf8',
+    );
+    const compact = css.slice(css.indexOf('@media (max-width: 1023px)'));
+    expect(compact).toMatch(
+      /body\[data-econmind-public-preview\]\s*\{[^}]*min-width: 0;[^}]*overflow: auto;/,
+    );
+    expect(compact).toMatch(
+      /body\[data-econmind-public-preview\]\s+\.public-world-preview\[data-presentation='illustration'\]\s*\{[^}]*height: auto;/,
+    );
+    expect(compact).toMatch(
+      /orientation: landscape\)[^{]*\{\s*\.preview-map-stack\[data-presentation='illustration'\]\s*\{[^}]*grid-template-rows: auto \d+dvh auto;/,
+    );
+    expect(compact).toMatch(
+      /min-height: calc\(\d+px \+ var\(--preview-details-height\)\);/,
+    );
+  });
+
+  it('keeps compact keyboard navigation visible when panels open and close', () => {
+    const preview = readFileSync(
+      'apps/world-web/src/world-preview/PublicWorldPreview.tsx',
+      'utf8',
+    );
+    expect(preview).toMatch(
+      /<button\s+ref=\{menuToggle\}\s+className="preview-menu-toggle"/,
+    );
+    expect(preview).toMatch(/<button\s+ref=\{menuStart\}\s+className="active"/);
+    expect(preview).toContain('if (menu) menuStart.current?.focus()');
+    expect(preview).toMatch(
+      /if \(overlayTrigger\.current\?\.getClientRects\(\)\.length\)\s*overlayTrigger\.current\?\.focus\(\);\s*else menuToggle\.current\?\.focus\(\);/,
+    );
+    expect(preview).toMatch(
+      /select\(country\.id\);\s*if \(drawer\)\s*filterToggle\.current\?\.focus\(\{ preventScroll: true \}\)/,
+    );
+    expect(preview).toContain('if (overlay || drawer) dismiss()');
+    expect(preview).toContain('menuToggle.current?.focus()');
+    expect(preview).toContain('!event.currentTarget.contains(next)');
+    expect(preview).toMatch(/const explore = \(\) => \{\s*rememberTrigger\(\)/);
+  });
+
+  it('keeps visible keyboard focus inside the zoomed Atlas drawer on open, Tab and resize', () => {
+    const preview = readFileSync(
+      'apps/world-web/src/world-preview/PublicWorldPreview.tsx',
+      'utf8',
+    );
+    expect(preview).toMatch(
+      /<aside\s+ref=\{sidebar\}\s+onFocus=\{drawer \? revealDrawerFocus : undefined\}\s+className="preview-sidebar"/,
+    );
+    expect(preview).toMatch(
+      /active\?\.matches\(':focus-visible'\)\s*&&\s*sidebar\.current\?\.contains\(active\)\s*\)\s*active\.scrollIntoView\(\{ block: 'nearest' \}\);/,
+    );
+    expect(preview).toMatch(
+      /if \(!drawer\) return;\s*window\.addEventListener\('resize', revealDrawerFocus\);/,
+    );
+    expect(preview).toContain(
+      "window.removeEventListener('resize', revealDrawerFocus)",
+    );
+  });
+
+  it('keeps Tab and Shift+Tab out of the covered map when leaving the drawer', () => {
+    const preview = readFileSync(
+      'apps/world-web/src/world-preview/PublicWorldPreview.tsx',
+      'utf8',
+    );
+    const drawer = preview.slice(
+      preview.indexOf('className="preview-drawer-backdrop"'),
+      preview.indexOf('className="preview-sidebar-heading"'),
+    );
+    expect(drawer).toMatch(/tabIndex=\{-1\}[\s\S]*onClick=\{dismiss\}/);
+    expect(drawer).toContain('onBlur=');
+    expect(drawer).toContain('!event.currentTarget.contains(next)');
+    expect(drawer).toContain("!next.matches('.preview-drawer-backdrop')");
+    expect(drawer).toContain('setDrawer(false)');
+  });
+
+  it('resets country details and brings off-screen map controls back into view', () => {
+    const preview = readFileSync(
+      'apps/world-web/src/world-preview/PublicWorldPreview.tsx',
+      'utf8',
+    );
+    expect(preview).toMatch(
+      /<aside\s+key=\{selected\.id\}\s+className="preview-country-details"/,
+    );
+    expect(preview).toContain(
+      "mapHeading.current?.scrollIntoView({ block: 'nearest' })",
+    );
+    expect(preview).toMatch(/<button\s+autoFocus\s+aria-label=\{text\.close\}/);
+    expect(preview).toContain('overlayTrigger.current?.focus()');
+  });
+
   it('bounds desktop country height while allowing mobile document flow and long field values', () => {
     const css = readFileSync(
       'apps/world-web/src/map-explorer/world-explorer.css',

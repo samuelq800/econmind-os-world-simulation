@@ -757,6 +757,48 @@ describe('country HOME source-coordinate surroundings, not ownership', () => {
     ).toBeNull();
   });
 
+  it('defers both hidden HOME images until the first geography request and coalesces repeated clicks', async () => {
+    const f = fixture();
+    await f.api.mountCountrySurroundings(f.root, country('70'));
+    const [viewport, , , mode] = f.scene.children;
+    const toggle = mode!.addEventListener.mock.calls.find(
+      ([event]) => event === 'click',
+    )![1] as () => Promise<void>;
+    const terrainRequests = () =>
+      f.fetch.mock.calls.filter(([url]) => url.pathname.endsWith('.png'));
+    expect(terrainRequests()).toHaveLength(0);
+    expect(f.images.every((image) => !image.attributes.href)).toBe(true);
+    const pending = toggle();
+    expect(viewport!.hidden).toBe(true);
+    expect(mode!.attributes['aria-busy']).toBe('true');
+    await Promise.all([pending, toggle()]);
+    expect(mode!.attributes['aria-busy']).toBe('false');
+    expect(viewport!.hidden).toBe(false);
+    expect(f.images[0]!.attributes.href).toMatch(/^blob:/);
+    expect(
+      f.images.find((image) => image.attributes['data-canonical-detail'])!
+        .attributes.href,
+    ).toContain('70-rhea.svg');
+    await toggle();
+    await toggle();
+    expect(terrainRequests()).toHaveLength(1);
+    expect(f.authority).not.toHaveBeenCalled();
+  });
+
+  it('does not reveal geography when its HOME was discarded during the first terrain read', async () => {
+    const f = fixture();
+    await f.api.mountCountrySurroundings(f.root, country('70'));
+    const mode = f.scene.children[3]!;
+    const pending = mode.addEventListener.mock.calls.find(
+      ([event]) => event === 'click',
+    )![1]();
+    f.root.isConnected = false;
+    await pending;
+    expect(f.root.dataset.mapPresentation).toBe('independent-illustration');
+    expect(f.images.every((image) => !image.attributes.href)).toBe(true);
+    expect(f.authority).not.toHaveBeenCalled();
+  });
+
   it('assigns neighbor detail URLs only when the geographic camera first shows them', async () => {
     const f = fixture();
     await f.api.mountCountrySurroundings(f.root, country('01'));
@@ -799,7 +841,7 @@ describe('country HOME source-coordinate surroundings, not ownership', () => {
       layer.children.map((n) => n.attributes['data-neighbor-detail']);
 
     expect(sourced()).toHaveLength(0);
-    click(mode!);
+    await click(mode!);
     const first = [...layer.children];
     expect(first.length).toBeGreaterThan(0);
     expect(visible()).toEqual(visibleNumbers());
@@ -841,12 +883,12 @@ describe('country HOME source-coordinate surroundings, not ownership', () => {
     expect(viewport.hidden).toBe(true);
     const toggle = mode.addEventListener.mock.calls.find(
       ([event]) => event === 'click',
-    )![1] as () => void;
-    toggle();
+    )![1] as () => Promise<void>;
+    await toggle();
     expect(f.root.dataset.mapPresentation).toBe('geographic');
     expect(viewport.hidden).toBe(false);
     expect(mode.attributes['aria-pressed']).toBe('false');
-    toggle();
+    await toggle();
     expect(f.root.dataset.mapPresentation).toBe('independent-illustration');
     expect(viewport.hidden).toBe(true);
     expect(svg.attributes.viewBox).toBe(
@@ -1008,14 +1050,29 @@ describe('country HOME source-coordinate surroundings, not ownership', () => {
       for (const locale of ['zh', 'en'] as const) {
         const f = fixture(failure, locale);
         await f.api.mountCountrySurroundings(f.root, country('54'));
-        expect(f.scene.children).toHaveLength(0);
-        expect(f.scene.properties).toEqual({});
+        if (failure === 'terrain-hash') {
+          const mode = f.scene.children[3]!;
+          const toggle = mode.addEventListener.mock.calls.find(
+            ([event]) => event === 'click',
+          )![1] as () => Promise<void>;
+          await toggle();
+          expect(f.scene.children[0]!.hidden).toBe(true);
+          expect(f.root.dataset.mapPresentation).toBe(
+            'independent-illustration',
+          );
+          expect(mode.attributes['aria-pressed']).toBe('true');
+          expect(mode.attributes['aria-busy']).toBe('false');
+          expect(f.images.every((image) => !image.attributes.href)).toBe(true);
+        } else {
+          expect(f.scene.children).toHaveLength(0);
+          expect(f.scene.properties).toEqual({});
+          expect(f.observers).toHaveLength(0);
+        }
         expect(f.mission.children[0].textContent).toBe(
           locale === 'zh'
             ? '连续地理图暂不可用 · 保留原始插画'
             : 'Continuous geography unavailable · Original illustration retained',
         );
-        expect(f.observers).toHaveLength(0);
         expect(f.authority).not.toHaveBeenCalled();
       }
     },
@@ -1145,8 +1202,8 @@ describe('explicit HOME geographic navigation locale', () => {
       );
       const toggle = mode.addEventListener.mock.calls.find(
         ([name]) => name === 'click',
-      )![1] as () => void;
-      toggle();
+      )![1] as () => Promise<void>;
+      await toggle();
       expect(mode.textContent).toBe('View original scene illustration');
       expect(viewport.hidden).toBe(false);
       f.changeLocale('zh', event);
