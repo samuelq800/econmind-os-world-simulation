@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import {
   parseWorldWriterLease,
+  validatePoliticalCapitalSnapshot,
   type CaptainPoliticalCapitalSourceSnapshot,
 } from '@econmind/core';
 import {
@@ -9,6 +10,8 @@ import {
   type ManualOfficeIntakeRuntime,
 } from '../../apps/world-worker/dist/intake/postgres-office-command-intake.js';
 import { createAuthenticatedOfficeCommandService } from '../../apps/world-api/src/integration/authenticated-office-command-service.js';
+import { parseSupabaseAuthSubject } from '../../apps/world-api/src/integration/identity.js';
+import { readAuthenticatedPostgresFinalCommandReceipt } from '../../apps/world-api/src/integration/postgres-final-receipt-reader.js';
 import type { ManualOfficeRuntimeReaders } from '../../apps/world-worker/dist/preparation/manual-office-command-composition.js';
 import type {
   SqlDatabase,
@@ -20,15 +23,16 @@ import {
 } from '../support/g-dispatch-captain-test-only-fixture.js';
 import {
   fixture,
+  SUBJECT,
   INTAKE,
   sha,
 } from '../support/g-manual-office-api-test-only-fixture.js';
 
 /** True JWT/current restricted SQL binding + TEST_ONLY SQL domain fixture +
  * actual private server consumer construction. Not official genesis/host route. */
-async function positiveFixture() {
-  const cap = captainTestOnlyCommand();
-  const f = await fixture(0, true, cap.worldId);
+async function positiveFixture(country = 'COUNTRY_01', nativePilot = false) {
+  const cap = captainTestOnlyCommand({ countryId: country });
+  const f = await fixture(0, true, cap.worldId, country, nativePilot);
   f.server.simTime = '16000';
   const request = {
     ...f.request,
@@ -53,7 +57,7 @@ async function positiveFixture() {
     'create table g_test_only_manual_domain_source(payload text not null)',
   );
   await f.admin('insert into g_test_only_manual_domain_source values($1)', [
-    JSON.stringify(captainTestOnlySnapshot()),
+    JSON.stringify(captainTestOnlySnapshot(country)),
   ]);
   const workerId = 'WORKER_TEST_ONLY_POSITIVE_INTAKE';
   await f.admin(
@@ -285,6 +289,130 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
       command_receipt: 1,
     });
     await f.runtime.consumer.stop();
+  });
+  const nativePilot = process.env.WORLD_RHEA_PILOT_NATIVE === '1';
+  it(`recovers one Rhea Captain decision and reconciles its durable allocation after retry / ${nativePilot ? 'native PostgreSQL 17' : 'PGlite'}`, async () => {
+    // Synthetic seat, TEST_ONLY source and disposable local database. No release
+    // authority, real player session, production write or clock activation.
+    const f = await positiveFixture('COUNTRY_70', nativePilot);
+    const { worldId, commandId, idempotencyKey } = f.request;
+    const identity = { worldId, commandId, idempotencyKey };
+    expect(await f.call()).toMatchObject({
+      httpStatus: 202,
+      body: { ok: true, state: { status: 'QUEUED', source: 'NEW' } },
+    });
+
+    // Capture the command accepted by the server before any Worker runs.
+    // Never derive the expected command from the receipt under test.
+    const submissions = await f.admin(
+      `select command_fingerprint, country_id, office_id, sim_time::text
+        from world_v2.command_submission
+        where world_id = $1 and command_id = $2 and idempotency_key = $3`,
+      [worldId, commandId, idempotencyKey],
+    );
+    expect(submissions.rows).toEqual([
+      {
+        command_fingerprint: expect.stringMatching(/^sha256:[a-f0-9]{64}$/u),
+        country_id: 'COUNTRY_70',
+        office_id: 'CAPTAIN',
+        sim_time: '16000',
+      },
+    ]);
+    const commandFingerprint = (
+      submissions.rows[0] as { command_fingerprint: string }
+    ).command_fingerprint;
+    const recover = () =>
+      readAuthenticatedPostgresFinalCommandReceipt({
+        executor: { query: ({ text, values }) => f.admin(text, [...values]) },
+        identity,
+        authSubject: parseSupabaseAuthSubject(SUBJECT),
+        season1Pilot: {
+          officeId: 'CAPTAIN',
+          commandFingerprint,
+          notBefore: '2026-10-08T00:00:00.000000Z',
+          openingSimTime: '16000',
+          openingWorldVersion: '0',
+        },
+      });
+    expect(await recover()).toBeNull();
+    f.runtime.consumer.startPreparation();
+    try {
+      expect(await f.runtime.consumer.consumeOnce()).toMatchObject({
+        status: 'PROCESSED',
+        receipt: { outcome: 'COMMITTED' },
+      });
+      const final = await recover();
+      expect(final).toMatchObject({
+        ...identity,
+        commandFingerprint,
+        outcome: 'COMMITTED',
+        worldVersionBefore: '0',
+        worldVersionAfter: '1',
+        simTime: '16000',
+      });
+      expect(final?.eventIds).toHaveLength(1);
+
+      // Re-submit exactly the same request and independently read back the
+      // authoritative record. A queue status by itself cannot satisfy this.
+      expect(await f.call()).toMatchObject({
+        httpStatus: 200,
+        body: {
+          ok: true,
+          state: { status: 'FINALIZED', source: 'EXISTING', submitted: false },
+        },
+      });
+      expect(await f.runtime.consumer.consumeOnce()).toEqual({
+        status: 'IDLE',
+      });
+      expect(await recover()).toEqual(final);
+      expect(await f.counts()).toEqual({
+        command_submission: 1,
+        command_queue: 1,
+        authoritative_event: 1,
+        command_receipt: 1,
+        financial_posting_batch: 0,
+        inventory_posting: 0,
+      });
+      const events = await f.admin(
+        `select e.event_id, e.event_type, e.canonical_payload,
+          h.world_version::text, h.event_sequence::text
+         from world_v2.authoritative_event e join world_v2.world_head h
+           on h.world_id = e.world_id and h.world_version = e.world_version
+             and h.event_sequence = e.event_sequence
+         where e.world_id = $1 and e.causation_command_id = $2`,
+        [worldId, commandId],
+      );
+      expect(events.rows).toEqual([
+        {
+          event_id: final?.eventIds[0],
+          event_type: 'CAPTAIN_POLITICAL_CAPITAL_ALLOCATED_V1',
+          canonical_payload: expect.any(String),
+          world_version: '1',
+          event_sequence: '1',
+        },
+      ]);
+      const event = JSON.parse(
+        (events.rows[0] as { canonical_payload: string }).canonical_payload,
+      );
+      expect(event.commandFingerprint).toBe(commandFingerprint);
+      const capital = validatePoliticalCapitalSnapshot(event.capitalAfter);
+      expect(capital.countryRef).toBe('COUNTRY_70');
+      // The fixture moves 2.75 from 11.5 to 6.25. All other balances stay put.
+      expect(capital.buckets.map((b) => [b.bucket, b.balance.amount])).toEqual([
+        ['FISCAL_REFORM', '8.75'],
+        ['INDUSTRIAL_STRATEGY', '9'],
+        ['TRADE_NEGOTIATIONS', '4'],
+        ['SOCIAL_REFORM_PROTECTION', '5'],
+        ['STRATEGIC_PROJECT_SUPPORT', '3'],
+        ['CRISIS_RESPONSE', '2'],
+        ['UNALLOCATED_CRISIS_RESERVE', '6.25'],
+      ]);
+      expect(capital.total.amount).toBe('42');
+      expect(capital.available.amount).toBe('38');
+      expect(capital.spent.amount).toBe('4');
+    } finally {
+      await f.runtime.consumer.stop();
+    }
   });
   it('fake READY object or copied real constructor token never enables the sink', async () => {
     const f = await positiveFixture();

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import type { Pool } from 'pg';
 import { PGlite } from '@electric-sql/pglite';
+import type { ManualOfficeTestDatabase } from './rhea-pilot-native-test-database.js';
 import { afterEach, expect } from 'vitest';
 import {
   CURRENT_REPLAY_BINDING,
@@ -73,7 +74,7 @@ export const rows = [
     },
   ],
 ] as const;
-const databases: PGlite[] = [];
+const databases: ManualOfficeTestDatabase[] = [];
 afterEach(async () => {
   for (const db of databases.splice(0)) await db.close();
 });
@@ -86,9 +87,17 @@ export async function fixture(
   index = 0,
   admitted = true,
   runtimeWorld = WORLD,
+  country = COUNTRY,
+  nativePilot = false,
 ) {
   const [office, family, cap, payload] = rows[index]!;
-  const db = new PGlite();
+  if (nativePilot && (country !== 'COUNTRY_70' || index !== 0))
+    throw new Error('NATIVE_PILOT_REQUIRES_RHEA_CAPTAIN_FIXTURE');
+  const db: ManualOfficeTestDatabase = nativePilot
+    ? await (
+        await import('./rhea-pilot-native-test-database.js')
+      ).openNativeRheaTestDatabase()
+    : new PGlite();
   databases.push(db);
   for (const migration of [
     '0001_world_v2_namespace.sql',
@@ -159,13 +168,13 @@ export async function fixture(
   for (const capability of ['READ', cap])
     await db.query(
       "insert into world_v2.current_commit_authorization values($1,$2,$3,$4,$5,'TEAM_TEST_ONLY','REV_1',true,now())",
-      [runtimeWorld, SUBJECT, COUNTRY, office, capability],
+      [runtimeWorld, SUBJECT, country, office, capability],
     );
   await db.query(
     "insert into world_v2.runtime_read_seat(seat_ref,world_id,auth_subject,country_id,office_id,team_id,authorization_revision) values('SEAT_TEST_ONLY_MANUAL',$1,$2,$3,$4,'TEAM_TEST_ONLY','REV_1')",
-    [runtimeWorld, SUBJECT, COUNTRY, office],
+    [runtimeWorld, SUBJECT, country, office],
   );
-  const scope = `OFFICE_${Buffer.from(COUNTRY).toString('hex').toUpperCase()}_${Buffer.from(office).toString('hex').toUpperCase()}`;
+  const scope = `OFFICE_${Buffer.from(country).toString('hex').toUpperCase()}_${Buffer.from(office).toString('hex').toUpperCase()}`;
   await db.query(
     "insert into world_v2.projection_entitlement values($1,$2,'OFFICE_PRIVATE',$3,'REV_1',true,now(),null)",
     [runtimeWorld, SUBJECT, scope],
@@ -311,7 +320,7 @@ export async function fixture(
   };
   const request: ManualOfficeCommandRequestDto = {
     worldId: runtimeWorld,
-    countryId: COUNTRY,
+    countryId: country,
     officeId: office,
     commandType: family,
     commandId: 'COMMAND_TEST_ONLY_MANUAL',
