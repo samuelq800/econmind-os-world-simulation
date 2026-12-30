@@ -12,6 +12,7 @@ import {
 import {
   createRegisteredContinuousClockPort,
   createRegisteredContinuousDueStage,
+  createRegisteredContinuousHeadPublisher,
   createRegisteredContinuousHostPulse,
   createRegisteredContinuousIndustryDuePublisher,
   createRegisteredContinuousScheduleDrain,
@@ -97,11 +98,11 @@ export async function bindContinuousResidentWithIndustry(input: {
     const stageDue = createRegisteredContinuousDueStage({
       ...scope,
       checkInMs: input.checkInMs,
-      async publishDomainDue(head) {
-        await industry.publish(head);
-        if (wage) await wage.publish(head);
-        if (socialDayZero) await socialDayZero.publish(head);
-      },
+      publishDomainDue: createRegisteredContinuousHeadPublisher({
+        industry,
+        wage,
+        socialDayZero,
+      }),
     });
     const registerSchedule = createRegisteredContinuousScheduleDrain(scope);
     const clock = createRegisteredContinuousClockPort({

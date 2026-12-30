@@ -252,6 +252,28 @@ export function createRegisteredContinuousClockPort(input: {
   return Object.freeze({ advanceAndStage });
 }
 
+type DuePublisher = { publish(head: Head): Promise<void> };
+
+/** Each registered source reads only the earliest pending event at this
+ * checkpoint. Core has already ordered the same events. Never look past an
+ * unhandled head. The database still decides its status in every case. */
+export function createRegisteredContinuousHeadPublisher(input: {
+  readonly industry: DuePublisher;
+  readonly wage: DuePublisher | null;
+  readonly socialDayZero: DuePublisher | null;
+}) {
+  return async (head: Head, eventType: string): Promise<void> => {
+    switch (eventType) {
+      case 'INDUSTRY_FIRST_DAY_WORK_DUE_V1':
+        return input.industry.publish(head);
+      case 'INDUSTRY_OPERATING_WAGE_DUE_V1':
+        return input.wage?.publish(head);
+      case 'SOCIAL_JOB_MATCH_DAY_ZERO_DUE_V1':
+        return input.socialDayZero?.publish(head);
+    }
+  };
+}
+
 /** Bind only in the trusted continuous host. The DB owner locates the exact
  * scheduler head and its registered domain publisher; this adapter cannot
  * enqueue arbitrary command JSON or assert a receipt. */
@@ -260,7 +282,7 @@ export function createRegisteredContinuousDueStage(input: {
   readonly registrationRef: string;
   readonly database: Database;
   readonly checkInMs: number;
-  readonly publishDomainDue?: (head: Head) => Promise<void>;
+  readonly publishDomainDue?: (head: Head, eventType: string) => Promise<void>;
 }) {
   if (
     ![input.worldId, input.registrationRef].every((x) => ref.test(x)) ||
@@ -276,8 +298,9 @@ export function createRegisteredContinuousDueStage(input: {
     head: Head;
     due: ReturnType<typeof pendingDueSimulationEventsInOrder>;
   }): Promise<StageResult> => {
-    if (due.length && input.publishDomainDue)
-      await input.publishDomainDue(head);
+    const first = due[0];
+    if (first && input.publishDomainDue)
+      await input.publishDomainDue(head, first.eventType);
     const r = await input.database.query<{ d: unknown }>(
       'select world_v2.process_continuous_due_head($1,$2,$3,$4) d',
       [input.worldId, input.registrationRef, head.revision, head.factSha256],
