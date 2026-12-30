@@ -1,3 +1,4 @@
+import { readNewIndustryWageCutoffFrom } from '../../apps/world-worker/src/persistence/postwar-industry-wage-publication-cutoff.js';
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { AUTHENTICATED_OFFICE_COMMAND_PATH } from '@econmind/core/authenticated-office-command-contract';
@@ -5,7 +6,20 @@ import { createBoundedAuthenticatedOfficeCommandService } from '../../apps/world
 import { createPostwarOfficeCommandFetchHandler } from '../../apps/world-api/src/runtime/postwar-office-command-fetch-handler.js';
 import * as boundedBindings from '../../apps/world-api/src/integration/bounded-office-command-binding.js';
 import { createPostgresServerReadBindingProvider } from '../../apps/world-api/src/integration/postgres-full-read-provider.js';
+import { createRegisteredContinuousClockPort } from '../../apps/world-api/src/runtime/registered-continuous-clock.js';
+import { createRegisteredManualQueueCheck } from '../../apps/world-api/src/runtime/registered-continuous-manual-queue.js';
+import { createRegisteredResident } from '../../apps/world-api/src/runtime/registered-resident-consumer.js';
 import {
+  advanceClockInput,
+  advanceRunningSimulationScheduler,
+  createSimulationScheduler,
+  scheduleEventInput,
+  scheduledEventId,
+  scheduleSimulationEvent,
+  schedulerPriorityId,
+  serializeSimulationSchedulerState,
+  SimTime,
+  startSimulationSeason,
   parseWorldWriterLease,
   validatePoliticalCapitalSnapshot,
   type CaptainPoliticalCapitalSourceSnapshot,
@@ -203,6 +217,7 @@ async function positiveFixture(country = 'COUNTRY_01', nativePilot = false) {
   };
   return {
     ...f,
+    database,
     request,
     runtime,
     service,
@@ -616,6 +631,53 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
       }
     }
   });
+  it('blocks a new wage at the held head until the prior manual command is final', async () => {
+    const f = await positiveFixture();
+    const check = () =>
+      f.database.transaction((tx) =>
+        readNewIndustryWageCutoffFrom(tx, f.request.worldId, f.config.clock),
+      );
+    try {
+      expect((await check()).head.worldVersion).toBe('0');
+      expect(await f.call()).toMatchObject({ httpStatus: 202 });
+      for (const tick of ['16000', '16010']) {
+        f.server.simTime = tick;
+        await expect(check()).rejects.toThrow(
+          'INDUSTRY_OPERATING_WAGE_RUNTIME:MANUAL_QUEUE_BUSY',
+        );
+      }
+      expect(await f.call()).toMatchObject({
+        httpStatus: 200,
+        body: { state: { status: 'QUEUED', source: 'EXISTING' } },
+      });
+      expect(await f.counts()).toMatchObject({
+        command_submission: 1,
+        command_queue: 1,
+        command_receipt: 0,
+        authoritative_event: 0,
+      });
+      f.runtime.consumer.startPreparation();
+      expect(await f.runtime.consumer.consumeOnce()).toMatchObject({
+        status: 'PROCESSED',
+        receipt: { outcome: 'COMMITTED' },
+      });
+      expect(await check()).toEqual({
+        head: { worldVersion: '1', eventSequence: '1' },
+        sim: '16010',
+      });
+      expect(await f.runtime.consumer.consumeOnce()).toEqual({
+        status: 'IDLE',
+      });
+      expect(await f.counts()).toMatchObject({
+        command_submission: 1,
+        command_queue: 1,
+        command_receipt: 1,
+        authoritative_event: 1,
+      });
+    } finally {
+      await f.runtime.consumer.stop();
+    }
+  });
   // TEST_ONLY queue shape at the intake cutoff. No publisher, economic result or
   // receipt is inferred from these two pre-existing test rows.
   async function queueAutomatic(
@@ -648,6 +710,232 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
       [f.request.worldId, id, tick],
     );
   }
+
+  // TEST_ONLY. Keep the original authenticated Captain path and sole Worker.
+  // Only the clock owner and due publisher are fixtures. Reaching a WAGE
+  // boundary here never issues a payment or claims a production receipt.
+  it.each([false, true])(
+    'drains accepted manual before WAGE (replace runtime: %s)',
+    async (restart) => {
+      const f = await positiveFixture('COUNTRY_70', false);
+      const { worldId, commandId } = f.request;
+      const scope = {
+        worldId,
+        workerId: 'WORKER_TEST_ONLY_POSITIVE_INTAKE',
+        registrationRef: 'REG_TEST_ONLY_WAGE_ORDER',
+        fencingToken: '1',
+        checkInMs: 3000,
+      };
+      const at = f.config.clock.nowReal();
+      const lease = parseWorldWriterLease({
+        schemaVersion: 'world-writer-lease-v1',
+        worldId,
+        holderId: scope.workerId,
+        fencingToken: scope.fencingToken,
+        acquiredAtReal: at,
+        renewedAtReal: at,
+        expiresAtReal: new Date(Date.parse(at) + 60_000).toISOString(),
+      });
+      const advance = (
+        s: ReturnType<typeof createSimulationScheduler>,
+        ms: string,
+      ) => advanceRunningSimulationScheduler(s, advanceClockInput(ms)).state;
+      const wage = 'INDUSTRY_OPERATING_WAGE_DUE_V1';
+      const plan = scheduleSimulationEvent(
+        advance(startSimulationSeason(createSimulationScheduler()), '1600'),
+        scheduleEventInput(
+          scheduledEventId('WORK_TEST_ONLY'),
+          wage,
+          SimTime.fromTicks('16010'),
+          'TEST_ONLY_FUTURE_WAGE',
+          schedulerPriorityId('ORDER_PRIORITY_000'),
+        ),
+      );
+      const checkpoint = (
+        state: typeof plan,
+        revision: string,
+        observedAt: string,
+      ) => {
+        const schedulerBytes = serializeSimulationSchedulerState(state);
+        return {
+          startReceiptId: 'START_TEST_ONLY',
+          revision,
+          observedAt,
+          schedulerBytes,
+          schedulerSha256: sha(schedulerBytes),
+          simTime: state.clock.simTime.toCanonicalValue(),
+          factSha256: sha(revision + schedulerBytes),
+        };
+      };
+      const before = checkpoint(plan, '1', at);
+      const after = checkpoint(
+        advance(plan, '1'),
+        '2',
+        new Date(Date.parse(at) + 1).toISOString(),
+      );
+      const queue = () =>
+        createRegisteredManualQueueCheck({ worldId, database: f.database });
+      const seen: string[] = [];
+      let runtime = f.runtime,
+        head = before;
+      try {
+        const first = queue();
+        expect(await first(head)).toBe('CLEAR');
+        expect(await f.call()).toMatchObject({
+          httpStatus: 202,
+          body: { ok: true, state: { status: 'QUEUED', source: 'NEW' } },
+        });
+        if (restart) {
+          await runtime.consumer.stop();
+          runtime = f.construct();
+        }
+        const checkManualQueue = restart ? queue() : first;
+        const database = {
+          async query<Row extends object>(
+            sql: string,
+            params: readonly unknown[],
+          ) {
+            if (sql.includes('read_season1_runtime_clock_checkpoint')) {
+              seen.push('read:' + head.simTime);
+            } else {
+              expect(sql).toContain('advance_season1_runtime_clock');
+              expect(params).toEqual([
+                worldId,
+                scope.registrationRef,
+                before.revision,
+                before.factSha256,
+              ]);
+              const result = await f.database.query(
+                `select q.queue_state,q.attempt_count::text,r.outcome,r.sim_time::text,
+            r.world_version_before::text,r.world_version_after::text from world_v2.command_queue q
+            join world_v2.command_receipt r using(world_id,command_id) where q.world_id=$1 and q.command_id=$2`,
+                [worldId, commandId],
+              );
+              expect(result.rows).toEqual([
+                {
+                  queue_state: 'FINALIZED',
+                  attempt_count: '1',
+                  outcome: 'COMMITTED',
+                  sim_time: '16000',
+                  world_version_before: '0',
+                  world_version_after: '1',
+                },
+              ]);
+              seen.push('advance');
+              head = after;
+              f.server.simTime = head.simTime;
+            }
+            return { rows: [{ s: head } as unknown as Row] };
+          },
+        };
+        const clock = createRegisteredContinuousClockPort({
+          ...scope,
+          database,
+          checkManualQueue,
+          async stageDue({ head: checked, due }) {
+            if (due.length === 0) {
+              expect(checked).toEqual(before);
+              seen.push('verify:CURRENT');
+              return { state: 'CURRENT', checkInMs: scope.checkInMs };
+            }
+            expect(checked).toEqual(after);
+            expect(due.map((e) => e.eventType)).toEqual([wage]);
+            seen.push('WAGE');
+            return { state: 'HOLD', checkInMs: scope.checkInMs };
+          },
+        });
+        const abort = new AbortController();
+        let turns = 0;
+        const resident = createRegisteredResident({
+          ...scope,
+          idleMinMs: 1,
+          idleMaxMs: 1,
+          renewBeforeMs: 100,
+          lease: {
+            status: () => ({ ready: true, lastConfirmedLease: lease }),
+            async renew() {
+              throw Error('unexpected renewal');
+            },
+            async drain() {},
+          },
+          async observe() {
+            if (++turns === 3) abort.abort();
+            return {
+              ...scope,
+              revision: '1',
+              observedAtReal: head.observedAt,
+              mode: 'RUNNING',
+              intake: 'ELIGIBLE',
+              recovery: 'CLEAR',
+              executionMode: 'CONTINUOUS',
+            };
+          },
+          advanceAndStage: clock.advanceAndStage,
+        });
+        runtime.consumer.startPreparation();
+        await resident.run({
+          worldId,
+          signal: abort.signal,
+          ready: () => true,
+          consumer: {
+            async consumeOnce() {
+              expect(resident.commandRecoveryRequired()).toBe(true);
+              expect(head).toEqual(before);
+              return runtime.consumer.consumeOnce();
+            },
+          },
+          report(step) {
+            expect(step).toMatchObject({
+              status: 'PROCESSED',
+              commandId,
+              recoveryRequired: false,
+            });
+            expect(resident.commandRecoveryRequired()).toBe(true);
+            seen.push('committed');
+          },
+        });
+        expect(seen).toEqual([
+          'read:16000',
+          'verify:CURRENT',
+          'committed',
+          'read:16000',
+          'advance',
+          'read:16010',
+          'WAGE',
+        ]);
+        expect(await f.counts()).toMatchObject({
+          command_submission: 1,
+          command_queue: 1,
+          command_receipt: 1,
+          authoritative_event: 1,
+        });
+      } finally {
+        await runtime.consumer.stop();
+      }
+    },
+  );
+
+  it('holds an already bound automatic and manual pair at the original version', async () => {
+    const f = await positiveFixture();
+    try {
+      expect((await f.call()).httpStatus).toBe(202);
+      await queueAutomatic(f, 'COMMAND_TEST_ONLY_ALREADY_BOUND', '16010', '0');
+      const check = createRegisteredManualQueueCheck({
+        worldId: f.request.worldId,
+        database: f.database,
+      });
+      expect(await check({ simTime: '16000' })).toBe('HOLD');
+      expect(await check({ simTime: '16010' })).toBe('HOLD');
+      expect(await f.counts()).toMatchObject({
+        command_submission: 2,
+        command_queue: 2,
+        command_receipt: 0,
+        authoritative_event: 0,
+      });
+    } finally {
+      await f.runtime.consumer.stop();
+    }
+  });
 
   it.each([
     ['COMMAND_Z_TEST_ONLY_DUE', '16000'],
@@ -694,6 +982,12 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
         httpStatus: 202,
         body: { ok: true, state: { source: 'NEW', status: 'QUEUED' } },
       });
+      const check = createRegisteredManualQueueCheck({
+        worldId: f.request.worldId,
+        database: f.database,
+      });
+      expect(await check({ simTime: '16000' })).toBe('DRAIN');
+      expect(await check({ simTime: '16001' })).toBe('HOLD');
       f.server.simTime = '16001';
       expect(await f.call()).toMatchObject({
         httpStatus: 200,
@@ -737,6 +1031,13 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
             [f.request.commandId],
           );
         }
+        const check = createRegisteredManualQueueCheck({
+          worldId: f.request.worldId,
+          database: f.database,
+        });
+        expect(await check({ simTime: '16000' })).toBe(
+          state === 'EXECUTING' ? 'HOLD' : 'DRAIN',
+        );
         expect(await f.call(another)).toMatchObject({
           httpStatus: 409,
           body: {

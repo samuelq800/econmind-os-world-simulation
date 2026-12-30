@@ -86,7 +86,11 @@ export interface RegisteredResidentInput {
     current: Observation,
     lease: WorldWriterLease,
   ) => Promise<
-    Readonly<{ state: 'CURRENT' | 'BACKLOG' | 'HOLD'; checkInMs: number }>
+    Readonly<{
+      state: 'CURRENT' | 'BACKLOG' | 'HOLD';
+      checkInMs: number;
+      drainOnly?: true;
+    }>
   >;
   readonly idleMinMs: number;
   readonly idleMaxMs: number;
@@ -489,7 +493,12 @@ export function createRegisteredResident(
           continue;
         }
         deadline = Math.min(deadline, refreshAt);
-        until = due.state === 'CURRENT' && intake === 'ELIGIBLE' ? deadline : 0;
+        until =
+          due.state === 'CURRENT' &&
+          due.drainOnly !== true &&
+          intake === 'ELIGIBLE'
+            ? deadline
+            : 0;
         let processed = false;
         if (due.state !== 'HOLD') {
           await runRegisteredConsumer({

@@ -55,6 +55,7 @@ import type {
   AtomicTransitionCandidateFactory,
   AtomicTransitionDraft,
 } from './atomic-transition-repository.js';
+import { readNewIndustryWageCutoffFrom } from './postwar-industry-wage-publication-cutoff.js';
 import type { SqlExecutor, SqlDatabase } from './sql-database.js';
 export const INDUSTRY_OPERATING_WAGE_SOURCE_PURPOSE =
   'INDUSTRY_OPERATING_WAGE_PAYMENT_SOURCE_RECHECK_V1' as const;
@@ -667,23 +668,11 @@ export function createPostwarIndustryOperatingWageRuntime(input: {
             [world, bound.workerId, at],
           );
           if (lease.rows.length !== 1) invalid('ACTUAL_CURRENT_LEASE_REQUIRED');
-          const h = await tx.query<{
-            world_version: string;
-            event_sequence: string;
-          }>(
-            'select world_version::text,event_sequence::text from world_v2.world_head where world_id=$1 for share',
-            [world],
+          const { head, sim } = await readNewIndustryWageCutoffFrom(
+            tx,
+            world,
+            bound.clock,
           );
-          if (h.rows.length !== 1 || !h.rows[0])
-            invalid('ACTUAL_PUBLICATION_HEAD_REQUIRED');
-          const head = {
-            worldVersion: h.rows[0].world_version,
-            eventSequence: h.rows[0].event_sequence,
-          };
-          const state = scope
-              ? await readRegisteredWorldExecutionFrom(tx, bound.clock)
-              : null,
-            sim = state ? state.simTime : await bound.clock.simTime(world);
           const ctx = await readPostwarIndustryRunStateFrom(tx, {
             socialConnection: bound.socialConnection,
             worldId: world,

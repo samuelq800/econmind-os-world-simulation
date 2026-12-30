@@ -1,6 +1,8 @@
 /** Transport dispatch fixtures only, not SQL/admission/economic acceptance.
  * Actual bounded services and current SQL authorization remain mandatory. */
 import { describe, it, expect } from 'vitest';
+import { createRegisteredOfficeWriteWindow } from '../../apps/world-api/src/runtime/registered-continuous-office-window.js';
+import { trackRequestCompletion } from '../../apps/world-api/src/runtime-preparation/request-completion.js';
 import { CAPTAIN_POLITICAL_CAPITAL_COMMAND } from '@econmind/core';
 import { createPostwarCaptainConnection } from '../../apps/world-api/src/runtime/postwar-captain-connection.js';
 import { runRegisteredConsumer } from '../../apps/world-api/src/runtime/registered-consumer-runner.js';
@@ -117,6 +119,85 @@ function ports() {
   return { finance, social, calls, stops };
 }
 describe('fixed dual-office standard Node entry', () => {
+  it('waits for actual write cleanup before the next clock turn without blocking receipt recovery', async () => {
+    // A service may return before its tracked work has settled. Keep this
+    // entirely in memory and exercise the actual office mux and drain.
+    const p = ports(),
+      busy = Promise.withResolvers<void>(),
+      entered = Promise.withResolvers<void>();
+    let reads = 0,
+      drainOnly = false,
+      closed = false;
+    const window = createRegisteredOfficeWriteWindow(async () => {
+      reads++;
+      return {
+        state: 'CURRENT',
+        checkInMs: 1000,
+        ...(drainOnly ? { drainOnly: true as const } : {}),
+      };
+    }, 1000);
+    const gate = window.bind(() => closed);
+    const check = () => window.checkQueue({} as never, {} as never);
+    const route = createPostwarOfficeCommandFetchHandler(
+      {
+        finance: {
+          ...p.finance,
+          handleCommand(input) {
+            trackRequestCompletion(busy.promise);
+            entered.resolve();
+            return p.finance.handleCommand(input);
+          },
+        },
+      },
+      gate,
+    );
+    const request = envelope('FINANCE', financeType);
+    const send = (recover = false) =>
+      route.handle(
+        new Request(
+          origin + (recover ? '/v1/command-recovery' : '/v1/office-command'),
+          {
+            method: 'POST',
+            headers: { origin, 'content-type': 'application/json' },
+            body: JSON.stringify(recover ? recovery(request) : request),
+          },
+        ),
+      );
+    try {
+      expect(gate()).toBe(true);
+      await check();
+      expect(gate()).toBe(false);
+      const incoming = send();
+      await entered.promise;
+      expect((await check()).state).toBe('HOLD');
+      expect(reads).toBe(1);
+      expect(gate()).toBe(true);
+      await send(true);
+      expect(p.calls.map((x) => x.operation)).toEqual(['command', 'recovery']);
+      expect(await (await send())?.json()).toMatchObject({
+        state: { status: 'REJECTED', submitted: false, queued: false },
+      });
+      expect(p.calls).toHaveLength(2);
+      expect((await check()).state).toBe('HOLD');
+      busy.resolve();
+      await incoming;
+      drainOnly = true;
+      expect(await check()).toMatchObject({
+        state: 'CURRENT',
+        drainOnly: true,
+      });
+      expect(gate()).toBe(true);
+      drainOnly = false;
+      await check();
+      expect(gate()).toBe(false);
+      closed = true;
+      expect(gate()).toBe(true);
+      expect(reads).toBe(3);
+    } finally {
+      busy.resolve();
+      await route.stop();
+    }
+  });
   it('requires an exclusive explicit PREOPEN HTTP action and closed lobby flags', () => {
     const path = '/run/econmind/node.json';
     const action = parseRegisteredNodeArguments([
