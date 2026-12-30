@@ -32,11 +32,40 @@ export const POSTWAR_NARROW_GOODS_TYPES: readonly string[] = Object.freeze([
   NARROW_TREASURY_GCU_SHIPMENT_COMMAND_TYPE,
   NARROW_TREASURY_GCU_DELIVERY_COMMAND_TYPE,
 ]);
+/** One bounded reference per committed movement. Keep actor, submission and
+ * authorization data out of the derived history. The enclosing reducer checks
+ * the final receipt and the event group, including across page boundaries. */
+function movement(
+  frame: FinanceNativeBudgetCanonicalFrame,
+  posting: InventoryPosting,
+) {
+  const event = frame.events[0]!;
+  return Object.freeze({
+    commandId: frame.command.commandId,
+    commandFingerprint: frame.command.fingerprint,
+    eventId: event.eventId,
+    eventSequence: event.sequence,
+    worldVersion: frame.transition.worldVersionAfter,
+    simTime: frame.command.simTime.toCanonicalValue(),
+    inventoryPostingId: posting.postingId,
+    inventoryPostingFingerprint: posting.fingerprint,
+  });
+}
+type Movement = ReturnType<typeof movement>;
 export interface PostwarNarrowGoodsReplayEntry {
   readonly transfer: CanonicalCommand;
   readonly reservation: InventoryAccount;
   readonly shipmentId: string | null;
   readonly delivered: boolean;
+  readonly reservationEvidence: Movement;
+  readonly shipmentEvidence: Movement | null;
+  readonly deliveryEvidence: Readonly<
+    Movement & {
+      financialBatchId: string;
+      financialBatchFingerprint: string;
+      settlement: Readonly<{ amount: string; currency: string }>;
+    }
+  > | null;
 }
 function invalid(reason: string): never {
   throw new DomainError(
@@ -152,6 +181,9 @@ export function replayPostwarNarrowGoodsFrame(input: {
         reservation: destination,
         shipmentId: null,
         delivered: false,
+        reservationEvidence: movement(frame, expected),
+        shipmentEvidence: null,
+        deliveryEvidence: null,
       }),
     );
   } else {
@@ -194,7 +226,11 @@ export function replayPostwarNarrowGoodsFrame(input: {
       inventory = reduced.inventory.state;
       entries.set(
         entry.transfer.commandId,
-        Object.freeze({ ...entry, shipmentId: terms.shipmentId }),
+        Object.freeze({
+          ...entry,
+          shipmentId: terms.shipmentId,
+          shipmentEvidence: movement(frame, expected),
+        }),
       );
       if (
         event.eventType !== 'NARROW_TREASURY_GCU_SHIPPED_V1' ||
@@ -268,7 +304,19 @@ export function replayPostwarNarrowGoodsFrame(input: {
       financial = reduced.financial.state;
       entries.set(
         entry.transfer.commandId,
-        Object.freeze({ ...entry, delivered: true }),
+        Object.freeze({
+          ...entry,
+          delivered: true,
+          deliveryEvidence: Object.freeze({
+            ...movement(frame, expected),
+            financialBatchId: reduced.settlement.batchId,
+            financialBatchFingerprint: reduced.settlement.fingerprint,
+            // Both legs represent the same payment. Count it only once.
+            settlement: Object.freeze(
+              reduced.settlement.legs[0]!.amount.toCanonicalValue(),
+            ),
+          }),
+        }),
       );
       if (
         event.eventType !== 'NARROW_TREASURY_GCU_DELIVERED_V1' ||

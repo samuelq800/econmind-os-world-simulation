@@ -2,6 +2,12 @@
 import { describe, it, expect } from 'vitest';
 import * as C from '../../packages/core/src/index.js';
 import {
+  prepareFinanceSocialReplayContinuation,
+  appendFinanceSocialReplayPage,
+  readPostwarNarrowGoodsReceiptHistory,
+  retireFinanceSocialReplayContinuation,
+} from '../../packages/core/src/commands/finance-social-replay-continuation.js';
+import {
   prepareFinanceSocialLedger,
   prepareFinanceSocialLedgerFromOpening,
   replayPreparedFinanceSocialFxLedger,
@@ -556,6 +562,127 @@ describe('complete Budget/FX/Goods current ledger replay (TEST_ONLY economic ori
     ).toThrow();
     expect('dueSimTime' in shipped[0]!).toBe(false);
     expect('destination' in shipped[0]!).toBe(false);
+  });
+
+  it('retains original movement and single payment evidence across complete replay pages', async () => {
+    const { f, frames, reserve, shipment, delivery } = await chain();
+    const headAt = (n: number) => ({
+      worldVersion: frames[n - 1]?.transition.worldVersionAfter ?? '0',
+      eventSequence: frames[n - 1]?.events.at(-1)?.sequence ?? '0',
+    });
+    const read = (ends: number[]) => {
+      const expectedHead = headAt(ends.at(-1)!);
+      const anchor = {
+        worldId: world,
+        seedFingerprint: f.f.seed.fingerprint,
+        expectedHead,
+      };
+      let cursor = prepareFinanceSocialReplayContinuation(
+        {
+          opening: f.f.ledgers,
+          socialCountries: [f.social],
+          fxOriginals: f.fxOriginals,
+          openingEncumbrances: f.openingEncumbrances,
+          expectedHead,
+        },
+        sha,
+      );
+      let from = 0;
+      const request = () => ({
+        continuation: cursor,
+        ...anchor,
+        transferCommandId: reserve.command.commandId,
+        observedSimTime: '1',
+      });
+      for (const end of ends) {
+        const page = frames.slice(from, end);
+        cursor = appendFinanceSocialReplayPage({
+          continuation: cursor,
+          page: {
+            schemaVersion: 'finance-social-replay-page-v1',
+            ...anchor,
+            fromHead: headAt(from),
+            throughHead: headAt(end),
+            frames: page,
+            framesSha256: C.canonicalSha256(C.canonicalHashInput(page), sha),
+          },
+          sha256Hex: sha,
+        });
+        if (end !== ends.at(-1))
+          expect(() => readPostwarNarrowGoodsReceiptHistory(request())).toThrow(
+            'exact head',
+          );
+        from = end;
+      }
+      try {
+        const input = request();
+        const result = readPostwarNarrowGoodsReceiptHistory(input);
+        expect(readPostwarNarrowGoodsReceiptHistory(input)).toEqual(result);
+        for (const change of [
+          { worldId: 'OTHER_WORLD' },
+          { seedFingerprint: 'sha256:' + 'a'.repeat(64) },
+          { expectedHead: headAt(0) },
+          { expectedHead: { ...expectedHead, eventSequence: '100' } },
+          { observedSimTime: '0' },
+          { transferCommandId: shipment.command.commandId },
+        ])
+          expect(() =>
+            readPostwarNarrowGoodsReceiptHistory({ ...input, ...change }),
+          ).toThrow();
+        return result;
+      } finally {
+        retireFinanceSocialReplayContinuation(cursor);
+      }
+    };
+    const expectedMovement = (frame: FinanceNativeBudgetCanonicalFrame) => {
+      const posting = frame.inventoryPostings[0] as C.InventoryPosting;
+      return {
+        commandId: frame.command.commandId,
+        commandFingerprint: frame.command.fingerprint,
+        eventId: frame.events[0]!.eventId,
+        eventSequence: frame.events[0]!.sequence,
+        worldVersion: frame.transition.worldVersionAfter,
+        simTime: frame.command.simTime.toCanonicalValue(),
+        inventoryPostingId: posting.postingId,
+        inventoryPostingFingerprint: posting.fingerprint,
+      };
+    };
+    const reserved = read([3]);
+    expect(reserved).toMatchObject({
+      classification: 'COMMITTED_NARROW_GOODS_HISTORY_DATA_ONLY',
+      head: headAt(3),
+      quantity: { amount: '2' },
+      reservation: expectedMovement(reserve),
+      shipmentId: null,
+      shipment: null,
+      delivery: null,
+    });
+    const shipped = read([3, 4]);
+    expect(shipped).toMatchObject({
+      reservation: reserved.reservation,
+      shipmentId: 'SHIPMENT_GOODS_TEST_ONLY',
+      shipment: expectedMovement(shipment),
+      delivery: null,
+    });
+    const settled = read([3, 4, 5]);
+    const batch = delivery
+      .financialPostingBatches[0] as C.FinancialPostingBatch;
+    expect(settled).toEqual(read([5]));
+    expect(settled).toMatchObject({
+      head: headAt(5),
+      reservation: reserved.reservation,
+      shipment: shipped.shipment,
+      delivery: {
+        ...expectedMovement(delivery),
+        financialBatchId: batch.batchId,
+        financialBatchFingerprint: batch.fingerprint,
+        settlement: { amount: '6', currency: 'GCU' },
+      },
+    });
+    expect(Object.isFrozen(settled.delivery?.settlement)).toBe(true);
+    expect(settled).not.toHaveProperty('dueSimTime');
+    expect(settled).not.toHaveProperty('route');
+    expect(() => read([2])).toThrow('reservation required');
   });
 
   it('actually replays Budget→FX→Reserve→Ship→Deliver with exact current inventory and GCU balances', async () => {
