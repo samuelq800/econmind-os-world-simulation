@@ -1,6 +1,9 @@
 /** Sequential complete-domain replay DATA. A continuation is neither source
  * admission nor a lease, actor authorization, currentness or commit capability. */
 import { DomainError, DOMAIN_ERROR_CODES } from '../errors.js';
+import { SimTime } from '../numeric/sim-time.js';
+import type { PostwarNarrowGoodsReplayEntry } from '../transfers/postwar-narrow-trade-mixed-replay.js';
+import { parseNarrowTreasuryGcuTransferTerms } from '../transfers/narrow-treasury-gcu-transfer.js';
 import {
   canonicalSerialize,
   canonicalHashInput,
@@ -490,4 +493,68 @@ export function retireFinanceSocialReplayContinuation(
   if (!continuations.has(continuation))
     invalid('genuine live continuation required');
   continuations.delete(continuation);
+}
+
+export interface PostwarNarrowGoodsReceiptHistory {
+  readonly classification: 'COMMITTED_NARROW_GOODS_HISTORY_DATA_ONLY';
+  readonly worldId: string;
+  readonly seedFingerprint: string;
+  readonly head: FinanceSocialReplayHead;
+  readonly sellerCountryId: string;
+  readonly buyerCountryId: string;
+  readonly commodityId: string;
+  readonly quantity: Readonly<{ amount: string; unit: string }>;
+  readonly reservationId: string;
+  readonly shipmentId: string | null;
+  readonly reservation: PostwarNarrowGoodsReplayEntry['reservationEvidence'];
+  readonly shipment: PostwarNarrowGoodsReplayEntry['shipmentEvidence'];
+  readonly delivery: PostwarNarrowGoodsReplayEntry['deliveryEvidence'];
+}
+
+/** Historical data for a single committed transfer at a complete, pinned
+ * head. No route, promised time, current authority or absence of obligations
+ * can be inferred from this record. It is never a scheduler registration. */
+export function readPostwarNarrowGoodsReceiptHistory(input: {
+  readonly continuation: FinanceSocialReplayContinuation;
+  readonly worldId: string;
+  readonly seedFingerprint: string;
+  readonly expectedHead: FinanceSocialReplayHead;
+  readonly observedSimTime: string;
+  readonly transferCommandId: string;
+}): PostwarNarrowGoodsReceiptHistory {
+  const view = lookup(input.continuation);
+  if (
+    !view.complete ||
+    view.worldId !== input.worldId ||
+    view.seedFingerprint !== input.seedFingerprint ||
+    !same(view.head, head(input.expectedHead))
+  )
+    invalid('complete same-World Goods history at exact head required');
+  const entry = view.result.narrowGoodsTransfers?.find(
+    (x) => x.transfer.commandId === input.transferCommandId,
+  );
+  if (!entry?.reservation.reservationId)
+    invalid('committed Goods reservation required');
+  const last = view.lastPage.frames.at(-1);
+  if (
+    !last ||
+    last.command.simTime.ticks > SimTime.fromTicks(input.observedSimTime).ticks
+  )
+    invalid('Goods history exceeds observation time');
+  const terms = parseNarrowTreasuryGcuTransferTerms(entry.transfer);
+  return Object.freeze({
+    classification: 'COMMITTED_NARROW_GOODS_HISTORY_DATA_ONLY',
+    worldId: view.worldId,
+    seedFingerprint: view.seedFingerprint,
+    head: view.head,
+    sellerCountryId: terms.sellerCountryId,
+    buyerCountryId: terms.buyerCountryId,
+    commodityId: terms.commodityId,
+    quantity: Object.freeze(terms.quantity.toCanonicalValue()),
+    reservationId: entry.reservation.reservationId,
+    shipmentId: entry.shipmentId,
+    reservation: entry.reservationEvidence,
+    shipment: entry.shipmentEvidence,
+    delivery: entry.deliveryEvidence,
+  });
 }
