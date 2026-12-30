@@ -1,6 +1,7 @@
 /** Trusted host only. No CLI or HTTP configuration can open this capability. */
 import { Client, type ClientConfig } from 'pg';
 import { performance } from 'node:perf_hooks';
+import { preopenObservationDeadline } from './registered-preopen-observation.js';
 import { parseWorldWriterLease, type WorldWriterLease } from '@econmind/core';
 import type { RegisteredResidentHost } from './registered-resident-entry.js';
 import type { RegisteredPreopenLease } from './registered-resident-consumer.js';
@@ -217,6 +218,7 @@ export async function connectPreopenPostgres(options: Options) {
     },
     async observe() {
       if (stopped || writing) throw Error('PREOPEN_RECOVERY_REQUIRED');
+      const startedAt = performance.now();
       const signal = AbortSignal.timeout(checkInMs);
       const [f, s] = await Promise.all([
         preopenLease.readLatestFact(signal),
@@ -233,7 +235,11 @@ export async function connectPreopenPostgres(options: Options) {
         Date.parse(f.lease.expiresAtReal) - Date.parse(s.observedAtReal);
       if (!(remaining > 0)) throw Error('PREOPEN_RECOVERY_REQUIRED');
       confirmed = f.lease;
-      confirmedUntil = performance.now() + Math.min(checkInMs, remaining);
+      confirmedUntil = preopenObservationDeadline(
+        startedAt,
+        checkInMs,
+        remaining,
+      );
       return {
         worldId,
         workerId,
