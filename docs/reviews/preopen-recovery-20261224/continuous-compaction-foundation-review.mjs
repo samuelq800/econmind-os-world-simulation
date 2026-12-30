@@ -4,7 +4,7 @@ const sha = (x) => createHash('sha256').update(x).digest('hex');
 const pins = Object.freeze({
   sql: 'ee4db69d412c3305c9a6ad4f83ff4609458a4d4f682374a263febb1adb8e0799',
   consumer: 'a99d9e0bcfff90358e4dc3397b47898380ca3cd8855551a2041510d884aa8b57',
-  clock: '5eeaccda4e6db2fdb5e7dfeb69c5a29da0a112331ba03913ee9495b5298c4776',
+  clock: 'cc7f6fc5d5a7942b714da7e890eb5a07f26797a84fcfcc2458aaea35a4bfb4b4',
 });
 const lit = (s) => "'" + s.replaceAll("'", "''") + "'";
 export function reviewCompactionFoundation(
