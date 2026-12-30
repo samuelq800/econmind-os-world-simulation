@@ -1,5 +1,10 @@
 import { readFile } from 'node:fs/promises';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { AUTHENTICATED_OFFICE_COMMAND_PATH } from '@econmind/core/authenticated-office-command-contract';
+import { createBoundedAuthenticatedOfficeCommandService } from '../../apps/world-api/src/integration/bounded-authenticated-office-command-service.js';
+import { createPostwarOfficeCommandFetchHandler } from '../../apps/world-api/src/runtime/postwar-office-command-fetch-handler.js';
+import * as boundedBindings from '../../apps/world-api/src/integration/bounded-office-command-binding.js';
+import { createPostgresServerReadBindingProvider } from '../../apps/world-api/src/integration/postgres-full-read-provider.js';
 import {
   parseWorldWriterLease,
   validatePoliticalCapitalSnapshot,
@@ -503,6 +508,113 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
       command_submission: 1,
       command_queue: 1,
     });
+  });
+  it('bounded HTTP reports a confirmed busy decision and keeps a failed rollback uncertain', async () => {
+    const f = await positiveFixture('COUNTRY_70', false);
+    const origin = 'https://test-only.invalid';
+    // This TEST_ONLY fixture implements the original persisted SQL binding,
+    // not the postwar projection header. Substitute only its binding reader
+    // while constructing the handler. The actual request, SQL intake,
+    // transaction, error mapping and HTTP response remain under test.
+    const createHandler = () => {
+      const provider = vi
+        .spyOn(boundedBindings, 'createBoundedOfficeCommandBindingProvider')
+        .mockImplementation(createPostgresServerReadBindingProvider);
+      try {
+        const commands = createBoundedAuthenticatedOfficeCommandService({
+          ...f.config,
+          runtime: f.runtime,
+        });
+        return createPostwarOfficeCommandFetchHandler({
+          captain: {
+            environment: 'ci',
+            status: 'EXPLICIT_MANUAL_CAPTAIN_CONNECTION',
+            transportOrigins: [origin],
+            handleCommand: commands.handle,
+            async recover() {
+              throw new Error('UNEXPECTED_RECOVERY_REQUEST');
+            },
+            async stop() {
+              commands.invalidateSessionKeyCache();
+            },
+          },
+        });
+      } finally {
+        provider.mockRestore();
+      }
+    };
+    let handler: ReturnType<typeof createHandler> | undefined;
+    try {
+      const route = createHandler();
+      handler = route;
+      const send = async (input: unknown) => {
+        const response = await route.handle(
+          new Request(origin + AUTHENTICATED_OFFICE_COMMAND_PATH, {
+            method: 'POST',
+            headers: {
+              origin,
+              authorization: `Bearer ${f.token()}`,
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify(f.envelope(input)),
+          }),
+        );
+        if (!response) throw new Error('OFFICE_ROUTE_NOT_HANDLED');
+        return response;
+      };
+      const other = {
+        ...f.request,
+        commandId: 'COMMAND_TEST_ONLY_NEXT',
+        idempotencyKey: 'KEY_TEST_ONLY_NEXT',
+        payload: {
+          ...(f.request.payload as object),
+          amount: { amount: '1.25', unit: 'political_capital' },
+        },
+      };
+      const first = await send(f.request);
+      expect(first.status).toBe(202);
+      expect(await first.json()).toMatchObject({
+        ok: true,
+        state: { source: 'NEW', status: 'QUEUED' },
+      });
+      const busy = await send(other);
+      const body: unknown = await busy.json();
+      expect({ status: busy.status, body }, JSON.stringify(body)).toEqual({
+        status: 409,
+        body: {
+          schemaVersion: f.envelope(other).schemaVersion,
+          requestId: f.envelope(other).requestId,
+          ok: false,
+          error: { code: 'OFFICE_QUEUE_BUSY', retryable: false },
+        },
+      });
+      const same = await send(f.request);
+      expect(same.status).toBe(200);
+      expect(await same.json()).toMatchObject({
+        ok: true,
+        state: { source: 'EXISTING', status: 'QUEUED', submitted: false },
+      });
+      f.hooks.loseRollback = true;
+      const uncertain = await send(other);
+      expect(uncertain.status).toBe(503);
+      expect(await uncertain.json()).toMatchObject({
+        ok: false,
+        error: { code: 'UPSTREAM_UNAVAILABLE' },
+      });
+      expect(await f.counts()).toMatchObject({
+        command_submission: 1,
+        command_queue: 1,
+        command_receipt: 0,
+        authoritative_event: 0,
+      });
+    } finally {
+      f.hooks.loseRollback = false;
+      try {
+        await handler?.stop();
+      } finally {
+        await f.runtime.consumer.stop();
+      }
+    }
   });
   it('admits only the original manual decision while the same head is busy and never parks the second', async () => {
     const f = await positiveFixture();
