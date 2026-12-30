@@ -520,6 +520,112 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
       authoritative_event: 0,
     });
   });
+  it('recovers a confirmed queued command after lost acknowledgement and runtime replacement', async () => {
+    const f = await positiveFixture('COUNTRY_70', false);
+    const { worldId, commandId, idempotencyKey } = f.request;
+    const identity = { worldId, commandId, idempotencyKey };
+    try {
+      f.hooks.loseCommit = true;
+      expect(await f.call()).toMatchObject({
+        httpStatus: 503,
+        body: {
+          ok: false,
+          error: { code: 'WRITE_OUTCOME_UNKNOWN', retryable: false },
+        },
+      });
+    } finally {
+      f.hooks.loseCommit = false;
+      await f.runtime.consumer.stop();
+    }
+
+    // Verify durable admission before making any further call. Never replay an
+    // unknown submission on the assumption that its transaction rolled back.
+    const prior = await f.admin(
+      'select command_fingerprint from world_v2.command_submission ' +
+        'where world_id = $1 and command_id = $2 and idempotency_key = $3',
+      [worldId, commandId, idempotencyKey],
+    );
+    expect(prior.rows).toEqual([
+      { command_fingerprint: expect.stringMatching(/^sha256:[a-f0-9]{64}$/u) },
+    ]);
+    const fingerprint = (prior.rows[0] as { command_fingerprint: string })
+      .command_fingerprint;
+    const readFinal = () =>
+      readAuthenticatedPostgresFinalCommandReceipt({
+        executor: { query: ({ text, values }) => f.admin(text, [...values]) },
+        identity,
+        authSubject: parseSupabaseAuthSubject(SUBJECT),
+      });
+    expect(await readFinal()).toBeNull();
+    expect(await f.counts()).toEqual({
+      command_submission: 1,
+      command_queue: 1,
+      authoritative_event: 0,
+      command_receipt: 0,
+      financial_posting_batch: 0,
+      inventory_posting: 0,
+    });
+
+    const runtime = f.construct();
+    try {
+      const service = createAuthenticatedOfficeCommandService({
+        ...f.config,
+        runtime,
+      });
+      const readExisting = () =>
+        service.handle({
+          authorization: 'Bearer ' + f.token(),
+          request: f.envelope(f.request),
+        });
+      expect(await readExisting()).toMatchObject({
+        httpStatus: 200,
+        body: {
+          ok: true,
+          state: { status: 'QUEUED', source: 'EXISTING', submitted: false },
+        },
+      });
+      runtime.consumer.startPreparation();
+      expect(await runtime.consumer.consumeOnce()).toMatchObject({
+        status: 'PROCESSED',
+        receipt: { outcome: 'COMMITTED' },
+      });
+      const final = await readFinal();
+      expect(final).toMatchObject({
+        ...identity,
+        commandFingerprint: fingerprint,
+        outcome: 'COMMITTED',
+        worldVersionBefore: '0',
+        worldVersionAfter: '1',
+      });
+      expect(final?.eventIds).toHaveLength(1);
+      expect(await readExisting()).toMatchObject({
+        httpStatus: 200,
+        body: {
+          ok: true,
+          state: { status: 'FINALIZED', source: 'EXISTING', submitted: false },
+        },
+      });
+      expect(await readFinal()).toEqual(final);
+      expect(await runtime.consumer.consumeOnce()).toEqual({ status: 'IDLE' });
+      expect(await f.counts()).toEqual({
+        command_submission: 1,
+        command_queue: 1,
+        authoritative_event: 1,
+        command_receipt: 1,
+        financial_posting_batch: 0,
+        inventory_posting: 0,
+      });
+      for (const table of ['command_submission', 'command_queue']) {
+        expect(
+          f.queries.filter((q) =>
+            q.sql.startsWith('insert into world_v2.' + table),
+          ),
+        ).toHaveLength(1);
+      }
+    } finally {
+      await runtime.consumer.stop();
+    }
+  });
   it('lost actual local COMMIT acknowledgement reports UNKNOWN and never blindly replays writes', async () => {
     const f = await positiveFixture();
     f.hooks.loseCommit = true;
