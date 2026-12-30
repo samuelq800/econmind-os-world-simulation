@@ -100,7 +100,19 @@ BEGIN
   WHERE c.oid=wage_table AND c.relkind='r' AND c.relrowsecurity AND c.relforcerowsecurity AND c.relowner='world_v2_industry_source_owner'::regrole)
   OR EXISTS(SELECT FROM (VALUES(t.worker_oid),(b.publisher_oid),('world_v2_industry_source_reader'::regrole::oid),('world_v2_industry_source_publisher'::regrole::oid))p(role_oid)
    WHERE has_table_privilege(p.role_oid,wage_table,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') OR has_any_column_privilege(p.role_oid,wage_table,'SELECT,INSERT,UPDATE,REFERENCES'))
-  OR NOT EXISTS(SELECT FROM pg_trigger x WHERE x.tgrelid='world_v2.command_receipt'::regclass AND x.tgname='capture_continuous_industry_wage_schedule' AND x.tgenabled IN('O','A') AND x.tgfoid='private.capture_continuous_industry_wage_schedule()'::regprocedure AND x.tgtype=5)
+  OR (
+    -- Exactly one ordinary, unconditional receipt hook. A WHEN filter can
+    -- silently suppress capture even with a matching function definition.
+    SELECT count(*)=1 AND bool_and(
+      x.tgname='capture_continuous_industry_wage_schedule'
+      AND x.tgenabled IN('O','A') AND x.tgtype=5
+      AND NOT x.tgisinternal AND x.tgconstraint=0 AND x.tgparentid=0
+      AND x.tgqual IS NULL AND x.tgnargs=0
+      AND x.tgoldtable IS NULL AND x.tgnewtable IS NULL)
+    FROM pg_catalog.pg_trigger x
+    WHERE x.tgrelid='world_v2.command_receipt'::regclass
+      AND x.tgfoid='private.capture_continuous_industry_wage_schedule()'::regprocedure
+  ) IS NOT TRUE
   THEN RETURN false;END IF;
  RETURN true;
 END $fn$;

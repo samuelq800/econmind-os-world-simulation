@@ -84,6 +84,15 @@ BEGIN
   previous_sequence:=next_sequence;
   previous_version:=v.world_version_after;paid:=paid+1;
  END LOOP;
+ -- Owner policies legitimately scope reads to this world. Check completeness
+ -- against the locked head before returning even a zero-payment answer.
+ -- One COMMITTED command advances one version; every event advances sequence.
+ IF (SELECT count(*) FROM world_v2.command_receipt r JOIN world_v2.command_submission c
+     USING(world_id,command_id,command_fingerprint)
+     WHERE r.world_id=p_world AND r.outcome='COMMITTED') IS DISTINCT FROM p_version
+ OR (SELECT count(*) FROM world_v2.authoritative_event e
+     WHERE e.world_id=p_world) IS DISTINCT FROM p_sequence
+ THEN RAISE EXCEPTION 'CONTINUOUS_RENT_DUE_HISTORY_INCOMPLETE' USING ERRCODE='55000';END IF;
  due:=starts+(paid+1)::numeric*period;
  ans:=jsonb_build_object('classification','SQL_RENT_DUE_ORIGINAL_DATA_NOT_EXECUTION_AUTHORITY','worldId',p_world,'countryId',p_country,'leaseId',p_lease,
  'seedFingerprint',source.seed_fingerprint,'registrationRef',source.registration_ref,'genesisReceiptFingerprint',source.receipt_fingerprint,

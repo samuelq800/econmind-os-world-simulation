@@ -39,6 +39,9 @@ BEGIN
  THEN RAISE EXCEPTION 'DAILY_EVIDENCE_SCHEDULER_INVALID';END IF;
  IF EXISTS(SELECT FROM jsonb_array_elements(events)x WHERE x->>'status'='PENDING' AND (x->>'dueSimTime')::numeric<=bound)
  THEN RETURN jsonb_build_object('state','WAIT_DUE_EVENTS');END IF;
+ -- A filtered queue cannot establish absence of unfinished work.
+ IF pg_catalog.row_security_active('world_v2.command_queue'::regclass)
+ THEN RAISE EXCEPTION 'DAILY_EVIDENCE_QUEUE_VISIBILITY_REQUIRED' USING errcode='42501';END IF;
  IF EXISTS(SELECT FROM world_v2.command_queue x WHERE x.world_id=p_world AND x.authority_kind='VERSIONED_AUTOMATIC'
  AND x.queue_state<>'FINALIZED' AND x.available_at_sim_time<=bound)
  THEN RETURN jsonb_build_object('state','WAIT_AUTOMATIC_QUEUE');END IF;
@@ -47,6 +50,19 @@ BEGIN
  -- A link absent from the hot head is not itself proof of archival.
  IF row_security_active('private.season1_runtime_due_link') OR row_security_active('private.season1_runtime_due_fact')
  THEN RAISE EXCEPTION 'DAILY_EVIDENCE_DUE_VISIBILITY_REQUIRED';END IF;
+ -- Missing dueSimTime would otherwise disappear in the numeric WHERE.
+ -- Bind even cold links to this epoch and to the original due key first.
+ IF EXISTS(
+  SELECT FROM private.season1_runtime_due_link d WHERE d.world_id=p_world AND (
+   d.start_receipt_id IS DISTINCT FROM h->>'startReceiptId'
+   OR d.event_original->>'status' IS DISTINCT FROM 'PENDING'
+   OR d.event_original->>'scheduledEventId' IS DISTINCT FROM d.event_id
+   OR coalesce(d.event_original->>'dueSimTime','')!~'^(0|[1-9][0-9]{0,18})$'
+   OR coalesce(d.event_original->>'priorityId','') NOT IN ('ORDER_PRIORITY_000','ORDER_PRIORITY_100','ORDER_PRIORITY_200')
+   OR d.due_key IS DISTINCT FROM encode(sha256(convert_to(jsonb_build_array(
+    'season1-due-v1',p_world,d.start_receipt_id,d.event_original-'status')::text,'UTF8')),'hex')
+  )
+ ) THEN RAISE EXCEPTION 'DAILY_EVIDENCE_LINK_SCOPE_INVALID';END IF;
  -- Validate identity before the boundary filter. A changed hot time must
  -- never suppress a due link by reusing its ID on the far side of the day.
  IF EXISTS(
