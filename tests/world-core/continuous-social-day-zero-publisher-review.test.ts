@@ -97,4 +97,38 @@ describe('continuous Social source handoff', () => {
       parseContinuousSocialMatchDayZeroSource({ ...src, dueDayIndex: '1' }),
     ).toThrow();
   });
+  it.each(['59999', '60001', '60010'])(
+    'rejects a shifted day-zero due tick %s before publication',
+    (dueSimTime) => {
+      expect(() =>
+        parseContinuousSocialMatchDayZeroSource({ ...src, dueSimTime }),
+      ).toThrow('CONTINUOUS_SOCIAL_DAY_ZERO_SOURCE_SCOPE');
+    },
+  );
+  it.each(['0', '60000', '86399999'])(
+    'keeps the original tick %s on later real-time delivery',
+    (simTime) => {
+      const s = parseContinuousSocialMatchDayZeroSource({
+        ...src,
+        planSimTime: simTime,
+        dueSimTime: simTime,
+      });
+      const later = command({
+        simTime,
+        submittedAtReal: '2026-12-24T00:05:00.000Z',
+      });
+      expect(() =>
+        assertContinuousSocialMatchDayZeroPublication('WORLD_TEST', s, later),
+      ).not.toThrow();
+    },
+  );
+  it('still rejects the next day even when plan and due ticks agree', () => {
+    expect(() =>
+      parseContinuousSocialMatchDayZeroSource({
+        ...src,
+        planSimTime: '86400000',
+        dueSimTime: '86400000',
+      }),
+    ).toThrow('CONTINUOUS_SOCIAL_DAY_ZERO_SOURCE_SCOPE');
+  });
 });
