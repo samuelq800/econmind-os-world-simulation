@@ -85,7 +85,13 @@ function combinedFixture() {
       expectedQuoteSha256: quote.quoteSha256,
     },
     trade,
-    source: inventoryAccount(trade.inventoryAccounts.sellerAvailable),
+    source: inventoryAccount(
+      tradeSeed.inventoryEntries.find(
+        (e) =>
+          C.canonicalSerialize(e.account) ===
+          distSerialize(trade.inventoryAccounts.sellerAvailable),
+      )!.account,
+    ),
   };
 }
 function setup() {
@@ -473,10 +479,16 @@ function goodsFrame(
     buyerTreasuryLegId: C.financialPostingLegId('LEG_GOODS_BUYER'),
     sellerSettlementLegId: C.financialPostingLegId('LEG_GOODS_SELLER'),
     buyerTreasury: current.financial.accounts.find(
-      (a) => a.accountId === trade.financialAccounts.buyerTreasury.accountId,
+      (a) =>
+        a.accountId ===
+        C.financialAccountId(trade.financialAccounts.buyerTreasury.accountId),
     )!,
     sellerSettlement: current.financial.accounts.find(
-      (a) => a.accountId === trade.financialAccounts.sellerSettlement.accountId,
+      (a) =>
+        a.accountId ===
+        C.financialAccountId(
+          trade.financialAccounts.sellerSettlement.accountId,
+        ),
     )!,
     source: inventory.balances.find((b) => b.account.bucket === 'IN_TRANSIT')!
       .account,
@@ -700,7 +712,7 @@ describe('complete Budget/FX/Goods current ledger replay (TEST_ONLY economic ori
     expect(
       current
         .inventory!.balances.find(
-          (b) => b.account.countryId === f.f.trade.countries.buyer,
+          (b) => b.account.countryId === C.countryId(f.f.trade.countries.buyer),
         )!
         .quantity.toCanonicalValue().amount,
     ).toBe('2');
@@ -709,7 +721,9 @@ describe('complete Budget/FX/Goods current ledger replay (TEST_ONLY economic ori
         .find(
           (p) =>
             p.account.accountId ===
-            f.f.trade.financialAccounts.buyerTreasury.accountId,
+            C.financialAccountId(
+              f.f.trade.financialAccounts.buyerTreasury.accountId,
+            ),
         )!
         .netDebitBalance.amount.toFixed(),
     ).toBe('2');
@@ -718,7 +732,9 @@ describe('complete Budget/FX/Goods current ledger replay (TEST_ONLY economic ori
         .find(
           (p) =>
             p.account.accountId ===
-            f.f.trade.financialAccounts.sellerSettlement.accountId,
+            C.financialAccountId(
+              f.f.trade.financialAccounts.sellerSettlement.accountId,
+            ),
         )!
         .netDebitBalance.amount.toFixed(),
     ).toBe('8');
@@ -846,7 +862,7 @@ describe('complete Budget/FX/Goods current ledger replay (TEST_ONLY economic ori
 });
 
 describe('actual full Goods journal protocol reconstruction, no source capability', () => {
-  it('decodes all five canonical groups and exact three inventory/three financial batches, and rejects a hidden or corrupted row', async () => {
+  async function goodsJournal() {
     const { f, frames } = await chain();
     const { decodeBoundedPostwarJournal } =
       await import('../../apps/world-worker/src/persistence/bounded-postwar-fx-postings.js');
@@ -940,6 +956,144 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
         prefixRow: r,
         journal: decodeBoundedPostwarJournal(r),
       });
+    return { f, frames, raw, decode };
+  }
+  it('reads one Goods history before Worker cursor retirement and closes on errors', async () => {
+    // Use the Worker's journal decoder and package build for the entire fold.
+    // Core source and its package maintain separate genuine-object registries.
+    const { f, raw, decode } = await goodsJournal();
+    const frames = decode(raw).frames;
+    const reserve = frames[2]!,
+      shipment = frames[3]!,
+      delivery = frames[4]!;
+    const D = await import('@econmind/core');
+    const {
+      prepareFinanceSocialReplayContinuation,
+      appendFinanceSocialReplayPage,
+      readFinanceSocialReplayContinuation,
+      retireFinanceSocialReplayContinuation,
+    } = await import('@econmind/core/finance-social-replay-continuation');
+    const { finishPostwarPagedReplay } =
+      await import('../../apps/world-worker/src/persistence/postwar-paged-finance-social-replay.js');
+    const {
+      createPostwarPagedCurrentProof,
+      advancePostwarPagedCurrentProof,
+      readPostwarPagedCurrentProof,
+      retirePostwarPagedCurrentProof,
+    } =
+      await import('../../apps/world-worker/src/persistence/postwar-paged-current-proof.js');
+    const opening = D.rebuildV08LedgersFromLineage({
+      seed: D.parseOpeningSeed(JSON.parse(C.canonicalSerialize(f.f.seed)), sha),
+      sha256Hex: sha,
+    });
+    const fromOpening = (account: C.FinancialAccount) =>
+      opening.financial.accounts.find(
+        (a) => a.accountId === D.financialAccountId(account.accountId),
+      )!;
+    const fxOriginals = f.fxOriginals.map((o) => ({
+      quote: o.quote,
+      treasuryAsset: fromOpening(o.treasuryAsset),
+      treasuryLiability: fromOpening(o.treasuryLiability),
+      bankSettlementAsset: fromOpening(o.bankSettlementAsset),
+      bankSettlementLiability: fromOpening(o.bankSettlementLiability),
+      bankGcuAsset: fromOpening(o.bankGcuAsset),
+    }));
+    const headAt = (n: number) => ({
+      worldVersion: frames[n - 1]?.transition.worldVersionAfter ?? '0',
+      eventSequence: frames[n - 1]?.events.at(-1)?.sequence ?? '0',
+    });
+    const order = {
+      transferCommandId: reserve.command.commandId,
+      observedSimTime: '1',
+    };
+    const finish = (ends: number[], goodsHistory?: typeof order) => {
+      const anchor = {
+        worldId: world,
+        seedFingerprint: f.f.seed.fingerprint,
+        expectedHead: headAt(5),
+      };
+      let cursor = prepareFinanceSocialReplayContinuation(
+        {
+          opening,
+          socialCountries: [],
+          fxOriginals,
+          openingEncumbrances: f.openingEncumbrances,
+          expectedHead: anchor.expectedHead,
+        },
+        sha,
+      );
+      let proof = createPostwarPagedCurrentProof(cursor);
+      let from = 0;
+      let closing = false;
+      try {
+        for (const end of ends) {
+          const page = frames.slice(from, end);
+          cursor = appendFinanceSocialReplayPage({
+            continuation: cursor,
+            page: {
+              schemaVersion: 'finance-social-replay-page-v1',
+              ...anchor,
+              fromHead: headAt(from),
+              throughHead: headAt(end),
+              frames: page,
+              framesSha256: D.canonicalSha256(D.canonicalHashInput(page), sha),
+            },
+            sha256Hex: sha,
+          });
+          proof = advancePostwarPagedCurrentProof({
+            proof,
+            continuation: cursor,
+          });
+          from = end;
+        }
+        closing = true;
+        const result = finishPostwarPagedReplay({
+          continuation: cursor,
+          proof,
+          ...anchor,
+          ...(goodsHistory === undefined ? {} : { goodsHistory }),
+        });
+        expect(
+          readPostwarPagedCurrentProof(proof).coverage.pageProof.frameCount,
+        ).toBe('5');
+        return result;
+      } finally {
+        retirePostwarPagedCurrentProof(proof);
+        if (!closing) retireFinanceSocialReplayContinuation(cursor);
+        else
+          expect(() => readFinanceSocialReplayContinuation(cursor)).toThrow(
+            'genuine live continuation',
+          );
+      }
+    };
+    expect(finish([5])).not.toHaveProperty('goodsHistory');
+    const first = finish([5], order).goodsHistory;
+    expect(first).toMatchObject({
+      classification: 'COMMITTED_NARROW_GOODS_HISTORY_DATA_ONLY',
+      reservation: { commandId: reserve.command.commandId },
+      shipment: { commandId: shipment.command.commandId },
+      delivery: {
+        commandId: delivery.command.commandId,
+        settlement: { amount: '6', currency: 'GCU' },
+      },
+    });
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(finish([3, 4, 5], order).goodsHistory).toEqual(first);
+    expect(() => finish([3], order)).toThrow('complete Core prefix');
+    expect(() =>
+      finish([3, 5], {
+        ...order,
+        transferCommandId: shipment.command.commandId,
+      }),
+    ).toThrow('committed Goods reservation');
+    expect(() => finish([5], { ...order, observedSimTime: '0' })).toThrow(
+      'exceeds observation time',
+    );
+    expect(finish([3, 4, 5], order).goodsHistory).toEqual(first);
+  });
+
+  it('decodes all five canonical groups and exact three inventory/three financial batches, and rejects a hidden or corrupted row', async () => {
+    const { frames, raw, decode } = await goodsJournal();
     const decoded = decode(raw);
     expect(decoded.frames).toHaveLength(5);
     expect(
