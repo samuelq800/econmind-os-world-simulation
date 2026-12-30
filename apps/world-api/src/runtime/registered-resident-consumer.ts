@@ -209,7 +209,8 @@ export function createRegisteredResident(
         throw Error('REGISTERED_RESIDENT_STALE_OBSERVATION');
     }
     ensureLive();
-    if (expiry - now > margin) return Math.min(deadline, expires - margin);
+    if (expiry - now > margin)
+      return { deadline: Math.min(deadline, expires - margin), recheck: false };
 
     const io = AbortSignal.any([
       signal,
@@ -300,7 +301,12 @@ export function createRegisteredResident(
       throw Error('REGISTERED_PREOPEN_RENEWAL_UNCONFIRMED');
     preopenHeld = after.fact;
     previousAt = after.at;
-    return Math.min(deadline, started + remaining);
+    // A write withdrew readiness. Only the normal control reader can restore
+    // it. Keep the scheduled wait if a full read cannot fit before the margin.
+    return {
+      deadline: Math.min(deadline, started + remaining),
+      recheck: remaining > current.checkInMs,
+    };
   }
   const commandRecoveryRequired = () => closed || performance.now() >= until;
   async function run(
@@ -316,6 +322,7 @@ export function createRegisteredResident(
     const { signal } = host;
     signal.addEventListener('abort', invalidate, { once: true });
     let idle = min;
+    let preopenRecheck = false;
     // Only the soft renewal margin may prompt a single fresh observation.
     // Never extend the original control, queue or lease deadlines.
     let refresh:
@@ -379,12 +386,14 @@ export function createRegisteredResident(
         until = Math.min(until, deadline);
         if (performance.now() >= deadline || host.ready() !== true)
           throw Error('REGISTERED_RESIDENT_STALE_OBSERVATION');
+        const rechecking = preopenRecheck;
+        preopenRecheck = false;
         if (mode !== 'RUNNING') {
           until = 0;
           if (mode === 'ENDED') return;
           if (mode === 'PREOPEN' && preopen) {
             try {
-              deadline = await keepPreopen(
+              const kept = await keepPreopen(
                 preopen,
                 current,
                 started,
@@ -392,6 +401,14 @@ export function createRegisteredResident(
                 signal,
                 () => generation === epoch && host.ready() === true,
               );
+              deadline = kept.deadline;
+              // One prompt observation per confirmed extension. If delayed
+              // into another legal renewal, keep its ordinary idle schedule.
+              if (kept.recheck && !rechecking) {
+                preopenRecheck = true;
+                await yieldIO();
+                continue;
+              }
             } catch (error) {
               if (signal.aborted) return;
               throw error;

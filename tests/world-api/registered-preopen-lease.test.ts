@@ -52,7 +52,7 @@ function example(fence = '1', observedFence = fence) {
     const t = Date.now();
     record = {
       ...record,
-      ordinal: '2',
+      ordinal: (BigInt(record.ordinal) + 1n).toString(),
       lease: parseWorldWriterLease({
         ...original,
         renewedAtReal: iso(t),
@@ -200,6 +200,155 @@ describe('trusted PREOPEN extension only', () => {
     expect(f.never).not.toHaveBeenCalled();
     expect(f.drain).toHaveBeenCalledTimes(1);
     expect(shutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes PREOPEN exactly once after confirmed renewal before resuming idle cadence', async () => {
+    // Only the existing observation restores readiness after a committed write.
+    // Keep real setImmediate turns and freeze the idle timer to detect a blind wait.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const f = example();
+    const resident = createRegisteredResident(
+      { ...f.input, idleMinMs: 1000, idleMaxMs: 3000 },
+      f.port,
+    );
+    const events: string[] = [];
+    f.observe.mockImplementation(async () => {
+      events.push('observe');
+      return f.control();
+    });
+    f.port.extendHeld.mockImplementation(async () => {
+      events.push('extend');
+      f.commit();
+      return 'COMMITTED';
+    });
+    const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+    const running = resident.run(f.turn);
+    try {
+      await turn();
+      await turn();
+      expect(events).toEqual(['observe', 'extend', 'observe']);
+      expect(f.port.readLatestFact).toHaveBeenCalledTimes(2);
+      expect(f.port.readCurrent).toHaveBeenCalledTimes(2);
+      expect(resident.commandRecoveryRequired()).toBe(true);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(f.observe).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.observe).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(f.observe).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.observe).toHaveBeenCalledTimes(4);
+      expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
+    } finally {
+      f.stop.abort();
+      vi.useRealTimers();
+      await running;
+    }
+    expect(f.drain).toHaveBeenCalledTimes(1);
+    expect(f.never).not.toHaveBeenCalled();
+  });
+
+  it('keeps the original wait on a short extension window and preserves an explicit wake', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const f = example();
+    f.observe.mockImplementation(async () => ({
+      ...f.control(),
+      checkInMs: 6500,
+    }));
+    const running = f.run();
+    const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+    try {
+      await turn();
+      await turn();
+      expect(f.observe).toHaveBeenCalledTimes(1);
+      f.resident.wake();
+      await turn();
+      expect(f.observe).toHaveBeenCalledTimes(2);
+      expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
+    } finally {
+      f.stop.abort();
+      vi.useRealTimers();
+      await running;
+    }
+    f.stopped();
+  });
+
+  it('does not suppress a wake during the post-renewal observation', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const f = example();
+    f.observe.mockImplementation(async () => {
+      if (f.observe.mock.calls.length === 2) f.resident.wake();
+      return f.control();
+    });
+    const running = f.run();
+    const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+    try {
+      await turn();
+      await turn();
+      await turn();
+      expect(f.observe).toHaveBeenCalledTimes(3);
+      expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
+    } finally {
+      f.stop.abort();
+      vi.useRealTimers();
+      await running;
+    }
+    f.stopped();
+  });
+
+  it('drains if stopped at the renewal handoff without another observation', async () => {
+    const f = example();
+    f.port.extendHeld.mockImplementation(async () => {
+      f.commit();
+      setImmediate(() => f.stop.abort());
+      return 'COMMITTED';
+    });
+    await f.run();
+    expect(f.port.readLatestFact).toHaveBeenCalledTimes(2);
+    expect(f.port.readCurrent).toHaveBeenCalledTimes(2);
+    expect(f.observe).toHaveBeenCalledTimes(1);
+    expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
+    f.stopped();
+  });
+
+  it('keeps a legal renewal after a delayed follow-up without chaining immediate observations', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const f = example();
+    const resident = createRegisteredResident(
+      { ...f.input, idleMinMs: 1000, idleMaxMs: 3000 },
+      f.port,
+    );
+    const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+    f.observe.mockImplementation(async () => {
+      // A real database clock could move into the next soft renewal window
+      // between the readback and its follow-up. The lease is still valid.
+      if (f.observe.mock.calls.length === 2)
+        vi.setSystemTime(Date.now() + 6500);
+      return f.control();
+    });
+    const running = resident.run(f.turn);
+    try {
+      await turn();
+      await turn();
+      await turn();
+      expect(f.port.extendHeld.mock.calls.map((call) => call[2])).toEqual([
+        '2',
+        '3',
+      ]);
+      expect(f.port.readLatestFact).toHaveBeenCalledTimes(4);
+      expect(f.port.readCurrent).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(f.observe).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.observe).toHaveBeenCalledTimes(3);
+      expect(f.port.extendHeld).toHaveBeenCalledTimes(2);
+    } finally {
+      f.stop.abort();
+      vi.useRealTimers();
+      await running;
+    }
+    expect(f.drain).toHaveBeenCalledTimes(1);
+    expect(f.never).not.toHaveBeenCalled();
   });
 
   it('renews only the explicitly pinned successor epoch, with no clock or command', async () => {
@@ -362,6 +511,7 @@ describe('trusted PREOPEN extension only', () => {
 
   it.each([
     'lost reply',
+    'unknown outcome',
     'duplicate',
     'changed fence',
     'changed acquisition',
@@ -372,6 +522,7 @@ describe('trusted PREOPEN extension only', () => {
     f.port.extendHeld.mockImplementation(async () => {
       if (kind !== 'duplicate') f.commit();
       if (kind === 'lost reply') throw Error('synthetic connection closed');
+      if (kind === 'unknown outcome') return 'UNKNOWN';
       if (kind === 'stale original')
         f.port.readLatestFact.mockResolvedValue(f.held);
       if (kind === 'changed fence' || kind === 'changed acquisition') {
@@ -406,7 +557,7 @@ describe('trusted PREOPEN extension only', () => {
       codes[kind] ?? 'REGISTERED_PREOPEN_RENEWAL_UNCONFIRMED',
     );
     expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
-    if (kind === 'lost reply') {
+    if (kind === 'lost reply' || kind === 'unknown outcome') {
       expect(f.port.readLatestFact).toHaveBeenCalledTimes(2);
       expect(f.port.readCurrent).toHaveBeenCalledTimes(2);
       expect(f.observe).toHaveBeenCalledTimes(1);
