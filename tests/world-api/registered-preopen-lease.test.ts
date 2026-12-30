@@ -64,7 +64,8 @@ function example(fence = '1', observedFence = fence) {
     commit();
     return 'COMMITTED';
   });
-  const port = { readCurrent, readLatestFact, extendHeld };
+  const onConfirmedRenewal = vi.fn(() => undefined);
+  const port = { readCurrent, readLatestFact, extendHeld, onConfirmedRenewal };
   const control = (
     mode: Control['mode'] = 'PREOPEN',
     revision = '1',
@@ -314,6 +315,7 @@ describe('trusted PREOPEN extension only', () => {
   it('keeps a legal renewal after a delayed follow-up without chaining immediate observations', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const f = example();
+    const startedAt = Date.now();
     const resident = createRegisteredResident(
       { ...f.input, idleMinMs: 1000, idleMaxMs: 3000 },
       f.port,
@@ -337,6 +339,24 @@ describe('trusted PREOPEN extension only', () => {
       ]);
       expect(f.port.readLatestFact).toHaveBeenCalledTimes(4);
       expect(f.port.readCurrent).toHaveBeenCalledTimes(4);
+      expect(f.port.onConfirmedRenewal.mock.calls).toStrictEqual([
+        [
+          {
+            priorOrdinal: '1',
+            priorObservedAtReal: iso(startedAt),
+            ordinal: '2',
+            observedAtReal: iso(startedAt),
+          },
+        ],
+        [
+          {
+            priorOrdinal: '2',
+            priorObservedAtReal: iso(startedAt + 6500),
+            ordinal: '3',
+            observedAtReal: iso(startedAt + 6500),
+          },
+        ],
+      ]);
       await vi.advanceTimersByTimeAsync(999);
       expect(f.observe).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(1);
@@ -359,6 +379,7 @@ describe('trusted PREOPEN extension only', () => {
     await f.run();
     expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
     expect((await f.port.readCurrent()).lease.fencingToken).toBe('2');
+    expect(f.port.onConfirmedRenewal).toHaveBeenCalledTimes(1);
     f.stopped();
   });
 
@@ -382,6 +403,22 @@ describe('trusted PREOPEN extension only', () => {
     });
     await expect(f.run()).rejects.toThrow('REGISTERED_RESIDENT_LEASE_MISMATCH');
     expect(f.port.extendHeld).not.toHaveBeenCalled();
+    f.stopped();
+  });
+
+  it('does not retry a committed renewal if the local diagnostic sink is unavailable', async () => {
+    const f = example('2');
+    f.port.onConfirmedRenewal.mockImplementation(() => {
+      throw Error('synthetic diagnostic failure');
+    });
+    f.observe
+      .mockImplementationOnce(async () => f.control())
+      .mockImplementation(async () => f.control('ENDED', '2'));
+    await f.run();
+    expect(f.port.onConfirmedRenewal).toHaveBeenCalledTimes(1);
+    expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
+    expect(f.port.readLatestFact).toHaveBeenCalledTimes(2);
+    expect(f.port.readCurrent).toHaveBeenCalledTimes(2);
     f.stopped();
   });
 
@@ -471,6 +508,7 @@ describe('trusted PREOPEN extension only', () => {
     await expect(f.run()).rejects.toThrow(
       'REGISTERED_PREOPEN_RENEWAL_REJECTED',
     );
+    expect(f.port.onConfirmedRenewal).not.toHaveBeenCalled();
     expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
     f.stopped();
   });
@@ -557,6 +595,11 @@ describe('trusted PREOPEN extension only', () => {
       codes[kind] ?? 'REGISTERED_PREOPEN_RENEWAL_UNCONFIRMED',
     );
     expect(f.port.extendHeld).toHaveBeenCalledTimes(1);
+    // Stale local status can fail the later readiness check even after the
+    // two readers confirmed a committed renewal. The event is not readiness.
+    expect(f.port.onConfirmedRenewal).toHaveBeenCalledTimes(
+      kind === 'stale status' ? 1 : 0,
+    );
     if (kind === 'lost reply' || kind === 'unknown outcome') {
       expect(f.port.readLatestFact).toHaveBeenCalledTimes(2);
       expect(f.port.readCurrent).toHaveBeenCalledTimes(2);

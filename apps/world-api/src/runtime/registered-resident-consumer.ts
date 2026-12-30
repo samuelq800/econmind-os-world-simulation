@@ -38,6 +38,16 @@ type PreopenFact = Readonly<{
   lease: Lease;
 }>;
 export interface RegisteredPreopenLease {
+  /** Optional synchronous diagnostics only. The two DB observation times
+   * are not a registration timestamp or a readiness decision. */
+  readonly onConfirmedRenewal?: (
+    observation: Readonly<{
+      priorOrdinal: string;
+      priorObservedAtReal: string;
+      ordinal: string;
+      observedAtReal: string;
+    }>,
+  ) => undefined;
   readLatestFact(signal: AbortSignal): Promise<PreopenFact>;
   readCurrent(
     signal: AbortSignal,
@@ -301,6 +311,18 @@ export function createRegisteredResident(
       throw Error('REGISTERED_PREOPEN_RENEWAL_UNCONFIRMED');
     preopenHeld = after.fact;
     previousAt = after.at;
+    // Only the committed, independently matched pair is observable. Never
+    // forward the lease, control, caller identity or an uncertain write.
+    try {
+      port.onConfirmedRenewal?.({
+        priorOrdinal: before.fact.ordinal,
+        priorObservedAtReal: new Date(before.at).toISOString(),
+        ordinal: after.fact.ordinal,
+        observedAtReal: new Date(after.at).toISOString(),
+      });
+    } catch {
+      // A local logging failure must not cause another extension or a retry.
+    }
     // A write withdrew readiness. Only the normal control reader can restore
     // it. Keep the scheduled wait if a full read cannot fit before the margin.
     return {
