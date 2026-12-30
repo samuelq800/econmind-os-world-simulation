@@ -420,10 +420,83 @@ describe('durable command consumption — mocked mechanism, NOT native runtime a
     expect(h.statements).toHaveLength(1);
     expect(h.statements[0]?.values).toEqual([WORLD, '10']);
     expect(h.statements[0]?.sql).toContain(
-      'order by available_at_sim_time, priority_rank, command_id limit 1',
+      'order by command_queue.available_at_sim_time, priority_rank, command_id limit 1',
     );
     expect(h.statements[0]?.sql).not.toContain('skip locked');
     expect(h.read).not.toHaveBeenCalled();
+  });
+
+  it('orders due ticks 2 before 10 numerically using the emitted selector in PGlite', async () => {
+    const h = harness();
+    h.state.idle = true;
+    h.worker.startPreparation();
+    try {
+      expect(await h.worker.consumeOnce()).toEqual({ status: 'IDLE' });
+    } finally {
+      await h.worker.stop();
+    }
+    expect(h.statements).toHaveLength(1);
+    const { sql, values } = h.statements[0]!;
+    expect(values).toEqual([WORLD, '10']);
+    // Execute the actual selector against the queue column types from 0003/0010.
+    // These local rows exercise selection only, never claim or settlement.
+    const { PGlite } = await import('@electric-sql/pglite');
+    const db = new PGlite();
+    try {
+      await db.exec(`
+        create schema world_v2;
+        create table world_v2.command_queue (
+          world_id text not null, command_id text not null,
+          authority_kind text not null default 'VERSIONED_AUTOMATIC',
+          queue_state text not null, available_at_sim_time bigint not null,
+          priority_rank integer not null, claimed_by text, claim_fencing_token bigint,
+          primary key (world_id, command_id)
+        )`);
+      await db.query(
+        `insert into world_v2.command_queue
+           (world_id, command_id, queue_state, available_at_sim_time, priority_rank)
+         values ($1,'A_TEN','PENDING',10,0), ($1,'Z_TWO','PENDING',2,9),
+                ($1,'DONE','FINALIZED',0,0), ('OTHER','ELSEWHERE','PENDING',1,0)`,
+        [WORLD],
+      );
+      const head = async () => (await db.query(sql, [...values])).rows;
+      const beforeIndex = await head();
+      expect(beforeIndex).toMatchObject([
+        { command_id: 'Z_TWO', available_at_sim_time: '2' },
+      ]);
+      const { readFile } = await import('node:fs/promises');
+      const proposal = await readFile(
+        new URL(
+          '../../database/proposals/command-queue-active-head-index.sql',
+          import.meta.url,
+        ),
+        'utf8',
+      );
+      await db.exec(proposal);
+      expect(await head()).toEqual(beforeIndex);
+      await db.query(
+        `insert into world_v2.command_queue
+           (world_id, command_id, queue_state, available_at_sim_time, priority_rank, claimed_by, claim_fencing_token)
+         values ($1,'A_LATER_PRIORITY','PENDING',2,8,null,null),
+                ($1,'B_TWO','PENDING',2,1,null,null),
+                ($1,'A_TWO','CLAIMED',2,1,$2,1)`,
+        [WORLD, HOLDER],
+      );
+      expect(await head()).toMatchObject([
+        { command_id: 'A_TWO', queue_state: 'CLAIMED' },
+      ]);
+      await db.query(
+        `update world_v2.command_queue set queue_state='FINALIZED'
+         where world_id=$1 and available_at_sim_time=2`,
+        [WORLD],
+      );
+      expect(await head()).toMatchObject([
+        { command_id: 'A_TEN', available_at_sim_time: '10' },
+      ]);
+      expect((await db.query(sql, [WORLD, '9'])).rows).toEqual([]);
+    } finally {
+      await db.close();
+    }
   });
 
   // Historical 5cac/25-case evidence retains MISSING_SQL_SHIP_PREPARATION_SOURCE.
