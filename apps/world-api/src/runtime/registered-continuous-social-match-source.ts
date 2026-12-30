@@ -54,7 +54,9 @@ export function parseContinuousSocialMatchDayZeroSource(
     out.ruleVersion !== 'SOCIAL_JOB_MATCH_RULE_V1' ||
     !tick.test(out.planSimTime) ||
     !tick.test(out.dueSimTime) ||
-    BigInt(out.planSimTime) > BigInt(out.dueSimTime) ||
+    // The day-zero publisher enqueues at the original PLAN tick. A later
+    // observation may inspect it, but cannot move its scheduled due time.
+    out.planSimTime !== out.dueSimTime ||
     BigInt(out.dueSimTime) >= 86400000n
   )
     throw Error('CONTINUOUS_SOCIAL_DAY_ZERO_SOURCE_SCOPE');
