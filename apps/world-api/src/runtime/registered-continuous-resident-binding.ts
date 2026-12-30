@@ -27,6 +27,54 @@ type Industry = Parameters<
   typeof createRegisteredContinuousIndustryDuePublisher
 >[0]['publisher'];
 
+type Stage = ReturnType<typeof createRegisteredContinuousDueStage>;
+type DuePublisher = {
+  publish(head: Parameters<Stage>[0]['head']): Promise<void>;
+};
+
+/** Route only the first event in Core order. A missing publisher or an
+ * unhandled head still goes through the database decision for that same head.
+ * A publisher error stops this turn before the decision, as before. */
+export function createRegisteredContinuousResidentDueStage(input: {
+  readonly worldId: string;
+  readonly registrationRef: string;
+  readonly database: Database;
+  readonly checkInMs: number;
+  readonly industry: DuePublisher;
+  readonly wage: DuePublisher | null;
+  readonly socialDayZero: DuePublisher | null;
+}): Stage {
+  const {
+    worldId,
+    registrationRef,
+    database,
+    checkInMs,
+    industry,
+    wage,
+    socialDayZero,
+  } = input;
+  const stage = createRegisteredContinuousDueStage({
+    worldId,
+    registrationRef,
+    database,
+    checkInMs,
+  });
+  return async (event) => {
+    switch (event.due[0]?.eventType) {
+      case 'INDUSTRY_FIRST_DAY_WORK_DUE_V1':
+        await industry.publish(event.head);
+        break;
+      case 'INDUSTRY_OPERATING_WAGE_DUE_V1':
+        await wage?.publish(event.head);
+        break;
+      case 'SOCIAL_JOB_MATCH_DAY_ZERO_DUE_V1':
+        await socialDayZero?.publish(event.head);
+        break;
+    }
+    return stage(event);
+  };
+}
+
 /** Binding only: no listener, pulse, lease mutation or start here.
  * Actual pulse comes from the already opened resident lifecycle before each
  * committed control read. Losing a pulse or uncertain DB result halts; a new
@@ -94,14 +142,12 @@ export async function bindContinuousResidentWithIndustry(input: {
           publisherDatabase: input.socialDayZero.publisherDatabase,
         })
       : null;
-    const stageDue = createRegisteredContinuousDueStage({
+    const stageDue = createRegisteredContinuousResidentDueStage({
       ...scope,
       checkInMs: input.checkInMs,
-      async publishDomainDue(head) {
-        await industry.publish(head);
-        if (wage) await wage.publish(head);
-        if (socialDayZero) await socialDayZero.publish(head);
-      },
+      industry,
+      wage,
+      socialDayZero,
     });
     const registerSchedule = createRegisteredContinuousScheduleDrain(scope);
     const clock = createRegisteredContinuousClockPort({

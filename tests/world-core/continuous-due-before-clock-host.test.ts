@@ -4,7 +4,9 @@ import {
   SimTime,
   advanceClockInput,
   advanceRunningSimulationScheduler,
+  completeDueSimulationEvent,
   createSimulationScheduler,
+  pendingDueSimulationEventsInOrder,
   startSimulationSeason,
   scheduleEventInput,
   scheduleSimulationEvent,
@@ -13,6 +15,7 @@ import {
   serializeSimulationSchedulerState,
 } from '@econmind/core';
 import { createRegisteredContinuousClockPort } from '../../apps/world-api/src/runtime/registered-continuous-clock.js';
+import { createRegisteredContinuousResidentDueStage } from '../../apps/world-api/src/runtime/registered-continuous-resident-binding.js';
 const H = (s: string) => createHash('sha256').update(s).digest('hex');
 const scope = {
   worldId: 'WORLD_FIXTURE',
@@ -119,5 +122,162 @@ describe('registered continuous clock due-before-advance boundary', () => {
       checkInMs: 1000,
     });
     expect(calls).toHaveLength(3);
+  });
+});
+
+describe('registered continuous queue head publication', () => {
+  const work = 'INDUSTRY_FIRST_DAY_WORK_DUE_V1';
+  const wage = 'INDUSTRY_OPERATING_WAGE_DUE_V1';
+  const social = 'SOCIAL_JOB_MATCH_DAY_ZERO_DUE_V1';
+
+  function fixture(
+    types: string[],
+    options: {
+      onlyIndustry?: boolean;
+      failPublish?: boolean;
+      result?: object;
+      readback?: ReturnType<typeof head>;
+    } = {},
+  ) {
+    let state = startSimulationSeason(createSimulationScheduler());
+    // Reverse insertion at equal time and priority. The canonical ID, not
+    // insertion order or publisher order, determines which one goes first.
+    for (let i = types.length - 1; i >= 0; i--) {
+      state = scheduleSimulationEvent(
+        state,
+        scheduleEventInput(
+          scheduledEventId('ITEM_' + i),
+          types[i]!,
+          SimTime.fromTicks('0'),
+          'DUE_ITEM_' + i,
+          schedulerPriorityId('ORDER_PRIORITY_000'),
+        ),
+      );
+    }
+    const current = head(state);
+    const due = pendingDueSimulationEventsInOrder(state);
+    const calls: string[] = [];
+    const publisher = (name: string) => ({
+      async publish(given: ReturnType<typeof head>) {
+        expect(given).toEqual(current);
+        calls.push(name);
+        if (options.failPublish) throw Error('source unavailable');
+      },
+    });
+    const database = {
+      async query<Row extends object>(sql: string, values: readonly unknown[]) {
+        if (sql.includes('process_continuous_due_head')) {
+          expect(values).toEqual([
+            scope.worldId,
+            scope.registrationRef,
+            current.revision,
+            current.factSha256,
+          ]);
+          calls.push('stage');
+          return {
+            rows: [
+              { d: options.result ?? { state: 'HOLD' } } as unknown as Row,
+            ],
+          };
+        }
+        expect(sql).toContain('read_season1_runtime_clock_checkpoint');
+        calls.push('read');
+        return { rows: [{ s: options.readback ?? current } as unknown as Row] };
+      },
+    };
+    const stageDue = createRegisteredContinuousResidentDueStage({
+      ...scope,
+      database,
+      industry: publisher('work'),
+      wage: options.onlyIndustry ? null : publisher('wage'),
+      socialDayZero: options.onlyIndustry ? null : publisher('social'),
+    });
+    return {
+      state,
+      calls,
+      stage: () => stageDue({ head: current, due }),
+      clock: createRegisteredContinuousClockPort({
+        ...scope,
+        database,
+        stageDue,
+      }),
+    };
+  }
+
+  it.each([
+    [work, 'work'],
+    [wage, 'wage'],
+    [social, 'social'],
+  ])('selects only the first ordered source for %s', async (type, source) => {
+    const f = fixture([type, work, social]);
+    expect(await f.clock.advanceAndStage(observation, lease)).toEqual({
+      state: 'HOLD',
+      checkInMs: scope.checkInMs,
+    });
+    expect(f.calls).toEqual(['read', source, 'stage']);
+  });
+
+  it('does not skip a legacy, unknown or unconfigured head to publish later work', async () => {
+    for (const type of [
+      'LEGACY_DUE',
+      'INDUSTRY_OPERATING_WAGE_DUE_V2',
+      wage,
+      social,
+    ]) {
+      const f = fixture([type, work], { onlyIndustry: true });
+      expect((await f.stage()).state).toBe('HOLD');
+      expect(f.calls).toEqual(['stage']);
+    }
+    const invalid = fixture(['OTHER_DUE', work], {
+      result: { state: 'CURRENT' },
+    });
+    await expect(invalid.stage()).rejects.toThrow(
+      'CONTINUOUS_DUE_PENDING_NOT_CURRENT',
+    );
+    expect(invalid.calls).toEqual(['stage']);
+  });
+
+  it('asks the database even on an empty scheduler and respects backlog', async () => {
+    const empty = fixture([], { result: { state: 'CURRENT' } });
+    expect((await empty.stage()).state).toBe('CURRENT');
+    expect(empty.calls).toEqual(['stage']);
+    const queue = fixture([social, work], {
+      result: {
+        state: 'BACKLOG',
+        dueKey: H('social'),
+        commandId: 'CMD_SOCIAL',
+      },
+    });
+    expect((await queue.stage()).state).toBe('BACKLOG');
+    expect(queue.calls).toEqual(['social', 'stage']);
+  });
+
+  it('stops on a failed source and does not stage, advance, or retry', async () => {
+    const f = fixture([wage, social], { failPublish: true });
+    await expect(f.clock.advanceAndStage(observation, lease)).rejects.toThrow(
+      'source unavailable',
+    );
+    await expect(f.clock.advanceAndStage(observation, lease)).rejects.toThrow(
+      'CONTINUOUS_CLOCK_RECOVERY_REQUIRED',
+    );
+    expect(f.calls).toEqual(['read', 'wage']);
+  });
+
+  it('requires an independent readback after completing only the canonical first item', async () => {
+    const types = [social, wage, work];
+    const after = completeDueSimulationEvent(
+      fixture(types).state,
+      scheduledEventId('ITEM_0'),
+    );
+    const checkpoint = head(after.state, '1');
+    const result = { state: 'HOLD', completedDueKey: H('social'), checkpoint };
+    const good = fixture(types, { result, readback: checkpoint });
+    expect((await good.stage()).state).toBe('HOLD');
+    expect(good.calls).toEqual(['social', 'stage', 'read']);
+    const stale = fixture(types, { result });
+    await expect(stale.stage()).rejects.toThrow(
+      'CONTINUOUS_DUE_COMPLETION_READBACK_MISMATCH',
+    );
+    expect(stale.calls).toEqual(['social', 'stage', 'read']);
   });
 });
