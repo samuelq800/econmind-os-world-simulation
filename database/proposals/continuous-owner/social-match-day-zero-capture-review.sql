@@ -28,6 +28,9 @@ BEGIN
  SELECT * INTO r FROM world_v2.command_receipt x WHERE x.world_id=p_world AND x.command_id=p_plan
   AND x.command_fingerprint=c.command_fingerprint AND x.outcome='COMMITTED';
  IF NOT FOUND OR r.world_version_after IS DISTINCT FROM c.expected_world_version+1 OR jsonb_typeof(r.event_ids) IS DISTINCT FROM 'array' OR jsonb_array_length(r.event_ids)<>1
+  -- A filtered ledger cannot establish the absence of causal postings.
+  OR pg_catalog.row_security_active('world_v2.financial_posting_batch'::regclass)
+  OR pg_catalog.row_security_active('world_v2.inventory_posting'::regclass)
   OR EXISTS(SELECT FROM world_v2.financial_posting_batch x WHERE x.world_id=p_world AND x.causation_command_id=p_plan)
   OR EXISTS(SELECT FROM world_v2.inventory_posting x WHERE x.world_id=p_world AND x.causation_command_id=p_plan)
   THEN RETURN NULL;END IF;

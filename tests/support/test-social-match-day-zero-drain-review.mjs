@@ -16,7 +16,7 @@ const dir = new URL(
 const source = readFileSync(sourceUrl, 'utf8');
 assert.equal(
   H(source),
-  '37565b566f00f35fdace07614994d36386b5399593f2239eae310899cd7bef52',
+  '44937ee3ab1efec70d32253bfbf75fd3dc2404904c2bfd249364e93940653315',
 );
 const wage = readFileSync(
   new URL('industry-wage-drain-review.sql', dir),

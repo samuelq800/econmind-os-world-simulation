@@ -12,7 +12,7 @@ export function renderSocialMatchDayZeroDrainReview(wage, capture) {
     H(wage) !==
       'ffdc790176d2c264bbe8444c56c0141302cda43b82b76680f344337c77453187' ||
     H(capture) !==
-      'b1cd7144840de336bab519d545568fbf34d30a26a83fc84e37a835ff647b0cdb'
+      '01561374ba4994da8bb2e705594f5bc2070ea00def84913387564b2267390025'
   )
     throw Error('SOCIAL_DRAIN_EXACT_ORIGINAL_BYTES_REQUIRED');
   let reg = wage.match(

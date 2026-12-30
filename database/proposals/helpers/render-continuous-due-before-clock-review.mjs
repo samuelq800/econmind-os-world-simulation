@@ -22,7 +22,7 @@ export function renderContinuousDueBeforeClockReview(clock, capture, drain) {
     H(clock) !==
       'a7824c5932ba3001e7bb6b4682c628a943be273bcc8e74961a97d4a6c73279f6' ||
     H(capture) !==
-      'b1cd7144840de336bab519d545568fbf34d30a26a83fc84e37a835ff647b0cdb' ||
+      '01561374ba4994da8bb2e705594f5bc2070ea00def84913387564b2267390025' ||
     H(drain) !==
       'ccfba488133628a402da093c8ff7435732c61eabf55895e3e13826bacb67009e'
   )

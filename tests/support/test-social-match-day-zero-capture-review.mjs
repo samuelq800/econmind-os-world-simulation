@@ -260,6 +260,38 @@ INSERT INTO private.fixture_clock VALUES ('WORLD_FIXTURE','{"startReceiptId":"ST
       )
     )[0].command_fingerprint,
   );
+  // A filtered posting table cannot prove this plan has no postings.
+  // Exercise the real SECURITY DEFINER under an isolated non-bypass owner.
+  for (const table of ['financial_posting_batch', 'inventory_posting']) {
+    await db.exec('BEGIN');
+    try {
+      await db.exec(`
+        CREATE ROLE social_visibility_probe NOLOGIN NOBYPASSRLS;
+        GRANT USAGE ON SCHEMA world_v2,private TO social_visibility_probe;
+        GRANT SELECT ON world_v2.command_submission,world_v2.command_receipt,
+          world_v2.authoritative_event,world_v2.financial_posting_batch,
+          world_v2.inventory_posting TO social_visibility_probe;
+        ALTER FUNCTION private.continuous_social_match_day_zero_plan(text,text)
+          OWNER TO social_visibility_probe;
+      `);
+      const reread = async () => (await rows(
+        "select private.continuous_social_match_day_zero_plan('WORLD_FIXTURE','PLAN_A') s",
+      ))[0].s;
+      assert.deepEqual(await reread(), read);
+      await db.exec(`INSERT INTO world_v2.${table} VALUES ('WORLD_FIXTURE','PLAN_A')`);
+      assert.equal(await reread(), null);
+      await db.exec(`ALTER TABLE world_v2.${table} ENABLE ROW LEVEL SECURITY;
+        SET LOCAL ROLE social_visibility_probe`);
+      const visibility = (await rows(`SELECT row_security_active('world_v2.${table}') active,
+        count(*)::integer visible FROM world_v2.${table}`))[0];
+      assert.deepEqual(visibility, { active: true, visible: 0 });
+      await db.exec('RESET ROLE');
+      assert.equal(await reread(), null, 'filtered posting accepted: ' + table);
+      console.log('PASS visible and hidden posting rejected', table);
+    } finally {
+      await db.exec('ROLLBACK');
+    }
+  }
   for (const version of [1, 2]) {
     await db.query(
       "insert into world_v2.authoritative_event select world_id,'UNRECEIPTED_EVENT',causation_command_id,event_type,corrects_event_id,$1,payload_sha256,event_fingerprint,canonical_payload,sim_time,schema_version,correlation_id,event_sequence+1 from world_v2.authoritative_event where world_id=$2 and event_id='PLAN_A_EVENT'",

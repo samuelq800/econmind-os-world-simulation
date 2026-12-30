@@ -178,7 +178,7 @@ try {
   );
   assert.equal(
     H(sql),
-    '95358a171315b3eeec466e536b31b8118cffb8e420f1762b99155155e1d65cb9',
+    'b9bb5ec9184f40580f4f3f673d8f791c0e6c0180af4ad58eae4518791f6a7acb',
   );
   await assert.rejects(
     db.exec(sql),

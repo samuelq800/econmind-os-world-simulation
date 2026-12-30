@@ -89,9 +89,14 @@ const protectedContinuousClockPaths = new Set([
   'database/proposals/continuous-owner/registered-host-attestation.sql',
 ]);
 const protectedContinuousClockSourceSha256 = new Set([
+  // Preserve exact-byte exclusions for revised WAGE and DAILY source-only candidates.
+  'b9bb5ec9184f40580f4f3f673d8f791c0e6c0180af4ad58eae4518791f6a7acb',
+  'b01a6f2038132dfb20508e10bbd12c038110fcdbd5d4959ad25b7ca3bca73146',
   // Rent registration replay and exact causal event checks. Retain previous pins.
   '6f6d572b67133a0cfda2a0c6c3c6c76558f1bd7bddaa2f4a27722997c8cd946c',
   'c5ae9b61b4d36f726bd89b49d964cf34f241e6ab651ff1d07e6aabe8567e43b3',
+  // Keep both Rent originals outside generic packaging.
+  'c99c721d7c98c9acf51e4da2b762569a7c4f0959c6ca75599a29970de54837e2',
   // Protect the reviewed registration, Social and Rent candidates even
   // before installation, plus revised E01. Retain the previous E01 pin.
   'c2ad6c0a8b34dbca40725b05cae3990ad24977e274789f08a9e6a98b17ebea2a',
@@ -120,6 +125,8 @@ const protectedContinuousClockSourceSha256 = new Set([
   '9622e6be4c140c57eeae50f99d49c8b59dec324b2ba8de286f6c6032c762aaf1',
   // Protect revised Social exact causal event evidence; retain earlier pin.
   'b1cd7144840de336bab519d545568fbf34d30a26a83fc84e37a835ff647b0cdb',
+  // Retain prior exclusions and protect the posting visibility review.
+  '01561374ba4994da8bb2e705594f5bc2070ea00def84913387564b2267390025',
   'ccfba488133628a402da093c8ff7435732c61eabf55895e3e13826bacb67009e',
   '17ad759c152cd245cc977a82e2fc7ff5ad430d69cb21c20e102ce056324521fa',
   '98869ddb1ea7d38c51aed66b92c59c4a97a59fcdc9ca3f4d2ef866d842078509',
