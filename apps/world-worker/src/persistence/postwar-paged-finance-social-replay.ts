@@ -26,6 +26,9 @@ import {
   prepareFinanceSocialReplayContinuation,
   appendFinanceSocialReplayPage,
   readFinanceSocialReplayContinuation,
+  readPostwarNarrowGoodsReceiptHistory,
+  type PostwarNarrowGoodsReceiptHistory,
+  type FinanceSocialReplayHead,
   retireFinanceSocialReplayContinuation,
   type FinanceSocialReplayContinuation,
   type FinanceSocialReplayContinuationView,
@@ -63,7 +66,22 @@ function invalid(reason: string): never {
     'Paged mixed replay: ' + reason,
   );
 }
+/** One known transfer at the observation tick held by this read. */
+type GoodsHistoryRequest = Readonly<{
+  transferCommandId: string;
+  observedSimTime: string;
+}>;
+function captureGoodsHistory(request?: GoodsHistoryRequest) {
+  return request === undefined
+    ? undefined
+    : {
+        transferCommandId: request.transferCommandId,
+        observedSimTime: request.observedSimTime,
+      };
+}
 export interface PostwarPagedFinanceSocialReplay {
+  /** Only committed movement data. No due time or publication authority. */
+  readonly goodsHistory?: Readonly<PostwarNarrowGoodsReceiptHistory>;
   readonly classification: 'COMPLETE_PAGED_CORE_REPLAY_DATA_NOT_ADMISSION';
   readonly view: Readonly<FinanceSocialReplayContinuationView>;
   /** Owned by this read's caller; retire after the surrounding protected
@@ -184,18 +202,74 @@ export function releasePostwarPagedFinanceSocialReplay(
   retirePostwarPagedCurrentProof(result.currentProof);
   results.delete(result);
 }
+/** Close one complete Core fold. Only the immutable view and optional
+ * committed Goods history survive. Proof ownership stays with the caller. */
+export function finishPostwarPagedReplay(input: {
+  readonly continuation: FinanceSocialReplayContinuation;
+  readonly proof: PostwarPagedCurrentProof;
+  readonly worldId: string;
+  readonly seedFingerprint: string;
+  readonly expectedHead: FinanceSocialReplayHead;
+  readonly goodsHistory?: GoodsHistoryRequest;
+}) {
+  const {
+    continuation,
+    proof,
+    worldId,
+    seedFingerprint,
+    expectedHead,
+    goodsHistory,
+  } = input;
+  try {
+    const view = readFinanceSocialReplayContinuation(continuation);
+    if (
+      !view.complete ||
+      view.worldId !== worldId ||
+      view.seedFingerprint !== seedFingerprint ||
+      view.head.worldVersion !== expectedHead.worldVersion ||
+      view.head.eventSequence !== expectedHead.eventSequence
+    )
+      invalid('complete Core prefix through actual locked head required');
+    const checked = readPostwarPagedCurrentProof(proof);
+    if (
+      checked.coverage.prefixFingerprint !== view.chainFingerprint ||
+      checked.coverage.pageProof.frameCount !== view.frameCount ||
+      checked.coverage.pageProof.pageCount !== view.pageCount
+    )
+      invalid('exact genuine Core coverage required');
+    return Object.freeze({
+      view,
+      ...(goodsHistory === undefined
+        ? {}
+        : {
+            goodsHistory: readPostwarNarrowGoodsReceiptHistory({
+              continuation,
+              worldId,
+              seedFingerprint,
+              expectedHead,
+              transferCommandId: goodsHistory.transferCommandId,
+              observedSimTime: goodsHistory.observedSimTime,
+            }),
+          }),
+    });
+  } finally {
+    retireFinanceSocialReplayContinuation(continuation);
+  }
+}
 export async function readPostwarPagedFinanceSocialReplayFrom(
   input: Omit<
     PreparedPostwarFinanceSocialFxReplayRequest,
     'frames' | 'pageBoundary' | 'expectedHead'
   > & {
     readonly expectedHead?: PreparedPostwarFinanceSocialFxReplayRequest['expectedHead'];
+    readonly goodsHistory?: GoodsHistoryRequest;
     readonly currentCaptainCountries?: readonly Readonly<{
       countryId: string;
       requireCaptain: boolean;
     }>[];
   },
 ): Promise<Readonly<PostwarPagedFinanceSocialReplay>> {
+  const goodsHistory = captureGoodsHistory(input.goodsHistory);
   const b = consumePreparedPostwarSocialFinancialReplayBase(input.baseline);
   if (
     b.pins.worldId !== input.worldId ||
@@ -486,26 +560,23 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
       consumePreparedPostwarSocialFinancialReplayBase(input.baseline);
       page = await reader.readNext();
     }
-    const view = readFinanceSocialReplayContinuation(cursor);
-    if (
-      !view.complete ||
-      !reader.inspect().complete ||
-      view.head.worldVersion !== expectedHead.worldVersion ||
-      view.head.eventSequence !== expectedHead.eventSequence
-    )
+    if (!reader.inspect().complete)
       invalid('complete Core prefix through actual locked head required');
-    const checked = readPostwarPagedCurrentProof(proof);
-    if (
-      checked.coverage.prefixFingerprint !== view.chainFingerprint ||
-      checked.coverage.pageProof.frameCount !== view.frameCount ||
-      checked.coverage.pageProof.pageCount !== view.pageCount
-    )
-      invalid('exact genuine Core coverage required');
     consumePreparedPostwarSocialFinancialReplayBase(input.baseline);
-    successful = true;
+    const closing = cursor;
+    cursor = undefined; // finish owns retirement, including lookup errors.
+    const completed = finishPostwarPagedReplay({
+      continuation: closing,
+      proof,
+      worldId: input.worldId,
+      seedFingerprint: input.seedFingerprint,
+      expectedHead,
+      ...(goodsHistory === undefined ? {} : { goodsHistory }),
+    });
+    const { view } = completed;
     const result: Readonly<PostwarPagedFinanceSocialReplay> = Object.freeze({
       classification: 'COMPLETE_PAGED_CORE_REPLAY_DATA_NOT_ADMISSION',
-      view,
+      ...completed,
       currentProof: proof,
       seedPins: Object.freeze({
         worldId: input.worldId,
@@ -540,6 +611,7 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
         : { captainOriginalStatuses: Object.freeze(captainOriginalStatuses) }),
     });
     results.add(result);
+    successful = true;
     return result;
   } finally {
     if (cursor !== undefined) retireFinanceSocialReplayContinuation(cursor);
@@ -563,11 +635,13 @@ export async function readPagedFromPreparedSocialBaseOnHeldExecutor(
     readonly worldId: string;
     readonly hostCountryId: string;
     readonly expectedHead?: PreparedPostwarFinanceSocialFxReplayRequest['expectedHead'];
+    readonly goodsHistory?: GoodsHistoryRequest;
     readonly captainCountryId?: string;
     readonly requireCaptain?: boolean;
     readonly omoOriginalMode?: 'OFFICIAL_RUNTIME' | 'TEST_ONLY_LOCAL';
   },
 ): Promise<Readonly<PostwarPagedFinanceSocialReplay>> {
+  const goodsHistory = captureGoodsHistory(input.goodsHistory);
   const social = input.socialConnection;
   if (!isPostwarSocialRuntimeConnection(social, input.worldId))
     invalid('genuine same-World Social connection required');
@@ -606,6 +680,7 @@ export async function readPagedFromPreparedSocialBaseOnHeldExecutor(
         seedId: b.pins.seedRef,
         seedFingerprint: b.pins.contentHash,
         admissionRef: b.pins.admissionRef,
+        ...(goodsHistory === undefined ? {} : { goodsHistory }),
         ...(input.pendingWaterDeliveryCommand === undefined
           ? {}
           : { pendingWaterDeliveryCommand: input.pendingWaterDeliveryCommand }),
