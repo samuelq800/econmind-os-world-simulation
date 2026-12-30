@@ -517,22 +517,36 @@ export class PostgresOfficeCommandIntake {
       // Read under the existing head lock, in the same round trip as the
       // role recheck. A second manual commit against this head would strand
       // a stale FIFO member. Only FX vs FX has a superseded-quote finalizer.
-      // Approval-only intents and automatic work are not manual queue slots.
+      // An automatic publisher can bind this same head after our clock read.
+      // Preserve that binding, due work and existing claims. A future pending
+      // item for a later version alone does not block this decision.
+      // Approval-only intents do not occupy a queue slot.
       const finalRoles = await query<Record<string, unknown>>(
         `select r.*, case when $1::boolean then false else exists (
            select 1 from world_v2.command_queue q
            where q.world_id=$2 and q.queue_state in ('PENDING','CLAIMED')
-             and q.authority_kind='DISCRETIONARY_USER'
-             and ($3::text <> $4::text or not exists (
-               select 1 from world_v2.command_submission s
-               where s.world_id=q.world_id and s.command_id=q.command_id and s.command_type=$4
-             ))
+             and (
+               (q.authority_kind='VERSIONED_AUTOMATIC'
+                and (q.queue_state='CLAIMED' or q.available_at_sim_time <= $5::bigint
+                     or exists (
+                       select 1 from world_v2.command_submission a
+                       where a.world_id=q.world_id and a.command_id=q.command_id
+                         and a.expected_world_version=$6::bigint
+                     )))
+               or (q.authority_kind='DISCRETIONARY_USER'
+                   and ($3::text <> $4::text or not exists (
+                     select 1 from world_v2.command_submission s
+                     where s.world_id=q.world_id and s.command_id=q.command_id and s.command_type=$4
+                   )))
+             )
          ) end as queue_busy from (${OFFICE_COMMAND_ROLE_QUERY}) r`,
         [
           !!original,
           command.worldId,
           command.commandType,
           POSTWAR_DAY_ONE_TREASURY_FX_SPOT_COMMAND,
+          command.simTime.toCanonicalValue(),
+          command.expectedWorldVersion,
         ],
       );
       if (finalRoles.length !== 1 || !finalRoles[0]) deny();

@@ -616,6 +616,102 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
       }
     }
   });
+  // TEST_ONLY queue shape at the intake cutoff. No publisher, economic result or
+  // receipt is inferred from these two pre-existing test rows.
+  async function queueAutomatic(
+    f: Awaited<ReturnType<typeof positiveFixture>>,
+    id: string,
+    tick: string,
+    version: string,
+  ) {
+    await f.admin(
+      `insert into world_v2.command_submission(
+        world_id,command_id,idempotency_key,command_type,schema_version,canonical_payload,
+        payload_sha256,command_fingerprint,auth_subject,actor_id,country_id,office_id,
+        expected_world_version,sim_time,correlation_id,submitted_at_real)
+      values ($1,$2,$2,'TEST_ONLY_AUTOMATIC_DUE','command-v1','{}',$3,$4,$5,
+        'ACTOR_TEST_ONLY_AUTOMATIC',$6,null,$8,$7,$2,'2026-01-01T00:00:00.000Z')`,
+      [
+        f.request.worldId,
+        id,
+        'sha256:' + sha('{}'),
+        'sha256:' + sha(id),
+        SUBJECT,
+        f.request.countryId,
+        tick,
+        version,
+      ],
+    );
+    await f.admin(
+      `insert into world_v2.command_queue(world_id,command_id,authority_kind,available_at_sim_time)
+       values($1,$2,'VERSIONED_AUTOMATIC',$3)`,
+      [f.request.worldId, id, tick],
+    );
+  }
+
+  it.each([
+    ['COMMAND_Z_TEST_ONLY_DUE', '16000'],
+    ['COMMAND_A_TEST_ONLY_DUE', '15999'],
+    ['COMMAND_AFTER_CLOCK_STEP', '16001'],
+  ] as const)(
+    'defers a distinct manual request behind automatic work on the same World head (%s)',
+    async (id, tick) => {
+      const f = await positiveFixture();
+      try {
+        await queueAutomatic(f, id, tick, '0');
+        expect(await f.call()).toMatchObject({
+          httpStatus: 409,
+          body: {
+            ok: false,
+            error: { code: 'OFFICE_QUEUE_BUSY', retryable: false },
+          },
+        });
+        expect(await f.counts()).toMatchObject({
+          command_submission: 1,
+          command_queue: 1,
+          command_receipt: 0,
+          authoritative_event: 0,
+        });
+        expect(
+          (
+            await f.admin(
+              'select command_id,queue_state,attempt_count::text from world_v2.command_queue',
+            )
+          ).rows,
+        ).toEqual([
+          { command_id: id, queue_state: 'PENDING', attempt_count: '0' },
+        ]);
+      } finally {
+        await f.runtime.consumer.stop();
+      }
+    },
+  );
+  it('preserves future work for a later version and the original manual receipt path', async () => {
+    const f = await positiveFixture();
+    try {
+      await queueAutomatic(f, 'COMMAND_TEST_ONLY_FUTURE', '16001', '1');
+      expect(await f.call()).toMatchObject({
+        httpStatus: 202,
+        body: { ok: true, state: { source: 'NEW', status: 'QUEUED' } },
+      });
+      f.server.simTime = '16001';
+      expect(await f.call()).toMatchObject({
+        httpStatus: 200,
+        body: {
+          ok: true,
+          state: { source: 'EXISTING', status: 'QUEUED', submitted: false },
+        },
+      });
+      expect(await f.counts()).toMatchObject({
+        command_submission: 2,
+        command_queue: 2,
+        command_receipt: 0,
+        authoritative_event: 0,
+      });
+    } finally {
+      await f.runtime.consumer.stop();
+    }
+  });
   it('admits only the original manual decision while the same head is busy and never parks the second', async () => {
     const f = await positiveFixture();
     const another = {
