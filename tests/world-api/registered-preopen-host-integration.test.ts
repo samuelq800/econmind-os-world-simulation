@@ -3,6 +3,7 @@ import {
   parseRegisteredNodeArguments,
   registeredPreopenHttpGate,
 } from '../../apps/world-api/src/runtime/registered-node-arguments.js';
+import { waitForPreopenObservation } from '../../apps/world-api/src/runtime/registered-preopen-wait.js';
 import { startApiRuntime } from '../../apps/world-api/src/runtime.js';
 
 describe('integrated PREOPEN registered host actions', () => {
@@ -78,5 +79,52 @@ describe('integrated PREOPEN registered host actions', () => {
     } finally {
       await runtime.shutdown();
     }
+  });
+});
+
+describe('PREOPEN listener admission timing', () => {
+  it.each(['AbortError', 'TimeoutError'])(
+    'does not advance when a pending observation resolves after %s',
+    async (name) => {
+      const controller = new AbortController();
+      const reason = new DOMException('local timing only', name);
+      const pending = Promise.withResolvers<void>();
+      let reads = 0;
+      const result = waitForPreopenObservation(controller.signal, () => {
+        reads++;
+        return pending.promise;
+      });
+      expect(reads).toBe(1);
+      controller.abort(reason);
+      pending.resolve();
+      await expect(result).rejects.toBe(reason);
+      expect(reads).toBe(1);
+    },
+  );
+
+  it('does not start a read after cancellation', async () => {
+    const reason = Error('local cancellation');
+    let reads = 0;
+    await expect(
+      waitForPreopenObservation(AbortSignal.abort(reason), async () => {
+        reads++;
+      }),
+    ).rejects.toBe(reason);
+    expect(reads).toBe(0);
+  });
+
+  it('returns after one timely read and propagates unrelated failures', async () => {
+    const { signal } = new AbortController();
+    let reads = 0;
+    await waitForPreopenObservation(signal, async () => {
+      reads++;
+    });
+    expect(reads).toBe(1);
+    const failure = Error('local source unavailable');
+    await expect(
+      waitForPreopenObservation(signal, async () => {
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
   });
 });

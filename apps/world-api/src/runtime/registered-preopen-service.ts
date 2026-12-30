@@ -1,7 +1,7 @@
 /** A genuine PREOPEN host, separate from MANUAL_FINITE. No clock/consumer,
  * admission publication, seat creation or registration authority is present. */
 import { readFile } from 'node:fs/promises';
-import { setTimeout as pause } from 'node:timers/promises';
+import { waitForPreopenObservation } from './registered-preopen-wait.js';
 import { Pool } from 'pg';
 import { readApiRuntimeConfig, startApiRuntime } from '../runtime.js';
 import {
@@ -110,20 +110,8 @@ export async function runConfiguredPreopenService(
       }),
     );
     const bootstrap = AbortSignal.any([signal, AbortSignal.timeout(120000)]);
-    for (;;) {
-      bootstrap.throwIfAborted();
-      try {
-        await conn.control.observe();
-        break;
-      } catch (error) {
-        if (
-          !(error instanceof Error) ||
-          error.message !== 'PREOPEN_SINGLE_OBSERVATION_REQUIRED'
-        )
-          throw error;
-      }
-      await pause(1000, undefined, { signal: bootstrap });
-    }
+    await waitForPreopenObservation(bootstrap, () => conn.control.observe());
+    signal.throwIfAborted();
     // Use existing authenticated persisted read route; no synthetic seat or
     // command ports. The listener starts only after dual real DB readback.
     runtime = await startApiRuntime(
@@ -132,9 +120,12 @@ export async function runConfiguredPreopenService(
         ...(seatBoundRead
           ? { preopenReadConfiguration: { ...seatBoundRead, pool } }
           : {}),
-        preopenReady: () => conn.isReady(),
+        preopenReady: () => alive && !signal.aborted && conn.isReady(),
       },
     );
+    // A stop can arrive while listen() is pending. The enclosing finally
+    // owns the returned runtime and closes it without publishing readiness.
+    signal.throwIfAborted();
     alive = true;
     console.log(
       JSON.stringify({
