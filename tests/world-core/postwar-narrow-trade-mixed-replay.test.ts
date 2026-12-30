@@ -958,7 +958,7 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
       });
     return { f, frames, raw, decode };
   }
-  it('reads one Goods history before Worker cursor retirement and closes on errors', async () => {
+  async function historyFixture() {
     // Use the Worker's journal decoder and package build for the entire fold.
     // Core source and its package maintain separate genuine-object registries.
     const { f, raw, decode } = await goodsJournal();
@@ -1066,6 +1066,81 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
           );
       }
     };
+    return {
+      finish,
+      order,
+      reserve,
+      shipment,
+      delivery,
+      accounts: f.f.trade.financialAccounts,
+      buyer: f.f.trade.countries.buyer,
+    };
+  }
+
+  it('keeps one delivery payment and the same balances across repeated Worker page layouts', async () => {
+    const { finish, order, accounts, buyer } = await historyFixture();
+    const reference = finish([5]).view.result;
+    const single = finish([5], order).goodsHistory!;
+    expect(single.delivery?.settlement).toEqual({
+      amount: '6',
+      currency: 'GCU',
+    });
+    const delivery = single.delivery!;
+    for (const ends of [
+      [1, 2, 3, 4, 5],
+      [2, 4, 5],
+      [3, 5],
+      [3, 4, 5],
+      [1, 2, 3, 4, 5],
+    ]) {
+      const { view, goodsHistory } = finish(ends, order);
+      const financial = view.result.financialState!;
+      const inventory = view.result.inventoryState!;
+      expect(view.complete).toBe(true);
+      expect(view.pageCount).toBe(String(ends.length));
+      expect(goodsHistory).toEqual(single);
+      expect(
+        financial.appliedBatches.filter(
+          (b) => b.batchId === delivery.financialBatchId,
+        ),
+      ).toEqual([
+        {
+          batchId: delivery.financialBatchId,
+          fingerprint: delivery.financialBatchFingerprint,
+        },
+      ]);
+      expect(financial.appliedBatches).toEqual(
+        reference.financialState!.appliedBatches,
+      );
+      expect(inventory.appliedPostings).toEqual(
+        reference.inventoryState!.appliedPostings,
+      );
+      expect(inventory.appliedPostings).toHaveLength(3);
+      expect(inventory.balances).toEqual(reference.inventoryState!.balances);
+      expect(
+        inventory.balances
+          .find((b) => b.account.countryId === buyer)!
+          .quantity.toCanonicalValue().amount,
+      ).toBe('2');
+      expect(
+        inventory.balances.filter(
+          (b) =>
+            b.account.bucket === 'RESERVED' ||
+            b.account.bucket === 'IN_TRANSIT',
+        ),
+      ).toHaveLength(0);
+      const balance = (id: string) =>
+        financial.positions
+          .find((p) => p.account.accountId === id)!
+          .netDebitBalance.amount.toFixed();
+      expect(balance(accounts.buyerTreasury.accountId)).toBe('2');
+      expect(balance(accounts.sellerSettlement.accountId)).toBe('8');
+    }
+  });
+
+  it('reads one Goods history before Worker cursor retirement and closes on errors', async () => {
+    const { finish, order, reserve, shipment, delivery } =
+      await historyFixture();
     expect(finish([5])).not.toHaveProperty('goodsHistory');
     const first = finish([5], order).goodsHistory;
     expect(first).toMatchObject({
