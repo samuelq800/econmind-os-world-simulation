@@ -14,11 +14,8 @@ import {
   schedulerPriorityId,
   serializeSimulationSchedulerState,
 } from '@econmind/core';
-import {
-  createRegisteredContinuousClockPort,
-  createRegisteredContinuousDueStage,
-  createRegisteredContinuousHeadPublisher,
-} from '../../apps/world-api/src/runtime/registered-continuous-clock.js';
+import { createRegisteredContinuousClockPort } from '../../apps/world-api/src/runtime/registered-continuous-clock.js';
+import { createRegisteredContinuousResidentDueStage } from '../../apps/world-api/src/runtime/registered-continuous-resident-binding.js';
 const H = (s: string) => createHash('sha256').update(s).digest('hex');
 const scope = {
   worldId: 'WORLD_FIXTURE',
@@ -188,14 +185,12 @@ describe('registered continuous queue head publication', () => {
         return { rows: [{ s: options.readback ?? current } as unknown as Row] };
       },
     };
-    const stageDue = createRegisteredContinuousDueStage({
+    const stageDue = createRegisteredContinuousResidentDueStage({
       ...scope,
       database,
-      publishDomainDue: createRegisteredContinuousHeadPublisher({
-        industry: publisher('work'),
-        wage: options.onlyIndustry ? null : publisher('wage'),
-        socialDayZero: options.onlyIndustry ? null : publisher('social'),
-      }),
+      industry: publisher('work'),
+      wage: options.onlyIndustry ? null : publisher('wage'),
+      socialDayZero: options.onlyIndustry ? null : publisher('social'),
     });
     return {
       state,
