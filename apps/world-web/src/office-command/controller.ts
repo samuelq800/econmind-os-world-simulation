@@ -72,7 +72,7 @@ import {
   type OfficeProjectionModel,
   type OfficeProjectionView,
 } from '../office-projection/model.js';
-import { createOfficeCommandClient } from './client.js';
+import { createOfficeCommandClient, isOfficeQueueConflict } from './client.js';
 import { createOfficeRecoveryClient } from './recovery-client.js';
 import {
   createPostwarRuntimeClient,
@@ -242,7 +242,8 @@ export function createOfficeCommandController(
   const canAdvanceRequest = () =>
     !!intent &&
     ((status === 'FINAL_VERIFIED' && !!receipt) ||
-      (budgetWorkflow() && submitStatus === 'REJECTED'));
+      (submitStatus === 'REJECTED' &&
+        (budgetWorkflow() || isOfficeQueueConflict(submitCode))));
   const notify = () => {
     for (const fn of [...listeners]) fn();
   };

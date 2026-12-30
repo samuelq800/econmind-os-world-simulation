@@ -225,11 +225,20 @@ export function installOfficeCommand(
           : 'Manual Office intent — Captain / Central Bank / Finance / Industry / Trade / Social',
       ),
     );
+    const conflict =
+      state.status !== 'REJECTED'
+        ? null
+        : state.code === 'OFFICE_QUEUE_BUSY'
+          ? '队列繁忙，本次申请未入队。请稍后刷新并重新核对。'
+          : state.code === 'VERSION_MISMATCH'
+            ? '世界版本已更新，本次申请未入队。请刷新并重新核对。'
+            : null;
     const status = node(
       'p',
-      budget
-        ? budgetStatus(state)
-        : `${state.status}${state.code ? ' · ' + state.code : ''}`,
+      conflict ??
+        (budget
+          ? budgetStatus(state)
+          : `${state.status}${state.code ? ' · ' + state.code : ''}`),
     );
     status.setAttribute('role', 'status');
     dialog.append(status);

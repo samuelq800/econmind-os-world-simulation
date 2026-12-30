@@ -504,6 +504,100 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
       command_queue: 1,
     });
   });
+  it('admits only the original manual decision while the same head is busy and never parks the second', async () => {
+    const f = await positiveFixture();
+    const another = {
+      ...f.request,
+      commandId: 'COMMAND_ANOTHER_OFFICE_DECISION',
+      idempotencyKey: 'IDEM_ANOTHER_OFFICE_DECISION',
+      payload: {
+        ...(f.request.payload as object),
+        amount: { amount: '1.25', unit: 'political_capital' },
+      },
+    };
+    try {
+      expect((await f.call()).httpStatus).toBe(202);
+      for (const state of ['QUEUED', 'EXECUTING'] as const) {
+        if (state === 'EXECUTING') {
+          // Simulate a pause after the lease-bound claim, before economic work.
+          await f.admin(
+            `update world_v2.command_queue q set queue_state='CLAIMED',
+            claimed_by=l.holder_id, claim_fencing_token=l.fencing_token,
+            claimed_at_real=l.renewed_at_real, attempt_count=1
+            from world_v2.world_writer_lease l
+            where q.world_id=l.world_id and q.command_id=$1`,
+            [f.request.commandId],
+          );
+        }
+        expect(await f.call(another)).toMatchObject({
+          httpStatus: 409,
+          body: {
+            ok: false,
+            error: { code: 'OFFICE_QUEUE_BUSY', retryable: false },
+          },
+        });
+        expect(await f.call()).toMatchObject({
+          httpStatus: 200,
+          body: {
+            ok: true,
+            state: { source: 'EXISTING', status: state, submitted: false },
+          },
+        });
+        expect(await f.counts()).toMatchObject({
+          command_submission: 1,
+          command_queue: 1,
+          command_receipt: 0,
+          authoritative_event: 0,
+        });
+      }
+      f.runtime.consumer.startPreparation();
+      expect(await f.runtime.consumer.consumeOnce()).toMatchObject({
+        status: 'PROCESSED',
+        receipt: { outcome: 'COMMITTED', worldVersionAfter: '1' },
+      });
+      expect(await f.runtime.consumer.consumeOnce()).toEqual({
+        status: 'IDLE',
+      });
+      expect(await f.call(another)).toMatchObject({
+        httpStatus: 409,
+        body: { ok: false, error: { code: 'VERSION_MISMATCH' } },
+      });
+      expect(await f.counts()).toMatchObject({
+        command_submission: 1,
+        command_queue: 1,
+        command_receipt: 1,
+        authoritative_event: 1,
+      });
+    } finally {
+      await f.runtime.consumer.stop();
+    }
+  });
+  it('does not turn an unconfirmed rollback into a definitive busy response', async () => {
+    const f = await positiveFixture();
+    try {
+      expect((await f.call()).httpStatus).toBe(202);
+      f.hooks.loseRollback = true;
+      expect(
+        await f.call({
+          ...f.request,
+          commandId: 'COMMAND_SECOND',
+          idempotencyKey: 'IDEM_SECOND',
+        }),
+      ).toMatchObject({
+        httpStatus: 503,
+        body: { ok: false, error: { code: 'UPSTREAM_UNAVAILABLE' } },
+      });
+      expect(await f.counts()).toMatchObject({
+        command_submission: 1,
+        command_queue: 1,
+        command_receipt: 0,
+        authoritative_event: 0,
+      });
+    } finally {
+      f.hooks.loseRollback = false;
+      await f.runtime.consumer.stop();
+    }
+  });
   it('queue insert failure rolls back the actual command insert in the same transaction', async () => {
     const f = await positiveFixture();
     await f.db.exec('reset role');

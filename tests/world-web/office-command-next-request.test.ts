@@ -43,6 +43,179 @@ function setup(
 function writes(f: ReturnType<typeof fixedOfficeCommandFixture>) {
   return f.calls.filter((r) => r.path === '/v1/office-command').length;
 }
+function intakeFailure(
+  code: string,
+  status = 409,
+  overrides: Record<string, unknown> = {},
+) {
+  return (f: ReturnType<typeof fixedOfficeCommandFixture>): typeof fetch => {
+    f.submit('source-rejected');
+    return async (input, init) => {
+      const response = await f.fetcher(input, init);
+      if (new URL(String(input)).pathname !== '/v1/office-command')
+        return response;
+      return Response.json(
+        {
+          schemaVersion: f.request.schemaVersion,
+          requestId: f.request.requestId,
+          ok: false,
+          error: { code, retryable: false },
+          ...overrides,
+        },
+        { status },
+      );
+    };
+  };
+}
+
+describe('explicit unqueued Office conflicts', () => {
+  it.each(['OFFICE_QUEUE_BUSY', 'VERSION_MISMATCH'])(
+    'keeps %s locked until an explicit next request reads the current head',
+    async (code) => {
+      const { f, c, next } = setup(intakeFailure(code));
+      await c.refresh();
+      expect(c.stage(f.request) && c.review()).toBe(true);
+      await c.confirm();
+      expect(c.getState()).toMatchObject({
+        status: 'REJECTED',
+        code,
+        intent: f.request,
+        acknowledgement: null,
+        receipt: null,
+        canBeginNextRequest: true,
+        canStage: false,
+        canRecover: false,
+      });
+      f.read('unavailable');
+      await c.beginNextRequest();
+      expect(c.getState()).toMatchObject({
+        status: 'UNAVAILABLE',
+        intent: f.request,
+        canStage: false,
+        canBeginNextRequest: false,
+      });
+      f.read('page');
+      await c.refresh();
+      expect(c.getState().canStage).toBe(false);
+      f.setHead('3');
+      await c.beginNextRequest();
+      expect(c.getState()).toMatchObject({
+        currentHead: { worldVersion: '3' },
+        intent: null,
+        previousFinal: null,
+        canStage: true,
+        canConfirm: false,
+      });
+      for (const patch of [
+        { commandId: f.request.request.commandId },
+        { idempotencyKey: f.request.request.idempotencyKey },
+        { expectedWorldVersion: '2' },
+      ]) {
+        expect(
+          c.stage({ ...next(), request: { ...next().request, ...patch } }),
+        ).toBe(false);
+      }
+      expect(c.stage(next())).toBe(true);
+      expect(c.getState().status).toBe('REVIEW_REQUIRED');
+      expect(writes(f)).toBe(1);
+      c.disconnect();
+    },
+  );
+
+  it.each([
+    [400, 'OFFICE_QUEUE_BUSY', {}],
+    [503, 'VERSION_MISMATCH', {}],
+    [
+      409,
+      'OFFICE_QUEUE_BUSY',
+      { error: { code: 'OFFICE_QUEUE_BUSY', retryable: true } },
+    ],
+    [409, 'VERSION_MISMATCH', { error: { code: 'VERSION_MISMATCH' } }],
+    [409, 'VERSION_MISMATCH', { requestId: 'OTHER' }],
+    [409, 'OFFICE_QUEUE_BUSY', { state: { status: 'QUEUED' } }],
+    [409, 'OFFICE_QUEUE_BUSY', { extra: true }],
+    [503, 'UPSTREAM_UNAVAILABLE', {}],
+    [503, 'WRITE_OUTCOME_UNKNOWN', {}],
+  ] as const)(
+    'preserves original recovery on %s %s %j',
+    async (http, code, fields) => {
+      const { f, c } = setup(intakeFailure(code, http, fields));
+      await c.refresh();
+      expect(c.stage(f.request) && c.review()).toBe(true);
+      await c.confirm();
+      await c.beginNextRequest();
+      expect(c.getState()).toMatchObject({
+        status: 'UNKNOWN',
+        intent: f.request,
+        canBeginNextRequest: false,
+        canRecover: true,
+        canStage: false,
+      });
+      expect(writes(f)).toBe(1);
+      c.disconnect();
+    },
+  );
+
+  it.each([
+    ['central_bank', 'OFFICE_QUEUE_BUSY', '队列繁忙'],
+    ['finance', 'VERSION_MISMATCH', '世界版本已更新'],
+  ] as const)(
+    'shows %s the unqueued %s and a manual next step',
+    async (role, code, message) => {
+      vi.stubGlobal(
+        'MutationObserver',
+        class {
+          observe() {}
+        },
+      );
+      const f = fixedOfficeCommandFixture(role);
+      if (role === 'finance') f.read('empty');
+      const doc = new HostDocument(role);
+      let c!: ReturnType<typeof createOfficeCommandController>;
+      const api = installOfficeCommand(
+        doc as unknown as Document,
+        { addEventListener() {} } as unknown as Window,
+        (binding, view) => {
+          c = createOfficeCommandController(binding, view, {
+            fetcher: intakeFailure(code)(f),
+            requestId: () => f.request.requestId,
+          });
+          return c;
+        },
+      );
+      api.connect(f.binding);
+      const find = (key: string) =>
+        doc.root.all().find((e) => e.dataset.officeCommandAction === key)!;
+      find('open').click();
+      await c.refresh();
+      expect(c.stage(f.request) && c.review()).toBe(true);
+      await c.confirm();
+      expect(doc.root.textContent).toContain(message);
+      expect(doc.root.textContent).toMatch(/未入队.*刷新/);
+      expect(find('next-request').disabled).toBe(false);
+      find('next-request').click();
+      await expect.poll(() => c.getState().canStage).toBe(true);
+      expect(writes(f)).toBe(1);
+      f.invalidate();
+    },
+  );
+
+  it('does not release a rejected request after the seat is invalidated', async () => {
+    const { f, c } = setup(intakeFailure('OFFICE_QUEUE_BUSY'));
+    await c.refresh();
+    expect(c.stage(f.request) && c.review()).toBe(true);
+    await c.confirm();
+    f.invalidate();
+    await c.beginNextRequest();
+    expect(c.getState()).toMatchObject({
+      intent: null,
+      canStage: false,
+      canBeginNextRequest: false,
+    });
+    expect(writes(f)).toBe(1);
+  });
+});
+
 describe('explicit next request after verified FINAL and fresh authorized read', () => {
   it('retains the original and receipt, refreshes authority, and opens a new review without posting', async () => {
     const { f, c, next, finish } = setup();
@@ -404,6 +577,74 @@ describe('budget submission and automatic receipt recovery', () => {
     expect(writes(f)).toBe(1);
     c.disconnect();
   });
+
+  it.each([
+    [400, 'COMMAND_SCHEMA_INVALID'],
+    [409, 'IDEMPOTENCY_CONFLICT'],
+  ] as const)(
+    'preserves manual budget correction after %s %s',
+    async (http, code) => {
+      const { f, c } = setupBudget(intakeFailure(code, http));
+      await c.refresh();
+      expect(c.stage(f.request) && c.review()).toBe(true);
+      await c.confirm();
+      expect(c.getState()).toMatchObject({
+        status: 'REJECTED',
+        code,
+        intent: f.request,
+        canStage: false,
+        canBeginNextRequest: true,
+      });
+      f.setHead('3');
+      await c.beginNextRequest();
+      expect(c.getState()).toMatchObject({
+        currentHead: { worldVersion: '3' },
+        intent: null,
+        canStage: true,
+        canConfirm: false,
+      });
+      const request = {
+        ...f.request.request,
+        commandId: 'COMMAND_BUDGET_NEXT',
+        idempotencyKey: 'KEY_BUDGET_NEXT',
+        expectedWorldVersion: '3',
+      };
+      for (const key of ['commandId', 'idempotencyKey'] as const)
+        expect(
+          c.stage({
+            ...f.request,
+            request: { ...request, [key]: f.request.request[key] },
+          }),
+        ).toBe(false);
+      expect(c.stage({ ...f.request, request })).toBe(true);
+      expect(c.getState().status).toBe('REVIEW_REQUIRED');
+      expect(writes(f)).toBe(1);
+      c.disconnect();
+    },
+  );
+
+  it.each([
+    [400, 'OFFICE_QUEUE_BUSY'],
+    [503, 'VERSION_MISMATCH'],
+  ] as const)(
+    'cannot unlock a budget on an inconsistent %s %s',
+    async (http, code) => {
+      const { f, c } = setupBudget(intakeFailure(code, http));
+      await c.refresh();
+      expect(c.stage(f.request) && c.review()).toBe(true);
+      await c.confirm();
+      await c.beginNextRequest();
+      expect(c.getState()).toMatchObject({
+        status: 'UNKNOWN',
+        intent: f.request,
+        canRecover: true,
+        canStage: false,
+        canBeginNextRequest: false,
+      });
+      expect(writes(f)).toBe(1);
+      c.disconnect();
+    },
+  );
 
   it('lets an explicitly rejected budget request advance after a fresh authorized read', async () => {
     const { f, c } = setupBudget();

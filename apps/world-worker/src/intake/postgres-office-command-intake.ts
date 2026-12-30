@@ -57,6 +57,9 @@ export {
   createManualOfficeIntakeRuntime,
   type ManualOfficeIntakeRuntime,
 } from './manual-office-intake-runtime.js';
+/** Raised before either insert. An unconfirmed rollback never exposes this. */
+export class OfficeCommandQueueBusyError extends Error {}
+
 export class OfficeCommandOutcomeUnknownError extends Error {
   constructor(cause: unknown) {
     super('OFFICE_COMMAND_WRITE_OUTCOME_UNKNOWN', { cause });
@@ -511,12 +514,32 @@ export class PostgresOfficeCommandIntake {
         canonicalSerialize(cutoff[0]) !== canonicalSerialize(current)
       )
         deny();
+      // Read under the existing head lock, in the same round trip as the
+      // role recheck. A second manual commit against this head would strand
+      // a stale FIFO member. Only FX vs FX has a superseded-quote finalizer.
+      // Approval-only intents and automatic work are not manual queue slots.
       const finalRoles = await query<Record<string, unknown>>(
-        OFFICE_COMMAND_ROLE_QUERY,
+        `select r.*, case when $1::boolean then false else exists (
+           select 1 from world_v2.command_queue q
+           where q.world_id=$2 and q.queue_state in ('PENDING','CLAIMED')
+             and q.authority_kind='DISCRETIONARY_USER'
+             and ($3::text <> $4::text or not exists (
+               select 1 from world_v2.command_submission s
+               where s.world_id=q.world_id and s.command_id=q.command_id and s.command_type=$4
+             ))
+         ) end as queue_busy from (${OFFICE_COMMAND_ROLE_QUERY}) r`,
+        [
+          !!original,
+          command.worldId,
+          command.commandType,
+          POSTWAR_DAY_ONE_TREASURY_FX_SPOT_COMMAND,
+        ],
       );
+      if (finalRoles.length !== 1 || !finalRoles[0]) deny();
+      const { queue_busy, ...finalRole } = finalRoles[0];
       if (
-        finalRoles.length !== 1 ||
-        canonicalSerialize(finalRoles[0]) !== canonicalSerialize(role)
+        typeof queue_busy !== 'boolean' ||
+        canonicalSerialize(finalRole) !== canonicalSerialize(role)
       )
         deny();
       // Re-read under the head WITHOUT acquiring a submission lock. A racing
@@ -549,6 +572,8 @@ export class PostgresOfficeCommandIntake {
         if (role.submission_insert !== true || role.queue_insert !== true)
           deny();
         if (command.expectedWorldVersion !== cutoff[0]!.world_version) deny();
+        if (queue_busy)
+          throw new OfficeCommandQueueBusyError('OFFICE_QUEUE_BUSY');
         writeAttempted = true;
         const inserted = await query<{ command_id: string }>(
           `insert into world_v2.command_submission(world_id,command_id,idempotency_key,command_type,schema_version,canonical_payload,payload_sha256,command_fingerprint,
