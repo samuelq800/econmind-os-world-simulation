@@ -274,16 +274,23 @@ INSERT INTO private.fixture_clock VALUES ('WORLD_FIXTURE','{"startReceiptId":"ST
         ALTER FUNCTION private.continuous_social_match_day_zero_plan(text,text)
           OWNER TO social_visibility_probe;
       `);
-      const reread = async () => (await rows(
-        "select private.continuous_social_match_day_zero_plan('WORLD_FIXTURE','PLAN_A') s",
-      ))[0].s;
+      const reread = async () =>
+        (
+          await rows(
+            "select private.continuous_social_match_day_zero_plan('WORLD_FIXTURE','PLAN_A') s",
+          )
+        )[0].s;
       assert.deepEqual(await reread(), read);
-      await db.exec(`INSERT INTO world_v2.${table} VALUES ('WORLD_FIXTURE','PLAN_A')`);
+      await db.exec(
+        `INSERT INTO world_v2.${table} VALUES ('WORLD_FIXTURE','PLAN_A')`,
+      );
       assert.equal(await reread(), null);
       await db.exec(`ALTER TABLE world_v2.${table} ENABLE ROW LEVEL SECURITY;
         SET LOCAL ROLE social_visibility_probe`);
-      const visibility = (await rows(`SELECT row_security_active('world_v2.${table}') active,
-        count(*)::integer visible FROM world_v2.${table}`))[0];
+      const visibility = (
+        await rows(`SELECT row_security_active('world_v2.${table}') active,
+        count(*)::integer visible FROM world_v2.${table}`)
+      )[0];
       assert.deepEqual(visibility, { active: true, visible: 0 });
       await db.exec('RESET ROLE');
       assert.equal(await reread(), null, 'filtered posting accepted: ' + table);
