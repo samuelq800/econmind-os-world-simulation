@@ -89,6 +89,9 @@ const protectedContinuousClockPaths = new Set([
   'database/proposals/continuous-owner/registered-host-attestation.sql',
 ]);
 const protectedContinuousClockSourceSha256 = new Set([
+  // Exact registered-command cutoff candidates for original and epoch sources.
+  '45d500b588f1ae9d64888fedb2de14ba403885fd5815207f1c94758f84bf125b',
+  'ec47bff50a86e161dcc4a053ae5f315d41b7fd5aba04749ca5ff51d5994f4711',
   // Preserve exact-byte exclusions for revised WAGE and DAILY source-only candidates.
   'b9bb5ec9184f40580f4f3f673d8f791c0e6c0180af4ad58eae4518791f6a7acb',
   'b01a6f2038132dfb20508e10bbd12c038110fcdbd5d4959ad25b7ca3bca73146',

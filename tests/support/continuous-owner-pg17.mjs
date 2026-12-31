@@ -5,6 +5,7 @@ import pg from 'pg';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { renderContinuousCommandCutoffReview } from '../../database/proposals/helpers/render-continuous-command-cutoff-review.mjs';
 const { Client } = pg;
 const port = Number(process.env.FIXTURE_PORT ?? 55483),
   password = 'fixture-only-password';
@@ -104,15 +105,14 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
       'utf8',
     ),
   );
-  await admin.query(
-    await readFile(
-      new URL(
-        '../../database/proposals/continuous-owner/registered-continuous-owner.sql',
-        import.meta.url,
-      ),
-      'utf8',
+  const ownerSource = await readFile(
+    new URL(
+      '../../database/proposals/continuous-owner/registered-continuous-owner.sql',
+      import.meta.url,
     ),
+    'utf8',
   );
+  await admin.query(ownerSource);
   await admin.query(
     await readFile(
       new URL(
@@ -409,13 +409,163 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
   await admin.query(
     'grant execute on function world_v2.lock_continuous_world_command_execution(text,text,text) to business_worker',
   );
-  const cutoff = (
-    await k.query(
-      "select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",
-      [world],
-    )
-  ).rows[0];
+  const registered = async () =>
+    (
+      await k.query(
+        "select * from world_v2.lock_continuous_world_command_execution($1,'WORKER','CONTINUOUS_REF')",
+        [world],
+      )
+    ).rows[0];
+  const cutoff = await registered();
   assert.equal(JSON.parse(cutoff.registration_text).controlMode, 'CONTINUOUS');
+
+  // TEST_ONLY. A row lock needs UPDATE on one column. The isolated reader can
+  // lock the lease but cannot change any business field or call its owner.
+  await admin.query(`
+    create role fixture_wage_peer login noinherit nosuperuser nobypassrls password '${password}';
+    alter table world_v2.world_writer_lease add column fixture_lock_only boolean;
+    grant usage on schema world_v2 to fixture_wage_peer;
+    grant select(world_id,holder_id,acquired_at_real,renewed_at_real,lease_expires_at_real),
+      update(fixture_lock_only) on world_v2.world_writer_lease to fixture_wage_peer;
+  `);
+  const peer = c('fixture_wage_peer');
+  const rollback = async (client, action) => {
+    await client.query('begin isolation level repeatable read');
+    try {
+      await client.query("set local lock_timeout='250ms'");
+      return await action();
+    } finally {
+      await client.query('rollback');
+    }
+  };
+  try {
+    await peer.connect();
+    const who = (
+      await peer.query(`
+      select current_user as login, pg_backend_pid() as pid, rolsuper, rolbypassrls,
+        has_function_privilege(current_user,
+          'world_v2.season1_continuous_execution_authority(text,text,text,boolean)',
+          'EXECUTE') as direct_owner
+      from pg_roles where rolname=current_user
+    `)
+    ).rows[0];
+    assert.equal(who.login, 'fixture_wage_peer');
+    assert.notEqual(who.pid, ki.pid);
+    assert.equal(who.rolsuper || who.rolbypassrls || who.direct_owner, false);
+    const state = async () =>
+      (
+        await admin.query(
+          `
+      select l.lease_expires_at_real::text as expiry, c.revoked_at, f.ordinal::int
+      from world_v2.world_writer_lease l
+      join private.season1_continuous_control c using(world_id)
+      join private.season1_continuous_lease_fact f using(world_id)
+      where l.world_id=$1 order by f.ordinal desc limit 1
+    `,
+          [world],
+        )
+      ).rows[0];
+    const before = await state();
+    assert.equal(before.ordinal, 2);
+    assert.equal(before.revoked_at, null);
+    // Same predicate as publish_postwar_industry_wage_due. No wage is issued.
+    const at = (await admin.query('select clock_timestamp()::text t')).rows[0]
+      .t;
+    const lease = (lock) =>
+      rollback(peer, () =>
+        peer.query(
+          `
+      select 1 from world_v2.world_writer_lease l
+      where l.world_id=$1 and l.holder_id=$2 and l.acquired_at_real<=$3::timestamptz
+        and l.renewed_at_real<=$3::timestamptz and l.lease_expires_at_real>$3::timestamptz
+      for ${lock}
+    `,
+          [world, 'WORKER', at],
+        ),
+      );
+    const renew = () =>
+      w.query(
+        "select world_v2.extend_continuous_held($1,'CONTINUOUS_REF',3,$2)",
+        [world, before.expiry],
+      );
+    const revoke = () =>
+      admin.query(
+        "select world_v2.revoke_continuous_execution($1,'CONTINUOUS_REF','fixture')",
+        [world],
+      );
+    const blocked = { code: '55P03', message: /lock timeout/ };
+    const checkConsume = () =>
+      rollback(k, async () => {
+        assert.deepEqual(await registered(), cutoff);
+        await assert.rejects(lease('share'), blocked);
+      });
+    assert.equal((await lease('share')).rowCount, 1);
+    await checkConsume();
+
+    // On this disposable cluster only, exercise the two reviewed functions
+    // under the original grants. Never submit the rendered file as a script.
+    const review = renderContinuousCommandCutoffReview(ownerSource);
+    assert.equal(review.canInstall, false);
+    assert.equal(review.canStart, false);
+    const definitions = [
+      ...review.sql.matchAll(
+        /^create function world_v2\.(season1_continuous_execution_authority|lock_continuous_world_command_execution)\([^\n]*\n[\s\S]*?^end \$fn\$;$/gmu,
+      ),
+    ];
+    assert.deepEqual(
+      definitions.map((m) => m[1]),
+      [
+        'season1_continuous_execution_authority',
+        'lock_continuous_world_command_execution',
+      ],
+    );
+    const grants = async () =>
+      (
+        await admin.query(`
+      select oid,proowner,proacl::text,prosecdef,proconfig from pg_proc where oid in (
+        'world_v2.season1_continuous_execution_authority(text,text,text,boolean)'::regprocedure,
+        'world_v2.lock_continuous_world_command_execution(text,text,text)'::regprocedure
+      ) order by oid
+    `)
+      ).rows;
+    const acl = await grants();
+    assert.equal(acl.length, 2);
+    const replace = ([sql]) =>
+      admin.query(
+        sql.replace(/^create function/u, 'create or replace function'),
+      );
+    await replace(definitions[0]);
+    await checkConsume(); // The original CONSUME route must still exclude a reader.
+    await replace(definitions[1]);
+    assert.deepEqual(await grants(), acl);
+
+    await rollback(k, async () => {
+      assert.deepEqual(await registered(), cutoff);
+      assert.equal((await lease('share')).rowCount, 1);
+      await assert.rejects(lease('update nowait'), { code: '55P03' });
+      await assert.rejects(rollback(w, renew), blocked);
+      await assert.rejects(rollback(admin, revoke), blocked);
+      assert.deepEqual(await registered(), cutoff);
+    });
+    assert.equal((await lease('update nowait')).rowCount, 1);
+    assert.deepEqual(await state(), before);
+    await rollback(w, async () => {
+      assert.equal((await renew()).rowCount, 1);
+      await assert.rejects(lease('share'), blocked);
+    });
+    await rollback(admin, async () => {
+      assert.equal((await revoke()).rowCount, 1);
+      assert.ok((await state()).revoked_at);
+    });
+    assert.deepEqual(await state(), before);
+    assert.deepEqual(await registered(), cutoff);
+    assert.equal((await lease('share')).rowCount, 1);
+    console.log(
+      'PASS: TEST_ONLY old and retained CONSUME block WAGE, command cutoff shares the lease, update/renew/revoke wait, rollback restores the original state and ACLs are unchanged.',
+    );
+  } finally {
+    await peer.end();
+  }
   await admin.query(
     "update private.season1_continuous_host_pulse set observed_at=now()-interval '16 seconds'",
   );
