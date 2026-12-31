@@ -2192,6 +2192,7 @@ it('leaves a pending rent unclaimed when its source is revoked between preflight
   const database: SqlDatabase = {
     query: workerDb.query.bind(workerDb),
     async transaction(operation) {
+      let firstQueryAfterRevocation = revokeBeforeNextTransaction;
       if (revokeBeforeNextTransaction) {
         revokeBeforeNextTransaction = false;
         await f.asRole(f.publisher, () =>
@@ -2211,15 +2212,28 @@ it('leaves a pending rent unclaimed when its source is revoked between preflight
           ) => {
             if (sql.includes('lock_postwar_beneficial_rent_original('))
               sawSource = true;
-            if (
-              revoked &&
-              sql.includes(
-                'select command_id from world_v2.command_submission',
-              ) &&
-              sql.includes('for update')
-            )
+            const result = await tx.query<Row>(sql, values);
+            // The first statement after the publisher revokes must lock and
+            // return this exact original, before the claim rechecks its source.
+            if (firstQueryAfterRevocation) {
+              firstQueryAfterRevocation = false;
+              expect(revoked).toBe(true);
+              expect(sql).toMatch(
+                /from world_v2\.command_submission\s+where world_id = \$1 and command_id = \$2\s+for update$/iu,
+              );
+              expect(values).toEqual([world, f.command.commandId]);
+              expect(result.rows).toMatchObject([
+                {
+                  command_world_id: world,
+                  command_id: f.command.commandId,
+                  command_canonical_payload: f.command.canonicalPayload,
+                  command_payload_sha256: f.command.payloadHash,
+                  command_fingerprint: f.command.fingerprint,
+                },
+              ]);
               claimLockAfterRevocation = true;
-            return tx.query<Row>(sql, values);
+            }
+            return result;
           },
         }),
       );
