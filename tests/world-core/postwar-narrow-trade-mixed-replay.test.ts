@@ -958,10 +958,12 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
       });
     return { f, frames, raw, decode };
   }
-  async function historyFixture() {
+  async function historyFixture(
+    journal?: Awaited<ReturnType<typeof goodsJournal>>,
+  ) {
     // Use the Worker's journal decoder and package build for the entire fold.
     // Core source and its package maintain separate genuine-object registries.
-    const { f, raw, decode } = await goodsJournal();
+    const { f, raw, decode } = journal ?? (await goodsJournal());
     const frames = decode(raw).frames;
     const reserve = frames[2]!,
       shipment = frames[3]!,
@@ -1136,6 +1138,41 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
       expect(balance(accounts.buyerTreasury.accountId)).toBe('2');
       expect(balance(accounts.sellerSettlement.accountId)).toBe('8');
     }
+  });
+
+  it('rebuilds one delivery payment after a Worker replay stops immediately after shipment', async () => {
+    const journal = await goodsJournal();
+    const interrupted = await historyFixture(journal);
+    const { order } = interrupted;
+    expect(() => interrupted.finish([3, 4], order)).toThrow(
+      'complete Core prefix',
+    );
+    // Decode the same retained journal again, with a fresh ledger and cursor.
+    const fresh = await historyFixture(journal);
+    const restored = fresh.finish([4, 5], order);
+    const complete = interrupted.finish([5], order);
+    expect(restored.goodsHistory).toEqual(complete.goodsHistory);
+    expect(restored.view.result.financialState).toEqual(
+      complete.view.result.financialState,
+    );
+    expect(restored.view.result.inventoryState).toEqual(
+      complete.view.result.inventoryState,
+    );
+    const delivery = restored.goodsHistory!.delivery!;
+    expect(delivery.settlement).toEqual({ amount: '6', currency: 'GCU' });
+    expect(
+      restored.view.result.financialState!.appliedBatches.filter(
+        (b) => b.batchId === delivery.financialBatchId,
+      ),
+    ).toEqual([
+      {
+        batchId: delivery.financialBatchId,
+        fingerprint: delivery.financialBatchFingerprint,
+      },
+    ]);
+    expect(restored.view.result.inventoryState!.appliedPostings).toHaveLength(
+      3,
+    );
   });
 
   it('reads one Goods history before Worker cursor retirement and closes on errors', async () => {
