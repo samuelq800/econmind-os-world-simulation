@@ -93,6 +93,11 @@ export function createRegisteredContinuousClockPort(input: {
   /** Opt-in review port only: binding must have separately verified the protected archive owner. */
   readonly compactCompletedSchedule?: (head: Head) => Promise<unknown>;
   readonly registerSchedule?: (head: Head) => Promise<'CURRENT' | 'REGISTERED'>;
+  /** Bound only by the registered host. Never reconstruct this from an
+   * in-process wake, cached CURRENT, client marker or previous observation. */
+  readonly checkManualQueue?: (
+    head: Head,
+  ) => Promise<'CLEAR' | 'DRAIN' | 'HOLD'>;
   readonly stageDue?: (
     args: Readonly<{
       head: Head;
@@ -174,6 +179,36 @@ export function createRegisteredContinuousClockPort(input: {
       // the original Social publisher binds its queue command to the plan's
       // exact SimTime; advancing first would make that command stale.
       const dueBefore = pendingDueSimulationEventsInOrder(before.state);
+      if (input.checkManualQueue) {
+        const manual = await input.checkManualQueue(before.head);
+        if (manual === 'HOLD' || (manual === 'DRAIN' && dueBefore.length !== 0))
+          return { state: 'HOLD', checkInMs: input.checkInMs };
+        if (manual === 'DRAIN') {
+          // Never advance time or invent CURRENT to consume a manual command.
+          // Verify the original empty due set against its registered owner.
+          const cutoff = await input.stageDue({
+            head: before.head,
+            due: dueBefore,
+            observation,
+            lease,
+          });
+          if (
+            (cutoff.state !== 'CURRENT' && cutoff.state !== 'HOLD') ||
+            !Number.isSafeInteger(cutoff.checkInMs) ||
+            cutoff.checkInMs < 1 ||
+            cutoff.checkInMs > input.checkInMs
+          )
+            throw Error('CONTINUOUS_CLOCK_MANUAL_CUTOFF_REQUIRED');
+          if (cutoff.state === 'HOLD') return cutoff;
+          return {
+            state: 'CURRENT',
+            checkInMs: cutoff.checkInMs,
+            drainOnly: true,
+          };
+        }
+        if (manual !== 'CLEAR')
+          throw Error('CONTINUOUS_MANUAL_QUEUE_UNCONFIRMED');
+      }
       if (dueBefore.length) {
         const outcome = await input.stageDue({
           head: before.head,

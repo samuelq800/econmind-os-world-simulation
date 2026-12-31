@@ -12,6 +12,7 @@ import {
 import {
   PostgresOfficeCommandIntake,
   OfficeCommandOutcomeUnknownError,
+  OfficeCommandQueueBusyError,
   type ManualOfficeIntakeRuntime,
   parseManualOfficeCommandRequest,
 } from '@econmind/world-worker/office-command-intake';
@@ -248,6 +249,8 @@ export function createBoundedAuthenticatedOfficeCommandService(
         if (controller.signal.aborted) return failure(499, 'CANCELLED');
         if (error instanceof OfficeCommandOutcomeUnknownError)
           return failure(503, 'WRITE_OUTCOME_UNKNOWN', false);
+        if (error instanceof OfficeCommandQueueBusyError)
+          return failure(409, 'OFFICE_QUEUE_BUSY');
         // Uncertain writes/cleanup never become a definite Core denial or result.
         if (error instanceof DomainError)
           return failure(

@@ -22,6 +22,10 @@ export type OfficeSubmitResult =
   | { readonly status: 'DENIED'; readonly outcomeUnknown: boolean }
   | { readonly status: 'REJECTED'; readonly code: string };
 
+export function isOfficeQueueConflict(code: string | null) {
+  return code === 'OFFICE_QUEUE_BUSY' || code === 'VERSION_MISMATCH';
+}
+
 /** One dispatch only. No redirects, cookies, retries, receipt synthesis or storage. */
 export function createOfficeCommandClient(
   endpoint: OfficeCommandEndpoint,
@@ -174,6 +178,12 @@ export function createOfficeCommandClient(
             return interrupted();
           if (error.code === 'WRITE_OUTCOME_UNKNOWN')
             return { status: 'UNKNOWN' };
+          // Only the exact intake denial confirms no enqueue. A conflicting
+          // status, retry flag or attached state requires original recovery.
+          if (isOfficeQueueConflict(error.code))
+            return response.status === 409 && !error.retryable && !s
+              ? { status: 'REJECTED', code: error.code }
+              : interrupted();
           if (
             s &&
             exactKeys(s, [

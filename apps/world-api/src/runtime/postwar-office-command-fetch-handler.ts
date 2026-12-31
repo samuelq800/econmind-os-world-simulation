@@ -39,6 +39,7 @@ import {
   uuid,
   ZERO_REQUEST_ID,
 } from '../runtime-preparation/bounded-executor-transport.js';
+import { observeRegisteredOfficeWrite } from './registered-continuous-office-window.js';
 import { RequestCompletion } from '../runtime-preparation/request-completion.js';
 import type { PostwarCaptainConnection } from './postwar-captain-connection.js';
 import type { PostwarFinanceConnection } from './postwar-finance-connection.js';
@@ -169,6 +170,7 @@ export function createPostwarOfficeCommandFetchHandler(
       completion = new RequestCompletion();
     let response: Response;
     let commandDispatched = false;
+    let releaseWrite: (() => void) | undefined;
     try {
       response = await completion.run(async () => {
         try {
@@ -255,6 +257,10 @@ export function createPostwarOfficeCommandFetchHandler(
           // Do not race a write acknowledgement against a generic499. The
           // real service distinguishes cancellation from outcome-unknown and
           // its completion lifecycle drains the actual SQL operation.
+          if (!recovering)
+            releaseWrite = observeRegisteredOfficeWrite(
+              commandRecoveryRequired,
+            );
           commandDispatched = !recovering;
           const result = await (recovering
             ? target.recover(input)
@@ -277,7 +283,10 @@ export function createPostwarOfficeCommandFetchHandler(
       });
     } finally {
       budget.close();
+      // Bound services retain the actual SQL and Worker promises beyond
+      // their cancellation race. Release only after request cleanup too.
       await completion.drain();
+      releaseWrite?.();
     }
     return completion.cleanupFailed()
       ? fail(

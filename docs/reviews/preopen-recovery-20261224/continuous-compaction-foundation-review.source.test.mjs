@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reviewCompactionFoundation } from './continuous-compaction-foundation-review.mjs';
@@ -49,4 +50,22 @@ test('exact 17/27 foundation plus separate guarded compaction becomes 19/29, wit
     );
   assert.match(p.postflight, /READ ONLY/);
   assert.doesNotMatch(p.postflight, /CREATE TABLE|INSERT INTO/i);
+});
+
+test('the manual cutoff preserves the pre-cutoff compaction catalog and readback', () => {
+  // Captured from 23e9079c with its own pinned clock. A new clock may
+  // change its source identity, never the independently reviewed contract.
+  const { pins, ...contract } = reviewCompactionFoundation(f, c);
+  assert.equal(
+    pins.clock,
+    'cc7f6fc5d5a7942b714da7e890eb5a07f26797a84fcfcc2458aaea35a4bfb4b4',
+  );
+  assert.equal(
+    createHash('sha256').update(JSON.stringify(contract)).digest('hex'),
+    'be944b05d73067489be78e67cb211a0c254651dfd83903b11fecb5b520d63b22',
+  );
+  assert.equal(
+    createHash('sha256').update(contract.postflight).digest('hex'),
+    'd612e74eaead87acff1cf38ff9584f2529e7987838723fb88f1207c49d55128a',
+  );
 });

@@ -86,6 +86,7 @@ const EXPECTED_NON_CLOCK_PROPOSALS = Object.freeze([
   'captain-operating-custody.sql',
   'central-bank-omo-custody.sql',
   'central-bank-omo-history-read.sql',
+  'command-queue-active-head-index.sql',
   'current-authorization-writer-preparation.sql',
   'finance-budget-capacity-source.sql',
   'finance-budget-custody.sql',
@@ -459,7 +460,7 @@ describe('unapproved postwar schema delta package boundary', () => {
       )
       .sort();
     expect(selected).toEqual([...EXPECTED_NON_CLOCK_PROPOSALS].sort());
-    expect(selected).toHaveLength(96);
+    expect(selected).toHaveLength(97);
     for (const name of [
       ...EXCLUDED_CLOCK_PROPOSALS,
       ...COMPANION_SEASON_PROPOSALS,

@@ -54,6 +54,77 @@ function head(
   };
 }
 describe('registered continuous clock due-before-advance boundary', () => {
+  it('holds the original checkpoint if manual work cannot obtain the independent empty-plan verdict', async () => {
+    const h = head(startSimulationSeason(createSimulationScheduler()));
+    for (const verdict of ['HOLD', 'BACKLOG'] as const) {
+      const port = createRegisteredContinuousClockPort({
+        ...scope,
+        database: {
+          async query<Row extends object>(sql: string) {
+            expect(sql).toContain('read_season1_runtime_clock_checkpoint');
+            return { rows: [{ s: h } as unknown as Row] };
+          },
+        },
+        checkManualQueue: async () => 'DRAIN',
+        stageDue: async ({ due, head: original }) => {
+          expect(due).toHaveLength(0);
+          expect(original).toEqual(h);
+          return { state: verdict, checkInMs: 1000 };
+        },
+      });
+      const attempt = port.advanceAndStage(observation, lease);
+      if (verdict === 'HOLD') {
+        expect(await attempt).toEqual({ state: 'HOLD', checkInMs: 1000 });
+      } else {
+        await expect(attempt).rejects.toThrow(
+          'CONTINUOUS_CLOCK_MANUAL_CUTOFF_REQUIRED',
+        );
+        await expect(port.advanceAndStage(observation, lease)).rejects.toThrow(
+          'CONTINUOUS_CLOCK_RECOVERY_REQUIRED',
+        );
+      }
+    }
+  });
+  it('does not move the manual command ahead of a due Wage event or bind a second command', async () => {
+    const h = head(
+      scheduleSimulationEvent(
+        startSimulationSeason(createSimulationScheduler()),
+        scheduleEventInput(
+          scheduledEventId('WAGE_EVENT'),
+          'INDUSTRY_OPERATING_WAGE_DUE_V1',
+          SimTime.fromTicks('0'),
+          'WAGE_FIXTURE',
+          schedulerPriorityId('ORDER_PRIORITY_000'),
+        ),
+      ),
+    );
+    const calls: string[] = [];
+    const port = createRegisteredContinuousClockPort({
+      ...scope,
+      database: {
+        async query<Row extends object>(sql: string) {
+          expect(sql).toContain('read_season1_runtime_clock_checkpoint');
+          return { rows: [{ s: h } as unknown as Row] };
+        },
+      },
+      registerSchedule: async () => {
+        calls.push('schedule');
+        return 'CURRENT';
+      },
+      checkManualQueue: async () => {
+        calls.push('queue');
+        return 'DRAIN';
+      },
+      stageDue: async () => {
+        throw Error('unexpected new publication');
+      },
+    });
+    expect(await port.advanceAndStage(observation, lease)).toEqual({
+      state: 'HOLD',
+      checkInMs: 1000,
+    });
+    expect(calls).toEqual(['schedule', 'queue']);
+  });
   it('stages real Core same-time due event on the unchanged checkpoint before any SQL clock advance', async () => {
     const current = startSimulationSeason(createSimulationScheduler());
     const due = scheduleSimulationEvent(

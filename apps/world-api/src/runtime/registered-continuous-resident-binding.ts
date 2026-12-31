@@ -17,6 +17,9 @@ import {
   createRegisteredContinuousScheduleDrain,
 } from './registered-continuous-clock.js';
 
+import { readPostwarFinanceSocialRuntimeBinding } from '@econmind/world-worker/finance-social-runtime-connection';
+import { createRegisteredManualQueueCheck } from './registered-continuous-manual-queue.js';
+import { createRegisteredOfficeWriteWindow } from './registered-continuous-office-window.js';
 import { createRegisteredContinuousWageDuePublisher } from './registered-continuous-wage-publisher.js';
 import { createRegisteredContinuousSocialMatchDayZeroPublisher } from './registered-continuous-social-match-publisher.js';
 
@@ -150,6 +153,16 @@ export async function bindContinuousResidentWithIndustry(input: {
       socialDayZero,
     });
     const registerSchedule = createRegisteredContinuousScheduleDrain(scope);
+    // Only the genuine Finance/Social worker may inspect this queue. The
+    // clock database is a different principal. A partial host gets no new
+    // database access and cannot acquire admission from a local observation.
+    const checkManualQueue = input.wageConnection
+      ? createRegisteredManualQueueCheck({
+          worldId: c.worldId,
+          database: readPostwarFinanceSocialRuntimeBinding(input.wageConnection)
+            .database,
+        })
+      : undefined;
     const clock = createRegisteredContinuousClockPort({
       ...scope,
       workerId: c.workerId,
@@ -157,7 +170,14 @@ export async function bindContinuousResidentWithIndustry(input: {
       checkInMs: input.checkInMs,
       stageDue,
       registerSchedule,
+      ...(checkManualQueue ? { checkManualQueue } : {}),
     });
+    const window = checkManualQueue
+      ? createRegisteredOfficeWriteWindow(
+          clock.advanceAndStage,
+          input.checkInMs,
+        )
+      : undefined;
     bindRegisteredResidentHost({
       configurationPath: input.configurationPath,
       control: Object.freeze({
@@ -169,11 +189,20 @@ export async function bindContinuousResidentWithIndustry(input: {
           return c.observe();
         },
       }),
-      checkQueue: clock.advanceAndStage,
+      checkQueue: window?.checkQueue ?? clock.advanceAndStage,
       async open(ports) {
         let service: Awaited<ReturnType<RegisteredResidentHost['open']>>;
         try {
-          service = await input.open(ports);
+          service = await input.open(
+            window
+              ? {
+                  ...ports,
+                  commandRecoveryRequired: window.bind(
+                    ports.commandRecoveryRequired,
+                  ),
+                }
+              : ports,
+          );
         } catch (e) {
           await industry.close();
           throw e;
