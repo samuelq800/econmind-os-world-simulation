@@ -147,7 +147,27 @@ export async function runConfiguredPreopenService(
           throw Error('PREOPEN_CLOCK_AND_QUEUE_FORBIDDEN');
         },
       },
-      conn.preopenLease,
+      {
+        ...conn.preopenLease,
+        onConfirmedRenewal({
+          priorOrdinal,
+          priorObservedAtReal,
+          ordinal,
+          observedAtReal,
+        }) {
+          // Best effort only. Never queue output behind a blocked stream.
+          if (process.stdout.writable && !process.stdout.writableNeedDrain)
+            console.log(
+              JSON.stringify({
+                event: 'PREOPEN_RENEWAL_OBSERVED',
+                priorOrdinal,
+                priorObservedAtReal,
+                ordinal,
+                observedAtReal,
+              }),
+            );
+        },
+      },
     );
     await resident.run({
       worldId: loaded.seed.worldId,
