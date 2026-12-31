@@ -19,7 +19,7 @@ import {
 } from '../../packages/core/src/commands/finance-social-prepared-ledger.js';
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const at = '2026-10-30T00:00:00.000Z';
-function fixture() {
+function fixture(additionalLease?: C.BeneficialHousingLease) {
   const world = C.worldId('WORLD_TEST_ONLY_RENT_MIXED'),
     country = C.countryId('COUNTRY_01'),
     hh = C.legalEntityId('ENTITY_HOUSEHOLDS_01'),
@@ -183,6 +183,7 @@ function fixture() {
         },
       ],
       leases: [
+        ...(additionalLease ? [additionalLease] : []),
         {
           leaseId: 'LEASE_TEST_ONLY',
           poolId: 'POOL_TEST_ONLY',
@@ -222,17 +223,23 @@ function fixture() {
 function frame(
   f: ReturnType<typeof fixture>,
   sequence = '1',
+  periodIndex = '0',
+  simTime = '11',
+  leaseId = 'LEASE_TEST_ONLY',
 ): FinanceNativeBudgetCanonicalFrame & {
   readonly financialPostingBatches: readonly C.FinancialPostingBatch[];
 } {
+  const suffix =
+    (leaseId === 'LEASE_TEST_ONLY' ? '' : '_' + leaseId) +
+    (periodIndex === '0' ? '' : '_PERIOD_' + periodIndex);
   const quote = C.prepareBeneficialHousingRent(
     {
       receipt: f.receipt,
       state: f.origins[0]!.state,
       financialBefore: f.financial,
-      leaseId: 'LEASE_TEST_ONLY',
-      periodIndex: '0',
-      simTime: C.SimTime.fromTicks('11'),
+      leaseId,
+      periodIndex,
+      simTime: C.SimTime.fromTicks(simTime),
     },
     sha,
   );
@@ -243,13 +250,13 @@ function frame(
       countryId: 'COUNTRY_01',
       officeId: null,
       commandType: C.BENEFICIAL_HOUSING_RENT_COMMAND,
-      commandId: 'COMMAND_TEST_ONLY_RENT',
+      commandId: 'COMMAND_TEST_ONLY_RENT' + suffix,
       idempotencyKey: quote.idempotencyKey,
       actorId: 'ACTOR_TEST_ONLY_AUTOMATIC',
       authSubject: '11111111-1111-4111-8111-111111111111',
-      correlationId: 'CORRELATION_TEST_ONLY_RENT',
+      correlationId: 'CORRELATION_TEST_ONLY_RENT' + suffix,
       expectedWorldVersion: f.financial.worldVersion,
-      simTime: '11',
+      simTime,
       submittedAtReal: at,
       payload: quote.commandPayload,
     },
@@ -258,14 +265,14 @@ function frame(
   const event = C.parseAuthoritativeEvent(
     {
       schemaVersion: C.EVENT_SCHEMA_VERSION,
-      eventId: 'EVENT_TEST_ONLY_RENT',
+      eventId: 'EVENT_TEST_ONLY_RENT' + suffix,
       eventType: C.BENEFICIAL_HOUSING_RENT_EVENT,
       worldId: f.seed.worldId,
       causationCommandId: command.commandId,
       correlationId: command.correlationId,
       worldVersion: (BigInt(f.financial.worldVersion) + 1n).toString(),
       sequence,
-      simTime: '11',
+      simTime,
       recordedAtReal: at,
       correctsEventId: null,
       payload: quote.eventPayload,
@@ -285,8 +292,8 @@ function frame(
       financialBefore: f.financial,
       command,
       transition,
-      leaseId: 'LEASE_TEST_ONLY',
-      periodIndex: '0',
+      leaseId,
+      periodIndex,
     },
     sha,
   );
@@ -308,6 +315,145 @@ function frame(
   };
 }
 describe('fixed rent reducer for a complete mixed orchestrator (not mixed-prefix authority itself)', () => {
+  it('settles two leases due at the same tick in lease order and preserves both payments on retry', () => {
+    // Same pool and renter cohort, disjoint household ranges. The second
+    // lease expires after its first due period. Input order is intentional.
+    const firstLease = 'LEASE_TEST_ONLY';
+    const secondLease = 'LEASE_TEST_ONLY_B';
+    const f = fixture({
+      leaseId: secondLease,
+      poolId: 'POOL_TEST_ONLY',
+      landlordGroupId: 'GROUP_OWNER',
+      tenantGroupId: 'GROUP_RENTER',
+      firstHouseholdOrdinal: '1',
+      households: '1',
+      startTick: '1',
+      endTick: '11',
+      periodTicks: '10',
+      rentPerHouseholdPerPeriod: '4.000002',
+      currency: 'XAA',
+      genesisRightsRef: 'TEST_ONLY_EXISTING_LEASE_RIGHT_B',
+    });
+    expect(f.receipt.leases.map((l) => l.leaseId)).toEqual([
+      secondLease,
+      firstLease,
+    ]);
+    type Snapshot = Pick<typeof f, 'financial' | 'origins'>;
+    const due = (s: Snapshot, tick: string) =>
+      C.deriveBeneficialHousingRentDuePeriods({
+        receipt: f.receipt,
+        state: s.origins[0]!.state,
+        financialBefore: s.financial,
+        simTime: C.SimTime.fromTicks(tick),
+      }).map((p) => [p.leaseId, p.periodIndex, p.dueSimTime] as const);
+    const payNext = (s: Snapshot, sequence: string, amount: string) => {
+      const [leaseId, periodIndex, tick] = due(s, '11')[0]!;
+      const actual = frame(
+        { ...f, ...s },
+        sequence,
+        periodIndex,
+        tick,
+        leaseId,
+      );
+      const result = replayBeneficialHousingRentMixedFrame({
+        financial: s.financial,
+        origins: s.origins,
+        frame: actual,
+        sha256Hex: sha,
+      });
+      const batch = actual.financialPostingBatches[0]!;
+      expect(actual.receipt).toMatchObject({
+        outcome: 'COMMITTED',
+        commandId: actual.command.commandId,
+        commandFingerprint: actual.command.fingerprint,
+        worldVersionBefore: s.financial.worldVersion,
+        worldVersionAfter: sequence,
+        eventIds: [actual.events[0]!.eventId],
+      });
+      expect(actual.events[0]!.sequence).toBe(sequence);
+      expect(actual.receipt.simTime.ticks).toBe(11n);
+      expect(result.origins[0]!.state.paid.at(-1)).toMatchObject({
+        leaseId,
+        periodIndex,
+        amount,
+        batchId: batch.batchId,
+        batchFingerprint: batch.fingerprint,
+        commandFingerprint: actual.command.fingerprint,
+      });
+      expect(result.financial.appliedBatches).toEqual([
+        ...s.financial.appliedBatches,
+        { batchId: batch.batchId, fingerprint: batch.fingerprint },
+      ]);
+      expect(
+        batch.legs.map((leg) => [
+          leg.direction,
+          leg.amount.currency,
+          leg.amount.amount.toFixed(),
+        ]),
+      ).toEqual([
+        ['CREDIT', 'XAA', amount],
+        ['DEBIT', 'XAA', amount],
+      ]);
+      return { result, actual };
+    };
+    expect(due(f, '10')).toEqual([]);
+    expect(due(f, '11')).toEqual([
+      [firstLease, '0', '11'],
+      [secondLease, '0', '11'],
+    ]);
+    const a = payNext(f, '1', '5.000001');
+    expect(due(a.result, '11')).toEqual([[secondLease, '0', '11']]);
+    const b = payNext(a.result, '2', '4.000002');
+    expect(due(b.result, '11')).toEqual([]);
+    expect(due(b.result, '21')).toEqual([[firstLease, '1', '21']]);
+    expect(a.actual.command.idempotencyKey).not.toBe(
+      b.actual.command.idempotencyKey,
+    );
+    const { financial, origins } = b.result;
+    const state = origins[0]!.state;
+    expect(state.worldVersion).toBe('2');
+    expect(state.paid).toHaveLength(2);
+    expect(new Set(state.paid.map((p) => p.batchId)).size).toBe(2);
+    const opening = C.aggregateBeneficialHousingLiquidClaim(
+      f.financial,
+      f.receipt,
+    );
+    const final = C.aggregateBeneficialHousingLiquidClaim(financial, f.receipt);
+    expect(final.availableAmount).toBe(opening.availableAmount);
+    for (const [group, delta] of [
+      ['GROUP_RENTER', '-9.000003'],
+      ['GROUP_OWNER', '9.000003'],
+    ] as const) {
+      const balance = (claim: typeof opening) =>
+        C.Money.from(
+          claim.subaccounts.find((x) => x.groupId === group)!.availableAmount,
+          'XAA',
+        );
+      expect(balance(final).subtract(balance(opening)).amount.toFixed()).toBe(
+        delta,
+      );
+    }
+    for (const [index, actual] of [a.actual, b.actual].entries()) {
+      const paid = state.paid[index]!;
+      const retry = C.settleBeneficialHousingRent(
+        {
+          receipt: f.receipt,
+          state,
+          financialBefore: financial,
+          command: actual.command,
+          transition: actual.transition,
+          leaseId: paid.leaseId,
+          periodIndex: paid.periodIndex,
+        },
+        sha,
+      );
+      expect(retry.outcome).toBe('EXACT_DUPLICATE');
+      expect(retry.posting).toBeNull();
+      expect(retry.paidReceipt).toBe(paid);
+      expect(retry.state).toBe(state);
+      expect(retry.financial).toBe(financial);
+    }
+  });
   it('rederives actual exact rent effects, preserving legal HH claim and bank mirror', () => {
     const f = fixture(),
       actual = frame(f),
@@ -656,6 +802,98 @@ function mixedSetup() {
   return { f, prepared, replay, source, budgetFrame, rentFrame };
 }
 describe('actual complete Core Budget/Rent ordered financial replay', () => {
+  it('settles two rent periods at distinct ticks and replays both exactly once on a fresh ledger', () => {
+    const { f, replay } = mixedSetup();
+    const first = frame(f);
+    const once = replay([first]);
+    const atTick = (result: ReturnType<typeof replay>, tick: string) =>
+      C.deriveBeneficialHousingRentDuePeriods({
+        receipt: f.receipt,
+        state: result.beneficialHousingRentOrigins![0]!.state,
+        financialBefore: result.financial,
+        simTime: C.SimTime.fromTicks(tick),
+      });
+    expect(atTick(once, '20')).toEqual([]);
+    expect(atTick(once, '21')).toMatchObject([
+      { leaseId: 'LEASE_TEST_ONLY', periodIndex: '1', dueSimTime: '21' },
+    ]);
+    const second = frame(
+      {
+        ...f,
+        origins: once.beneficialHousingRentOrigins!,
+        financial: once.financial,
+      },
+      '2',
+      '1',
+      '21',
+    );
+    const both = replay([first, second]);
+    expect(atTick(both, '21')).toEqual([]);
+    expect(atTick(both, '31')).toMatchObject([
+      { leaseId: 'LEASE_TEST_ONLY', periodIndex: '2', dueSimTime: '31' },
+    ]);
+    const paid = both.beneficialHousingRentOrigins![0]!.state.paid;
+    expect(paid.map((p) => [p.periodIndex, p.amount])).toEqual([
+      ['0', '5.000001'],
+      ['1', '5.000001'],
+    ]);
+    expect(new Set(paid.map((p) => p.batchId)).size).toBe(2);
+    const claim = (financial: typeof f.financial) =>
+      C.aggregateBeneficialHousingLiquidClaim(financial, f.receipt);
+    const before = claim(f.financial);
+    expect(before.availableAmount).toBe('100.000003');
+    expect(before.subaccounts.map((a) => a.groupId).sort()).toEqual([
+      'GROUP_DISPLACED',
+      'GROUP_OWNER',
+      'GROUP_PUBLIC',
+      'GROUP_RENTER',
+    ]);
+    for (const [ledger, change] of [
+      [once.financial, '5.000001'],
+      [both.financial, '10.000002'],
+    ] as const) {
+      const current = claim(ledger);
+      expect(current.availableAmount).toBe(before.availableAmount);
+      for (const from of before.subaccounts) {
+        const to = current.subaccounts.find((a) => a.groupId === from.groupId)!;
+        const delta = C.Money.from(to.availableAmount, 'XAA').subtract(
+          C.Money.from(from.availableAmount, 'XAA'),
+        );
+        const expected =
+          from.groupId === 'GROUP_OWNER'
+            ? change
+            : from.groupId === 'GROUP_RENTER'
+              ? '-' + change
+              : '0';
+        expect(delta.amount.toFixed()).toBe(expected);
+      }
+    }
+    const restarted = mixedSetup().replay([first, second]);
+    expect(restarted.financial).toEqual(both.financial);
+    const state = restarted.beneficialHousingRentOrigins![0]!.state;
+    expect(state.paid).toEqual(paid);
+    for (const [periodIndex, settled] of [
+      ['0', first],
+      ['1', second],
+    ] as const) {
+      const duplicate = C.settleBeneficialHousingRent(
+        {
+          receipt: f.receipt,
+          state,
+          financialBefore: restarted.financial,
+          command: settled.command,
+          transition: settled.transition,
+          leaseId: 'LEASE_TEST_ONLY',
+          periodIndex,
+        },
+        sha,
+      );
+      expect(duplicate.outcome).toBe('EXACT_DUPLICATE');
+      expect(duplicate.posting).toBeNull();
+      expect(duplicate.financial).toBe(restarted.financial);
+      expect(duplicate.state).toBe(state);
+    }
+  });
   it('reduces Budget→Rent→Budget and Rent→Budget with real one-batch payment and independent World/event cursors', async () => {
     for (const rentFirst of [false, true]) {
       const f = mixedSetup(),
