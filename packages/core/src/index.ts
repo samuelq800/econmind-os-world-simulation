@@ -193,6 +193,7 @@ export {
   synchronizeBeneficialHousingRentState,
   prepareBeneficialHousingRent,
   deriveBeneficialHousingRentDuePeriods,
+  deriveBeneficialHousingRentNextUnpaidPeriods,
   settleBeneficialHousingRent,
   replayBeneficialHousingRent,
   type BeneficialHousingGroup,
