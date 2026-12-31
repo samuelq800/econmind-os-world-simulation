@@ -344,7 +344,46 @@ try {
       throw e;
     }
   };
-  assert.equal((await call('19')).state, 'NOT_DUE');
+  const future = await call('19');
+  assert.equal(future.state, 'NOT_DUE');
+  const futureCheck = {
+    worldId: world,
+    countryId: country,
+    leaseId: lease,
+    registrationRef: 'REG',
+    seedFingerprint: 'SEED_FP',
+    genesisReceiptFingerprint: fp,
+    worldVersion: '0',
+    eventSequence: '0',
+    simTime: '19',
+    nextPeriodIndex: '0',
+    startTick: '10',
+    endTick: '40',
+    periodTicks: '10',
+    coreDue: undefined,
+    coreNextUnpaid: {
+      countryId: country,
+      leaseId: lease,
+      periodIndex: '0',
+      dueSimTime: '20',
+      genesisReceiptFingerprint: fp,
+    },
+    sql: future,
+  };
+  assertContinuousRentDueOriginal(futureCheck);
+  assert.throws(
+    () =>
+      assertContinuousRentDueOriginal({ ...futureCheck, coreNextUnpaid: null }),
+    /SQL_CORE_DUE_ORIGINAL_MISMATCH/,
+  );
+  assert.throws(
+    () =>
+      assertContinuousRentDueOriginal({
+        ...futureCheck,
+        coreNextUnpaid: { ...futureCheck.coreNextUnpaid, dueSimTime: '21' },
+      }),
+    /SQL_CORE_DUE_ORIGINAL_MISMATCH/,
+  );
   const open = await call();
   assert.equal(open.state, 'DUE');
   assert.equal(open.periodIndex, '0');
@@ -472,7 +511,15 @@ try {
     ...leases[0], worldId: world, countryId: country, registrationRef: 'REG',
     seedFingerprint: 'SEED_FP', genesisReceiptFingerprint: fp,
     worldVersion: '1', eventSequence: '1', simTime: '20',
-    nextPeriodIndex: index(lease).nextPeriodIndex, coreDue: index(lease).due, sql,
+    nextPeriodIndex: index(lease).nextPeriodIndex, coreDue: index(lease).due,
+    coreNextUnpaid: {
+      countryId: country,
+      leaseId: lease,
+      periodIndex: '1',
+      dueSimTime: '30',
+      genesisReceiptFingerprint: fp,
+    },
+    sql,
   });
   checkPaid(paid[0].scope);
   assert.throws(() => checkPaid(open), /SQL_CORE_DUE_ORIGINAL_MISMATCH/);
