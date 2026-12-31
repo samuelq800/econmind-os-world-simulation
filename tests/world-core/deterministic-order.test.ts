@@ -379,6 +379,77 @@ describe('V06.3 due completion-prefix state invariant', () => {
     return canonicalSerialize(snapshot);
   }
 
+  it('keeps the first bad completion in work order when several IDs violate the prefix', () => {
+    let state = twoEventState(
+      'EVENT_M',
+      'ORDER_PRIORITY_000',
+      'EVENT_A',
+      'ORDER_PRIORITY_200',
+    );
+    state = scheduleSimulationEvent(
+      state,
+      scheduled('EVENT_Z', '0', 'ORDER_PRIORITY_100'),
+    );
+    expect(() =>
+      restoreSimulationSchedulerState(
+        withStatuses(state, {
+          EVENT_A: 'COMPLETED',
+          EVENT_Z: 'COMPLETED',
+        }),
+      ),
+    ).toThrow('Completed due event EVENT_Z follows pending authoritative work');
+  });
+
+  it('keeps independent immutable heads across advancing, restoring, retrying and pausing', () => {
+    const empty = startSimulationSeason(createSimulationScheduler());
+    const future = scheduleSimulationEvent(
+      empty,
+      scheduled('EVENT_A', '1', 'ORDER_PRIORITY_000'),
+    );
+    expect(() =>
+      completeDueSimulationEvent(future, scheduledEventId('EVENT_A')),
+    ).toThrowError(
+      expect.objectContaining({
+        code: DOMAIN_ERROR_CODES.SCHEDULED_EVENT_NOT_DUE,
+      }),
+    );
+    const advanced = advanceRunningSimulationScheduler(
+      future,
+      advanceClockInput('1'),
+    ).state;
+    const prior = scheduleSimulationEvent(
+      future,
+      scheduled('EVENT_Z', '0', 'ORDER_PRIORITY_200'),
+    );
+    const together = advanceRunningSimulationScheduler(
+      prior,
+      advanceClockInput('1'),
+    ).state;
+    const copy = restoreSimulationSchedulerState(
+      serializeSimulationSchedulerState(together),
+    );
+    const a = scheduledEventId('EVENT_A');
+    const z = scheduledEventId('EVENT_Z');
+    for (const checkpoint of [
+      together,
+      copy,
+      resumeSimulationSeason(pauseSimulationSeason(copy)),
+    ]) {
+      expect(() => completeDueSimulationEvent(checkpoint, a)).toThrow(
+        'cannot complete before EVENT_Z',
+      );
+      const first = completeDueSimulationEvent(checkpoint, z);
+      expect(first.applied).toBe(true);
+      expect(completeDueSimulationEvent(first.state, z).applied).toBe(false);
+      expect(completeDueSimulationEvent(first.state, a).applied).toBe(true);
+    }
+    expect(completeDueSimulationEvent(advanced, a).applied).toBe(true);
+    expect(completeDueSimulationEvent(prior, z).applied).toBe(true);
+    expect(() => completeDueSimulationEvent({ ...copy }, z)).toThrow(
+      'invalid or unsupported',
+    );
+  });
+
   it('rejects PENDING head plus later COMPLETED during restore', () => {
     const state = twoEventState();
     expect(() =>

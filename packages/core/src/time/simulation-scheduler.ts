@@ -18,6 +18,7 @@ import {
   DEFAULT_SCHEDULER_PRIORITY_ID,
   SCHEDULER_ORDER_VERSION,
   compareCanonicalIdentifiers,
+  compareScheduledWorkOrder,
   orderScheduledWork,
   registeredSchedulerPriorityId,
 } from './deterministic-order.js';
@@ -125,7 +126,9 @@ interface SerializedSchedulerState {
 const CANONICAL_TOKEN = /^[A-Z][A-Z0-9]*(?:[_-][A-Z0-9]+)*$/u;
 const CANONICAL_NON_NEGATIVE_INTEGER = /^(?:0|[1-9]\d*)$/u;
 const scheduleEventInputs = new WeakSet<object>();
-const schedulerStates = new WeakSet<object>();
+// Keep only the validated head ID with the genuine immutable state. A new
+// state, including one restored from bytes, always computes its own head.
+const schedulerStates = new WeakMap<object, ScheduledEventId | undefined>();
 const transactionCutoffs = new WeakSet<object>();
 const TICKS_PER_DAY = BigInt(SIMULATION_TICKS_PER_DAY);
 const TICKS_PER_YEAR = BigInt(SIMULATION_TICKS_PER_YEAR);
@@ -175,25 +178,40 @@ function freezePause(interval: PauseInterval): PauseInterval {
   return Object.freeze({ ...interval });
 }
 
-function assertDueCompletionPrefixInvariant(
+function checkedDueHead(
   clock: SimulationClockState,
   scheduledEvents: readonly ScheduledEventRecord[],
-): void {
-  const dueEvents = orderScheduledWork(
-    scheduledEvents.filter(
-      (event) => event.dueSimTime.ticks <= clock.simTime.ticks,
-    ),
-  );
-  let pendingSeen = false;
-  for (const event of dueEvents) {
-    if (event.status === 'PENDING') {
-      pendingSeen = true;
-    } else if (pendingSeen) {
-      invalidState(
-        `Completed due event ${event.scheduledEventId} follows pending authoritative work`,
-      );
+): ScheduledEventId | undefined {
+  // A completed prefix is valid iff no completed due event comes after
+  // the earliest pending due event. Use the same total order as the drain.
+  let head: ScheduledEventRecord | undefined;
+  let hasCompleted = false;
+  for (const event of scheduledEvents) {
+    if (event.dueSimTime.ticks > clock.simTime.ticks) continue;
+    if (event.status === 'COMPLETED') hasCompleted = true;
+    else if (!head || compareScheduledWorkOrder(event, head) < 0) head = event;
+  }
+  if (!head || !hasCompleted) return head?.scheduledEventId;
+
+  // Preserve the first offending ID in canonical work order, even when
+  // storage/ID order differs. No sort or materialized due queue is needed.
+  let violation: ScheduledEventRecord | undefined;
+  for (const event of scheduledEvents) {
+    if (
+      event.status === 'COMPLETED' &&
+      event.dueSimTime.ticks <= clock.simTime.ticks &&
+      compareScheduledWorkOrder(event, head) > 0 &&
+      (!violation || compareScheduledWorkOrder(event, violation) < 0)
+    ) {
+      violation = event;
     }
   }
+  if (violation) {
+    invalidState(
+      `Completed due event ${violation.scheduledEventId} follows pending authoritative work`,
+    );
+  }
+  return head.scheduledEventId;
 }
 
 function createSchedulerState(input: {
@@ -202,7 +220,7 @@ function createSchedulerState(input: {
   readonly scheduledEvents: readonly ScheduledEventRecord[];
   readonly seasonStatus: SeasonStatus;
 }): SimulationSchedulerState {
-  assertDueCompletionPrefixInvariant(input.clock, input.scheduledEvents);
+  const dueHead = checkedDueHead(input.clock, input.scheduledEvents);
   const state = Object.freeze({
     clock: input.clock,
     orderVersion: SCHEDULER_ORDER_VERSION,
@@ -220,7 +238,7 @@ function createSchedulerState(input: {
     schedulerVersion: SIMULATION_SCHEDULER_VERSION,
     seasonStatus: input.seasonStatus,
   });
-  schedulerStates.add(state);
+  schedulerStates.set(state, dueHead);
   return state;
 }
 
@@ -528,16 +546,16 @@ export function completeDueSimulationEvent(
       `Scheduled event ${canonicalId} is not due`,
     );
   }
-  const authoritativeHead = pendingDueSimulationEventsInOrder(state)[0];
+  const authoritativeHead = schedulerStates.get(state);
   if (authoritativeHead === undefined) {
     invalidState(
       'Due scheduled event is missing from authoritative work order',
     );
   }
-  if (authoritativeHead.scheduledEventId !== canonicalId) {
+  if (authoritativeHead !== canonicalId) {
     throw new DomainError(
       DOMAIN_ERROR_CODES.SCHEDULED_EVENT_ORDER_VIOLATION,
-      `Scheduled event ${canonicalId} cannot complete before ${authoritativeHead.scheduledEventId}`,
+      `Scheduled event ${canonicalId} cannot complete before ${authoritativeHead}`,
     );
   }
   const events = [...state.scheduledEvents];

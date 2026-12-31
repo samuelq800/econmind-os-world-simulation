@@ -15,9 +15,11 @@ import {
   ENGINE_STAGE_MAPPING_ENTRIES,
   orderEngineStageMappings,
 } from '../../packages/core/src/time/deterministic-order.js';
+import { scheduledEventId } from '../../packages/core/src/ids.js';
 import { canonicalSerialize } from '../../packages/core/src/serialization/canonical.js';
 import { SIMULATION_CLOCK_VERSION } from '../../packages/core/src/time/simulation-clock.js';
 import {
+  completeDueSimulationEvent,
   pendingDueSimulationEventsInOrder,
   restoreSimulationSchedulerState,
   serializeSimulationSchedulerState,
@@ -245,6 +247,42 @@ describe('daily E01 work from a restored scheduler checkpoint', () => {
       planDailyScheduledDrain(restoreSimulationSchedulerState(bytes), base),
     ).toEqual(plan);
     expect(serializeSimulationSchedulerState(state)).toBe(bytes);
+  });
+
+  it('resumes at the same daily head after a partial drain without consuming tomorrow', () => {
+    const source = checkpoint([
+      event('A', '86400000'),
+      event('AFTER', '86400001'),
+      event('PRIORITY', '86400000', 'ORDER_PRIORITY_000'),
+    ]);
+    const first = scheduledEventId('PRIORITY');
+    const second = scheduledEventId('A');
+    const partial = completeDueSimulationEvent(source, first);
+    expect(partial.applied).toBe(true);
+    const restored = restoreSimulationSchedulerState(
+      serializeSimulationSchedulerState(partial.state),
+    );
+    expect(completeDueSimulationEvent(restored, first).applied).toBe(false);
+    expect(
+      planDailyScheduledDrain(restored, base)?.drainDue.map(
+        (event) => event.scheduledEventId,
+      ),
+    ).toEqual([second]);
+    expect(() =>
+      completeDueSimulationEvent(restored, scheduledEventId('AFTER')),
+    ).toThrow('cannot complete before A');
+    const finished = completeDueSimulationEvent(restored, second).state;
+    expect(planDailyScheduledDrain(finished, base)?.drainDue).toEqual([]);
+    expect(
+      pendingDueSimulationEventsInOrder(finished).map(
+        (event) => event.scheduledEventId,
+      ),
+    ).toEqual(['AFTER']);
+    expect(
+      planDailyScheduledDrain(source, base)?.drainDue.map(
+        (event) => event.scheduledEventId,
+      ),
+    ).toEqual([first, second]);
   });
 
   it('keeps an empty E01 pending and selects the later work only at its own boundary', () => {
