@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import {
   canonicalSerialize,
   createOpeningSeed,
-  reclassifyBeneficialHousingSeed,
+  reclassifyBeneficialHousingSeedFamily,
   rebuildV08LedgersFromLineage,
   aggregateBeneficialHousingLiquidClaim,
   SIMULATION_TICKS_PER_DAY,
@@ -227,9 +227,8 @@ export function preparePostwarBeneficialHousingRentCandidate(input: {
     new Set(funding.map((f) => f.countryId)).size !== 70
   )
     invalid('COMPLETE_SEVENTY_LEGAL_HOUSEHOLD_CLAIMS_REQUIRED');
-  const receipts: BeneficialHousingReclassificationReceipt[] = [],
-    sources: OpeningSeed['sources'][number][] = [],
-    batches: OpeningSeed['financialBatches'][number][] = [];
+  const allocations: Omit<BeneficialHousingReclassificationInput, 'seed'>[] =
+    [];
   const annualRules: PostwarBeneficialHousingRentCandidate['annualRules'][number][] =
     [];
   let population = 0n,
@@ -386,50 +385,32 @@ export function preparePostwarBeneficialHousingRentCandidate(input: {
         finalDayPerHousehold: micro(final, f.currency),
       });
     }
-    const child = reclassifyBeneficialHousingSeed(
-      {
-        seed: parent,
-        allocationId: 'POSTWAR_BENEFICIAL_ALLOCATION_' + f.countryId,
-        policyRef:
-          'apps/world-worker/src/preparation/postwar-housing-rent-bindings.ts#sha256:' +
-          housing.reference.beneficialPolicySha256,
-        sourcePopulationRef:
-          'HOUSING_' +
-          housing.reference.housingFingerprint +
-          '_POLICY_' +
-          housing.reference.housingPolicySha256,
-        countryId: f.countryId,
-        householdEntityId: f.ownerId,
-        parentAccountId: f.accountId,
-        regions: regions.map((r) => ({
-          locationId: text(r.locationId),
-          households: uint(record(r.source).households),
-          population: uint(record(r.source).population),
-        })),
-        groups,
-        pools,
-        leases,
-      },
-      sha,
-    );
-    receipts.push(child.receipt);
-    sources.push(
-      child.seed.sources.find(
-        (s) => s.sourceId === child.receipt.supplementalSourceId,
-      )!,
-    );
-    batches.push(
-      child.seed.financialBatches.find(
-        (b) => b.batchId === child.receipt.reclassificationBatchId,
-      )!,
-    );
+    allocations.push({
+      allocationId: 'POSTWAR_BENEFICIAL_ALLOCATION_' + f.countryId,
+      policyRef:
+        'apps/world-worker/src/preparation/postwar-housing-rent-bindings.ts#sha256:' +
+        housing.reference.beneficialPolicySha256,
+      sourcePopulationRef:
+        'HOUSING_' +
+        housing.reference.housingFingerprint +
+        '_POLICY_' +
+        housing.reference.housingPolicySha256,
+      countryId: f.countryId,
+      householdEntityId: f.ownerId,
+      parentAccountId: f.accountId,
+      regions: regions.map((r) => ({
+        locationId: text(r.locationId),
+        households: uint(record(r.source).households),
+        population: uint(record(r.source).population),
+      })),
+      groups,
+      pools,
+      leases,
+    });
   }
-  const seed = createOpeningSeed(
-    {
-      ...parent,
-      sources: [...parent.sources, ...sources],
-      financialBatches: [...parent.financialBatches, ...batches],
-    },
+  const { seed, receipts } = reclassifyBeneficialHousingSeedFamily(
+    parent,
+    allocations,
     sha,
   );
   if (

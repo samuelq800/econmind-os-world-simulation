@@ -343,8 +343,57 @@ export function reclassifyBeneficialHousingSeed(
     }),
   );
 }
+/** Generate independent country children in input order against one genuine
+ * parent. Only each child's verified delta survives its iteration. This is
+ * data generation, not a substitute for the separate family verification. */
+export function reclassifyBeneficialHousingSeedFamily(
+  parent: Readonly<OpeningSeed>,
+  inputs: readonly Omit<BeneficialHousingReclassificationInput, 'seed'>[],
+  sha: Sha256Hex,
+): Readonly<{
+  seed: Readonly<OpeningSeed>;
+  receipts: readonly BeneficialHousingReclassificationReceipt[];
+}> {
+  if (!isValidatedOpeningSeed(parent) || !Object.isFrozen(parent))
+    invalid('genuine family opening parent required');
+  if (!Array.isArray(inputs) || inputs.length < 1 || inputs.length > 70)
+    invalid('complete unique finite country family required');
+  // Snapshot the small country DTOs before the first digest callback. No
+  // caller can change a later allocation or substitute a different parent.
+  const countries = JSON.parse(canonicalSerialize(inputs)) as typeof inputs;
+  if (
+    countries.some((item) => Object.hasOwn(item, 'seed')) ||
+    new Set(countries.map((item) => item.countryId)).size !== countries.length
+  )
+    invalid('complete unique single-parent country family required');
+  const before = rebuildV08LedgersFromLineage({ seed: parent, sha256Hex: sha });
+  const sources = [...parent.sources];
+  const financialBatches = [...parent.financialBatches];
+  const generated: BeneficialHousingReclassificationReceipt[] = [];
+  for (const country of countries) {
+    const { seed, receipt } = reclassifyAgainstVerifiedParent(
+      { ...country, seed: parent },
+      sha,
+      before,
+    );
+    const source = seed.sources.find(
+      (entry) => entry.sourceId === receipt.supplementalSourceId,
+    );
+    const batch = seed.financialBatches.find(
+      (entry) => entry.batchId === receipt.reclassificationBatchId,
+    );
+    if (!source || !batch) invalid('actual family source and batch required');
+    sources.push(source);
+    financialBatches.push(batch);
+    generated.push(receipt);
+  }
+  return Object.freeze({
+    seed: createOpeningSeed({ ...parent, sources, financialBatches }, sha),
+    receipts: Object.freeze(generated),
+  });
+}
 /** Internal only: one exact immutable parent replay can be reused inside a
- * synchronous family verification. No caller-provided ledger is accepted. */
+ * synchronous family call. No caller-provided ledger is accepted. */
 function reclassifyAgainstVerifiedParent(
   input: BeneficialHousingReclassificationInput,
   sha: Sha256Hex,
