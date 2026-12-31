@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import * as C from '@econmind/core';
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 export function createBeneficialHousingRentChildCoreFixture(
-  countryCount: 1 | 70 = 70,
+  countryCount: 1 | 2 | 70 = 70,
 ) {
   const world = C.worldId('WORLD_TEST_ONLY_RENT_CANDIDATE_PROOF');
   const sources = [1, 2, 3].map((n) =>

@@ -184,6 +184,7 @@ export {
   BENEFICIAL_HOUSING_RENT_COMMAND,
   BENEFICIAL_HOUSING_RENT_EVENT,
   reclassifyBeneficialHousingSeed,
+  reclassifyBeneficialHousingSeedFamily,
   verifyBeneficialHousingReclassification,
   verifyBeneficialHousingReclassificationFamily,
   aggregateBeneficialHousingLiquidClaim,
