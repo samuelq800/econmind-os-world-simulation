@@ -699,7 +699,7 @@ function createDurableCommandConsumer(
             where world_id=$1 and queue_state in ('PENDING','CLAIMED')
               ${serverBinding && !financeSocialBinding ? "and command_id in(select s.command_id from world_v2.command_submission s where s.world_id=$1 and s.command_type='CORE_FINANCE_BUDGET_APPROPRIATION_V1'and s.office_id='FINANCE')" : ''}
               and available_at_sim_time <= $2::bigint
-            order by available_at_sim_time, priority_rank, command_id limit 1`,
+            order by command_queue.available_at_sim_time, priority_rank, command_id limit 1`,
           [world, simTime.toCanonicalValue()],
         );
         const row = queue.rows[0];

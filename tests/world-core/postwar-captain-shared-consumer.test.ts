@@ -316,7 +316,7 @@ describe('fixed Captain port on the same Finance/Social/FX consumer', () => {
         expect(selectors).toHaveLength(2);
         for (const sql of selectors) {
           expect(sql).toContain(
-            'order by available_at_sim_time, priority_rank, command_id limit 1',
+            'order by command_queue.available_at_sim_time, priority_rank, command_id limit 1',
           );
           expect(sql).not.toMatch(/office_id|command_type|skip locked/iu);
         }

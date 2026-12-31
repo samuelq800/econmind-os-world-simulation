@@ -400,7 +400,7 @@ describe('fixed Finance/Social global FIFO boundary', () => {
         for (const selected of selectors) {
           expect(selected.parameters).toEqual([h.world, '10']);
           expect(selected.sql).toContain(
-            'order by available_at_sim_time, priority_rank, command_id limit 1',
+            'order by command_queue.available_at_sim_time, priority_rank, command_id limit 1',
           );
           expect(selected.sql).not.toMatch(
             /command_type|office_id|skip locked/iu,
