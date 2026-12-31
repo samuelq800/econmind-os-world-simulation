@@ -24,7 +24,10 @@ import { DurableV08LedgerLineageReader } from '../../apps/world-worker/src/persi
 import { PostgresTransactionError } from '../../apps/world-worker/src/persistence/postgres-sql-database.js';
 import * as deliverySource from '../../apps/world-worker/src/persistence/sql-narrow-treasury-gcu-delivery-preparation-source.js';
 import * as shipmentSource from '../../apps/world-worker/src/persistence/sql-narrow-treasury-gcu-shipment-preparation-source.js';
-import type { SqlDatabase } from '../../apps/world-worker/src/persistence/sql-database.js';
+import type {
+  SqlDatabase,
+  SqlExecutor,
+} from '../../apps/world-worker/src/persistence/sql-database.js';
 import {
   DURABLE_COMMAND_CONSUMPTION_STATUS,
   createDurableCommandConsumptionPreparation,
@@ -85,6 +88,7 @@ function harness(
     claim_fencing_token: null as string | null,
   };
   const state = {
+    lockedCommand: durable,
     headVersion: '0',
     lease: true,
     idle: false,
@@ -92,13 +96,19 @@ function harness(
     failure: null as unknown,
     reserveProof: [] as Record<string, unknown>[],
   };
-  const statements: { sql: string; values: readonly unknown[] }[] = [];
+  const transactions: SqlExecutor[] = [];
+  const statements: {
+    sql: string;
+    values: readonly unknown[];
+    executor: SqlExecutor;
+  }[] = [];
   const database: SqlDatabase = {
     async query<Row extends object>(
+      this: SqlExecutor,
       sql: string,
       values: readonly unknown[] = [],
     ) {
-      statements.push({ sql, values });
+      statements.push({ sql, values, executor: this });
       if (state.failure) throw state.failure;
       let rows: object[];
       if (sql.includes('join world_v2.command_receipt'))
@@ -121,13 +131,37 @@ function harness(
           : [];
       else if (sql.startsWith('update world_v2.command_queue'))
         return { rows: [], rowCount: state.claimRows };
-      else if (sql.includes('from world_v2.command_submission'))
-        rows = [{ command_id: durable.commandId }];
-      else throw new Error(`UNEXPECTED_SQL: ${sql}`);
+      else if (sql.includes('from world_v2.command_submission')) {
+        // Real canonical decoding on the claim, including both stored hashes.
+        const c = state.lockedCommand;
+        rows = [
+          {
+            command_actor_id: c.actorId,
+            command_auth_subject: c.authSubject,
+            command_canonical_payload: c.canonicalPayload,
+            command_country_id: c.countryId,
+            command_expected_world_version: c.expectedWorldVersion,
+            command_fingerprint: c.fingerprint,
+            command_id: c.commandId,
+            command_idempotency_key: c.idempotencyKey,
+            command_office_id: c.officeId,
+            command_payload_sha256: c.payloadHash,
+            command_schema_version: c.schemaVersion,
+            command_sim_time: c.simTime.toCanonicalValue(),
+            command_submitted_at_real: c.submittedAtReal,
+            command_type: c.commandType,
+            command_world_id: c.worldId,
+            correlation_id: c.correlationId,
+          },
+        ];
+      } else throw new Error(`UNEXPECTED_SQL: ${sql}`);
       return { rows: rows as Row[], rowCount: rows.length };
     },
     async transaction(operation) {
-      return operation(database);
+      // The selector, claim and ordinary database reads must stay distinguishable.
+      const transaction: SqlExecutor = { query: database.query };
+      transactions.push(transaction);
+      return operation(transaction);
     },
   };
   const read = vi
@@ -212,6 +246,7 @@ function harness(
     row,
     state,
     statements,
+    transactions,
     database,
     read,
     rebuild,
@@ -549,6 +584,57 @@ describe('durable command consumption — mocked mechanism, NOT native runtime a
     },
   );
 
+  it.each(['CORE_GOODS_DELIVERY_V1', 'CORE_GOODS_SHIPMENT_V1'])(
+    'selects %s with SHARE, then rehydrates and locks the claim in one UPDATE-mode SELECT before lease and queue',
+    async (type) => {
+      const h = harness({ command: command(type) });
+      h.read.mockRestore();
+      h.worker.startPreparation();
+      expect(await h.worker.consumeOnce()).toMatchObject({
+        status: 'PROCESSED',
+      });
+      const reads = h.statements.filter(({ sql }) =>
+        sql.includes('from world_v2.command_submission'),
+      );
+      expect(reads).toHaveLength(2);
+      for (const statement of reads) {
+        expect(statement.values).toEqual([WORLD, 'COMMAND_CONSUMPTION']);
+        expect(statement.sql).toContain(
+          'canonical_payload as command_canonical_payload',
+        );
+        expect(statement.sql).toContain(
+          'command_fingerprint as command_fingerprint',
+        );
+      }
+      expect(reads[0]!.sql).toMatch(/for share$/iu);
+      expect(reads[1]!.sql).toMatch(/for update$/iu);
+      const lease = h.statements.findIndex(({ sql }) =>
+        sql.includes('from world_v2.world_writer_lease'),
+      );
+      const queue = h.statements.findIndex(
+        ({ sql }) =>
+          sql.includes('from world_v2.command_queue') &&
+          sql.includes('for update'),
+      );
+      const write = h.statements.findIndex(({ sql }) =>
+        sql.startsWith('update world_v2.command_queue'),
+      );
+      expect(h.statements.indexOf(reads[1]!)).toBeLessThan(lease);
+      expect(lease).toBeLessThan(queue);
+      expect(queue).toBeLessThan(write);
+      expect(h.transactions).toHaveLength(2);
+      const [selector, claim] = h.transactions;
+      expect(selector).not.toBe(h.database);
+      expect(claim).not.toBe(h.database);
+      expect(claim).not.toBe(selector);
+      expect(reads[0]!.executor).toBe(selector);
+      expect(reads[1]!.executor).toBe(claim);
+      for (const index of [lease, queue, write])
+        expect(h.statements[index]!.executor).toBe(claim);
+      expect(h.rebuild.mock.calls[0]?.[0]).toBe(claim);
+    },
+  );
+
   it('rehydrates then claims one Delivery with SQL fence; binds the fixed SQL factory and existing executor', async () => {
     const h = harness();
     h.worker.startPreparation();
@@ -574,9 +660,21 @@ describe('durable command consumption — mocked mechanism, NOT native runtime a
       command: command(),
       recordedAtReal: AT,
     });
-    expect(h.read.mock.calls).toEqual([
-      [h.database, WORLD, 'COMMAND_CONSUMPTION'],
-      [h.database, WORLD, 'COMMAND_CONSUMPTION'],
+    expect(h.read).toHaveBeenCalledExactlyOnceWith(
+      h.transactions[0],
+      WORLD,
+      'COMMAND_CONSUMPTION',
+    );
+    expect(
+      h.statements.filter(({ sql }) =>
+        sql.includes('from world_v2.command_submission'),
+      ),
+    ).toEqual([
+      {
+        sql: expect.stringMatching(/for update$/iu),
+        values: [WORLD, 'COMMAND_CONSUMPTION'],
+        executor: h.transactions[1],
+      },
     ]);
     const update = h.statements.filter(({ sql }) => sql.startsWith('update'));
     expect(update).toHaveLength(1);
@@ -784,7 +882,18 @@ describe('durable command consumption — mocked mechanism, NOT native runtime a
     expect(h.executeDelivery).not.toHaveBeenCalled();
     // Actual repository/candidate source is invoked, but SQL is scripted and
     // command economic payload invalid: this is NOT a successful transaction.
-    expect(h.read.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(h.read).toHaveBeenCalledWith(
+      h.transactions[0],
+      WORLD,
+      'COMMAND_CONSUMPTION',
+    );
+    expect(
+      h.statements.filter(
+        ({ sql }) =>
+          sql.includes('from world_v2.command_submission') &&
+          sql.includes('for update'),
+      ),
+    ).toHaveLength(1);
   });
 
   it('blocks future command SimTime without deriving a fallback clock', async () => {
@@ -847,9 +956,7 @@ describe('durable command consumption — mocked mechanism, NOT native runtime a
     'rejects a %s durable identity change before the claim',
     async (type) => {
       const h = harness({ command: command(type) });
-      h.read
-        .mockResolvedValueOnce(command(type))
-        .mockResolvedValueOnce(command('OTHER_COMMAND_V1'));
+      h.state.lockedCommand = command('OTHER_COMMAND_V1');
       h.worker.startPreparation();
       expect(await h.worker.consumeOnce()).toMatchObject({
         detail: `${type === 'CORE_GOODS_SHIPMENT_V1' ? 'Shipment' : 'Delivery'} differs from durable canonical Command`,

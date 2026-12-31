@@ -167,6 +167,7 @@ async function fixture(
       canonicalSerialize(captainTestOnlySnapshot()),
     ]);
   const sql: string[] = [];
+  const transactionSql: string[][] = [];
   const hooks: {
     afterClaim?: () => Promise<void>;
     beforeCutoff?: () => Promise<void>;
@@ -196,7 +197,15 @@ async function fixture(
     async transaction(operation) {
       await db.exec('begin');
       try {
-        const result = await operation(executor);
+        // A direct database.query must never count as a query by this executor.
+        const statements: string[] = [];
+        transactionSql.push(statements);
+        const result = await operation({
+          query<Row extends object>(text: string, values?: readonly unknown[]) {
+            statements.push(text);
+            return executor.query<Row>(text, values);
+          },
+        });
         await db.exec('commit');
         if (claimed) {
           claimed = false;
@@ -368,6 +377,7 @@ async function fixture(
     zero,
     hooks,
     sql,
+    transactionSql,
     captain,
     centralBank,
     readCount: () => reads,
@@ -460,6 +470,40 @@ describe('manual family → existing durable authoritative execution, TEST_ONLY 
           worldVersionAfter: '1',
         },
       });
+      // Check only through claim. Atomic execution has its own later locks.
+      const write = f.sql.findIndex((s) =>
+        s.includes("set queue_state='CLAIMED'"),
+      );
+      expect(write).toBeGreaterThan(0);
+      const reads = f.sql
+        .slice(0, write)
+        .filter((s) => s.includes('from world_v2.command_submission'));
+      expect(reads).toHaveLength(2);
+      expect(reads[0]).toMatch(/for share$/iu);
+      expect(reads[1]).toBe(reads[0]!.replace(/for share$/u, 'for update'));
+      expect(reads[1]).toContain(
+        'canonical_payload as command_canonical_payload',
+      );
+      expect(reads[1]).toContain('payload_sha256 as command_payload_sha256');
+      expect(reads[1]).toContain('command_fingerprint as command_fingerprint');
+      const selector = f.transactionSql.find((tx) => tx.includes(reads[0]!));
+      const claim = f.transactionSql.find((tx) => tx.includes(f.sql[write]!));
+      expect(selector).toBeDefined();
+      expect(claim).not.toBe(selector);
+      expect(claim).toEqual([
+        reads[1],
+        expect.stringMatching(
+          /from world_v2\.world_writer_lease[\s\S]*for share$/iu,
+        ),
+        expect.stringMatching(/from world_v2\.world_head[\s\S]*for share$/iu),
+        expect.stringMatching(
+          /from world_v2\.current_commit_authorization[\s\S]*for share$/iu,
+        ),
+        expect.stringMatching(
+          /from world_v2\.command_queue[\s\S]*for update$/iu,
+        ),
+        f.sql[write],
+      ]);
       expect(await w.consumeOnce()).toEqual({ status: 'IDLE' });
       const e = await f.effects();
       expect(e).toMatchObject({

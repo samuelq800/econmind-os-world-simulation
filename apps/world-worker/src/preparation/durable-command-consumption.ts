@@ -491,11 +491,7 @@ function createDurableCommandConsumer(
     await input.database.transaction(async (transaction) => {
       // Follow atomic/intake submission-before-lease/head lock order. Never
       // take the queue lock in the selector and then wait for a submission.
-      await transaction.query(
-        'select command_id from world_v2.command_submission where world_id=$1 and command_id=$2 for update',
-        [world, command.commandId],
-      );
-      const durable = await lineage.readCommandFrom(
+      const durable = await lineage.readCommandForClaimFrom(
         transaction,
         world,
         command.commandId,
@@ -588,11 +584,7 @@ function createDurableCommandConsumer(
     simTime: SimTime,
   ) {
     await input.database.transaction(async (transaction) => {
-      await transaction.query(
-        'select command_id from world_v2.command_submission where world_id=$1 and command_id=$2 for update',
-        [world, command.commandId],
-      );
-      const durable = await lineage.readCommandFrom(
+      const durable = await lineage.readCommandForClaimFrom(
         transaction,
         world,
         command.commandId,
