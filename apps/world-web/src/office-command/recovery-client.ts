@@ -37,6 +37,7 @@ export type OfficeRecoveryResult =
       readonly status:
         'DENIED' | 'NOT_CONNECTED' | 'INVALID_REQUEST' | 'UNAVAILABLE';
       readonly code?: string;
+      readonly retryable?: true;
     };
 function parseResponse(
   value: unknown,
@@ -302,8 +303,19 @@ export function createOfficeRecoveryClient(
             typeof error.code === 'string' &&
             /^[A-Z][A-Z0-9_]{0,127}$/u.test(error.code) &&
             typeof error.retryable === 'boolean'
-          )
+          ) {
+            if (
+              response.status === 503 &&
+              error.code === 'UPSTREAM_UNAVAILABLE' &&
+              error.retryable === true
+            )
+              return {
+                status: 'UNAVAILABLE',
+                code: error.code,
+                retryable: true,
+              };
             return { status: 'UNAVAILABLE', code: error.code };
+          }
           return { status: 'UNAVAILABLE' };
         } catch {
           return { status: live() ? 'UNAVAILABLE' : 'NOT_CONNECTED' };
