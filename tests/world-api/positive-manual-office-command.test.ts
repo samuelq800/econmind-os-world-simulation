@@ -1,3 +1,4 @@
+import { industryWageHeadHandoffCases } from '../support/industry-wage-head-handoff-cases.js';
 import { readNewIndustryWageCutoffFrom } from '../../apps/world-worker/src/persistence/postwar-industry-wage-publication-cutoff.js';
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
@@ -228,6 +229,11 @@ async function positiveFixture(country = 'COUNTRY_01', nativePilot = false) {
     readCount: () => reads,
   };
 }
+
+describe(
+  'Manual intake and fenced industry WAGE head handoff',
+  industryWageHeadHandoffCases,
+);
 
 describe('SHARED1 conditional positive manual intake: real server composition + SQL once sink', () => {
   it('actual source/sole consumer registers one command/queue and JWT retry retains stored server clock', async () => {

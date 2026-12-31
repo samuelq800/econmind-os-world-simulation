@@ -55,7 +55,7 @@ import type {
   AtomicTransitionCandidateFactory,
   AtomicTransitionDraft,
 } from './atomic-transition-repository.js';
-import { readNewIndustryWageCutoffFrom } from './postwar-industry-wage-publication-cutoff.js';
+import { withNewIndustryWageCutoff } from './postwar-industry-wage-publication-cutoff.js';
 import type { SqlExecutor, SqlDatabase } from './sql-database.js';
 export const INDUSTRY_OPERATING_WAGE_SOURCE_PURPOSE =
   'INDUSTRY_OPERATING_WAGE_PAYMENT_SOURCE_RECHECK_V1' as const;
@@ -658,107 +658,109 @@ export function createPostwarIndustryOperatingWageRuntime(input: {
           });
         const prior = await recover();
         if (prior) return prior;
-        return bound.database.transaction(async (tx) => {
-          const at = bound.clock.nowReal();
-          await roles.withSourceReaderFrom(tx, () =>
-            lockPostwarSourceRevocationFencesFrom(tx, { worldId: world }),
-          );
-          const lease = await tx.query<{ n: string }>(
-            'select fencing_token::text n from world_v2.world_writer_lease where world_id=$1 and holder_id=$2 and lease_expires_at_real>$3::timestamptz for share',
-            [world, bound.workerId, at],
-          );
-          if (lease.rows.length !== 1) invalid('ACTUAL_CURRENT_LEASE_REQUIRED');
-          const { head, sim } = await readNewIndustryWageCutoffFrom(
-            tx,
-            world,
-            bound.clock,
-          );
-          const ctx = await readPostwarIndustryRunStateFrom(tx, {
-            socialConnection: bound.socialConnection,
-            worldId: world,
-            countryId: request.countryId,
-            facilityId: request.facilityId,
-            expectedHead: head,
-          });
-          let command: CanonicalCommand;
-          try {
-            const facts = consumePostwarIndustryRunStateFrom(tx, ctx),
-              works = facts.completedWorks.filter((t) => {
-                const d = readIndustryCompletedWork(t).data;
-                return (
-                  d.countryId === request.countryId &&
-                  d.facilityId === request.facilityId &&
-                  d.runId === request.runId
-                );
-              });
-            if (works.length !== 1)
-              invalid('UNIQUE_ACTUAL_COMPLETED_RUN_WORK_REQUIRED');
-            const work = readIndustryCompletedWork(works[0]!),
-              event = work.frame.events[0]!;
-            const key = canonicalSha256(
-              canonicalSerialize([
-                world,
-                facts.seedPins.seedFingerprint,
-                event.fingerprint,
-                INDUSTRY_OPERATING_WAGE_POLICY.version,
-              ]),
-              sha,
-            )
-              .slice(7)
-              .toUpperCase();
-            command = parseCanonicalCommand(
-              {
-                schemaVersion: 'command-v1',
-                commandId: 'COMMAND_INDUSTRY_WAGE_' + key,
-                commandType: INDUSTRY_OPERATING_WAGE_COMMAND,
-                worldId: world,
-                countryId: request.countryId,
-                officeId: null,
-                actorId: work.frame.command.actorId,
-                authSubject: work.frame.command.authSubject,
-                expectedWorldVersion: head.worldVersion,
-                idempotencyKey: 'INDUSTRY_WAGE_' + key,
-                correlationId: work.frame.command.correlationId,
-                simTime: sim,
-                submittedAtReal: at,
-                payload: {
-                  schemaVersion: 'industry-operating-wage-payment-v1',
-                  workEventId: event.eventId,
-                  workEventFingerprint: event.fingerprint,
-                  policyVersion: INDUSTRY_OPERATING_WAGE_POLICY.version,
+        return withNewIndustryWageCutoff(
+          bound,
+          async (tx, at) => {
+            await roles.withSourceReaderFrom(tx, () =>
+              lockPostwarSourceRevocationFencesFrom(tx, { worldId: world }),
+            );
+            const lease = await tx.query<{ n: string }>(
+              'select fencing_token::text n from world_v2.world_writer_lease where world_id=$1 and holder_id=$2 and lease_expires_at_real>$3::timestamptz for share',
+              [world, bound.workerId, at],
+            );
+            if (lease.rows.length !== 1)
+              invalid('ACTUAL_CURRENT_LEASE_REQUIRED');
+          },
+          async (tx, { head, sim, at }) => {
+            const ctx = await readPostwarIndustryRunStateFrom(tx, {
+              socialConnection: bound.socialConnection,
+              worldId: world,
+              countryId: request.countryId,
+              facilityId: request.facilityId,
+              expectedHead: head,
+            });
+            let command: CanonicalCommand;
+            try {
+              const facts = consumePostwarIndustryRunStateFrom(tx, ctx),
+                works = facts.completedWorks.filter((t) => {
+                  const d = readIndustryCompletedWork(t).data;
+                  return (
+                    d.countryId === request.countryId &&
+                    d.facilityId === request.facilityId &&
+                    d.runId === request.runId
+                  );
+                });
+              if (works.length !== 1)
+                invalid('UNIQUE_ACTUAL_COMPLETED_RUN_WORK_REQUIRED');
+              const work = readIndustryCompletedWork(works[0]!),
+                event = work.frame.events[0]!;
+              const key = canonicalSha256(
+                canonicalSerialize([
+                  world,
+                  facts.seedPins.seedFingerprint,
+                  event.fingerprint,
+                  INDUSTRY_OPERATING_WAGE_POLICY.version,
+                ]),
+                sha,
+              )
+                .slice(7)
+                .toUpperCase();
+              command = parseCanonicalCommand(
+                {
+                  schemaVersion: 'command-v1',
+                  commandId: 'COMMAND_INDUSTRY_WAGE_' + key,
+                  commandType: INDUSTRY_OPERATING_WAGE_COMMAND,
+                  worldId: world,
+                  countryId: request.countryId,
+                  officeId: null,
+                  actorId: work.frame.command.actorId,
+                  authSubject: work.frame.command.authSubject,
+                  expectedWorldVersion: head.worldVersion,
+                  idempotencyKey: 'INDUSTRY_WAGE_' + key,
+                  correlationId: work.frame.command.correlationId,
+                  simTime: sim,
+                  submittedAtReal: at,
+                  payload: {
+                    schemaVersion: 'industry-operating-wage-payment-v1',
+                    workEventId: event.eventId,
+                    workEventFingerprint: event.fingerprint,
+                    policyVersion: INDUSTRY_OPERATING_WAGE_POLICY.version,
+                  },
                 },
-              },
-              sha,
-            );
-          } finally {
-            releasePostwarIndustryRunStateContext(ctx);
-          }
-          // Re-derive from fresh fixed WORK/source data on this same held tx.
-          await derive(tx, command, at, false, true);
-          return publicationDb.transaction(async (pub) => {
-            await pub.query('set transaction isolation level repeatable read');
-            const rows = await pub.query<Record<string, unknown>>(
-              'select * from world_v2.publish_postwar_industry_wage_due($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9)',
-              [
-                world,
-                intent(command).workEventId,
-                intent(command).workEventFingerprint,
-                bound.workerId,
-                head.worldVersion,
-                head.eventSequence,
-                at,
-                sim,
-                command.fingerprint,
-              ],
-            );
-            if (rows.rows.length !== 1 || !rows.rows[0])
-              invalid('ONE_ACTUAL_SQL_WAGE_PUBLICATION_REQUIRED');
-            const result = published(rows.rows[0]);
-            if (result.command.fingerprint !== command.fingerprint)
-              invalid('SQL_ISSUER_DIFFERS_FROM_CURRENT_CORE_WORK');
-            return result;
-          });
-        });
+                sha,
+              );
+            } finally {
+              releasePostwarIndustryRunStateContext(ctx);
+            }
+            // Re-derive from fresh fixed WORK/source data on this same held tx.
+            await derive(tx, command, at, false, true);
+            return publicationDb.transaction(async (pub) => {
+              await pub.query(
+                'set transaction isolation level repeatable read',
+              );
+              const rows = await pub.query<Record<string, unknown>>(
+                'select * from world_v2.publish_postwar_industry_wage_due($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9)',
+                [
+                  world,
+                  intent(command).workEventId,
+                  intent(command).workEventFingerprint,
+                  bound.workerId,
+                  head.worldVersion,
+                  head.eventSequence,
+                  at,
+                  sim,
+                  command.fingerprint,
+                ],
+              );
+              if (rows.rows.length !== 1 || !rows.rows[0])
+                invalid('ONE_ACTUAL_SQL_WAGE_PUBLICATION_REQUIRED');
+              const result = published(rows.rows[0]);
+              if (result.command.fingerprint !== command.fingerprint)
+                invalid('SQL_ISSUER_DIFFERS_FROM_CURRENT_CORE_WORK');
+              return result;
+            });
+          },
+        );
       });
     },
     assertSourceBeforeClaim(request: {
