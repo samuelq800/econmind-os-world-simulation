@@ -1,0 +1,187 @@
+name: Beneficial rent compact source review (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/beneficial-rent-compact-review.yml'
+      - 'database/proposals/beneficial-rent-compact-source.sql'
+      - 'database/proposals/beneficial-rent-compact-bundle-verification.sql'
+      - 'database/proposals/beneficial-rent-compact-source-registration.sql'
+      - 'database/proposals/beneficial-rent-paid-frontier-verification.sql'
+      - 'database/proposals/helpers/derive-beneficial-rent-compact-index.mjs'
+      - 'database/proposals/helpers/select-beneficial-rent-due-frontier.mjs'
+      - 'packages/core/src/finance/beneficial-housing-rent.ts'
+      - 'packages/core/src/index.ts'
+      - 'database/proposals/continuous-owner/beneficial-rent-due-source-reader.sql'
+      - 'database/proposals/continuous-owner/beneficial-rent-due-publication-link.sql'
+      - 'database/proposals/continuous-owner/beneficial-rent-formal-publisher.sql'
+      - 'database/proposals/continuous-owner/beneficial-rent-formal-*-owner-splice.sql'
+      - 'database/proposals/continuous-owner/beneficial-rent-cohort-registration.sql'
+      - 'apps/world-api/src/runtime/registered-continuous-rent-cohort.ts'
+      - 'apps/world-api/src/runtime/registered-continuous-beneficial-rent-publisher.ts'
+      - 'tests/support/beneficial-rent-compact-*.mjs'
+permissions:
+  contents: read
+jobs:
+  isolated-rent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ECONMIND_ENV: ci
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile
+      - name: Genuine Core rent paid counts with actual financial movement
+        run: |
+          pnpm --filter @econmind/core build
+          node --test tests/support/beneficial-rent-compact-core-counts.mjs tests/support/beneficial-rent-compact-continuous-publisher.mjs
+      - name: Synthetic derivation and isolated database checks
+        run: |
+          node --test tests/support/beneficial-rent-compact-index.mjs tests/support/beneficial-rent-compact-due-frontier.mjs
+          node tests/support/beneficial-rent-compact-source-pglite.mjs
+          node tests/support/beneficial-rent-compact-continuous-reader-pglite.mjs
+          node tests/support/beneficial-rent-compact-publication-link-pglite.mjs
+          node tests/support/beneficial-rent-compact-formal-publisher-pglite.mjs
+          node tests/support/beneficial-rent-compact-cohort-pglite.mjs
+          node tests/support/beneficial-rent-compact-bundle-pglite.mjs
+          node tests/support/beneficial-rent-compact-registration-pglite.mjs
+          node tests/support/beneficial-rent-compact-paid-frontier-pglite.mjs
+      - name: Native PostgreSQL 17 exact same compact fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=rent-compact-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_rent_disposable \
+            -c listen_addresses=127.0.0.1 -p 55483
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55483 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55483 node tests/support/beneficial-rent-compact-source-pglite.mjs
+      - name: Native PostgreSQL 17 exact compact bundle fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=rent-bundle-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_rent_bundle_disposable \
+            -c listen_addresses=127.0.0.1 -p 55484
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55484 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55484 node tests/support/beneficial-rent-compact-bundle-pglite.mjs
+      - name: Native PostgreSQL 17 compact paid frontier
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=rent-paid-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_rent_paid_disposable \
+            -c listen_addresses=127.0.0.1 -p 55485
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55485 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55485 node tests/support/beneficial-rent-compact-paid-frontier-pglite.mjs
+      - name: Native PostgreSQL 17 protected compact source registration
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=rent-registered-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_rent_registered_disposable \
+            -c listen_addresses=127.0.0.1 -p 55486
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55486 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55486 node tests/support/beneficial-rent-compact-registration-pglite.mjs
+      - name: Native PostgreSQL 17 registered rent due source
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=rent-reader-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_rent_reader_disposable \
+            -c listen_addresses=127.0.0.1 -p 55487
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55487 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55487 node tests/support/beneficial-rent-compact-continuous-reader-pglite.mjs
+      - name: Native PostgreSQL 17 genuine Core rent cohort CAS and barrier
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=rent-cohort-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_rent_cohort_disposable \
+            -c listen_addresses=127.0.0.1 -p 55488
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55488 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55488 node tests/support/beneficial-rent-compact-cohort-pglite.mjs
+
+      - name: Native PostgreSQL 17 exact registered rent publication link
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=rent-link-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_rent_link_disposable \
+            -c listen_addresses=127.0.0.1 -p 55489
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55489 -U postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55489 node tests/support/beneficial-rent-compact-publication-link-pglite.mjs
+
+      - name: Native PostgreSQL 17 separate SCRAM rent publisher
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=rent-publisher-fixture
+          docker run --rm -d --name "$container" --network host \
+            -e POSTGRES_PASSWORD=fixture-only-password \
+            -e POSTGRES_USER=rent_fixture_bootstrap -e POSTGRES_DB=postgres \
+            -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
+            -c cluster_name=econmind_rent_publisher_disposable \
+            -c listen_addresses=127.0.0.1 -p 55490
+          trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -p 55490 -U rent_fixture_bootstrap -d postgres >/dev/null; then break; fi
+            sleep 1
+          done
+          FIXTURE_PORT=55490 node tests/support/beneficial-rent-compact-formal-publisher-pglite.mjs
