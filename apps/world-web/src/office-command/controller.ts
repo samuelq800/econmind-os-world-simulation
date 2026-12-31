@@ -887,6 +887,8 @@ export function createOfficeCommandController(
       ('code' in result ? result.code : undefined) ?? 'RECOVERY_UNAVAILABLE';
     submitStatus = status;
     submitCode = code;
+    if (result.status === 'UNAVAILABLE' && result.retryable)
+      return 'RETRYABLE' as const;
   }
   function restoreOriginalForRecovery(value: unknown) {
     // An explicit original is query identity only. Unlike staging a new intent,
@@ -1624,8 +1626,9 @@ export function createOfficeCommandController(
           for (const waitMs of [500, 850, 1400, 1800]) {
             notify();
             await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
-            if (!checkLiveness() || (await recoverOriginal()) !== 'PENDING')
-              break;
+            if (!checkLiveness()) break;
+            const progress = await recoverOriginal();
+            if (progress !== 'PENDING' && progress !== 'RETRYABLE') break;
           }
         }
       }),
@@ -1654,7 +1657,9 @@ export function createOfficeCommandController(
     lookupAndRefresh: () =>
       operation(async () => {
         if (runtimeReader) {
-          await recoverOriginal();
+          // The receipt is final even if its authorized page failed to load.
+          if (receipt) await read(false, undefined, !budgetWorkflow());
+          else await recoverOriginal();
           return;
         }
         if (!reader || !lookup) return;

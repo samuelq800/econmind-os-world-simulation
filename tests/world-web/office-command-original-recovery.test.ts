@@ -5,7 +5,10 @@ import { createOfficeCommandController } from '../../apps/world-web/src/office-c
 import { installOfficeCommand } from '../../apps/world-web/src/office-command/view.js';
 import { fixedOfficeCommandFixture } from './office-command-fixed-offices-fixture.js';
 import { HostDocument, type HostElement } from './trusted-host-dom.js';
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 function controller(
   f: ReturnType<typeof fixedOfficeCommandFixture>,
   fetcher = f.fetcher,
@@ -215,4 +218,184 @@ describe('explicit original-request recovery after a page reload', () => {
     expect(api.getState().intent).toBeNull();
     expect(doc.root.textContent).not.toContain(f.request.request.commandId);
   });
+});
+
+describe('read-only retries after an acknowledged budget command', () => {
+  async function start(
+    failures: number,
+    status = 503,
+    code = 'UPSTREAM_UNAVAILABLE',
+    retryable = true,
+    mismatched = false,
+  ) {
+    vi.useFakeTimers();
+    const f = fixedOfficeCommandFixture('finance');
+    f.read('empty');
+    f.submit('ack');
+    f.recover('final');
+    const originals: unknown[] = [];
+    const c = controller(f, async (input, init) => {
+      if (new URL(String(input)).pathname === '/v1/command-recovery') {
+        const body = JSON.parse(String(init?.body)) as {
+          requestId: string;
+          request: { originalRequest: unknown };
+        };
+        originals.push(body.request.originalRequest);
+        if (originals.length <= failures)
+          return Response.json(
+            {
+              schemaVersion: 'world-command-recovery-v1',
+              requestId: mismatched
+                ? '22222222-2222-4222-8222-222222222222'
+                : body.requestId,
+              ok: false,
+              error: { code, retryable },
+            },
+            { status },
+          );
+      }
+      return f.fetcher(input, init);
+    });
+    await c.refresh();
+    expect(c.stage(f.request)).toBe(true);
+    expect(c.review()).toBe(true);
+    const confirmed = c.confirm();
+    return { f, c, originals, confirmed };
+  }
+
+  it('keeps the same original and the scheduled delay when the world advances during recovery', async () => {
+    const { f, c, originals, confirmed } = await start(1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(c.getState()).toMatchObject({
+      status: 'QUEUE_ACK',
+      code: 'UPSTREAM_UNAVAILABLE',
+      receipt: null,
+      canConfirm: false,
+    });
+    await vi.advanceTimersByTimeAsync(849);
+    expect(originals).toEqual([f.request]);
+    await vi.advanceTimersByTimeAsync(1);
+    await confirmed;
+    expect(originals).toEqual([f.request, f.request]);
+    expect(c.getState()).toMatchObject({
+      status: 'FINAL_VERIFIED',
+      currentHead: { worldVersion: '3' },
+      receipt: { outcome: 'COMMITTED' },
+      completion: false,
+    });
+    expect(
+      f.calls.filter(({ path }) => path === '/v1/office-command'),
+    ).toHaveLength(1);
+    c.disconnect();
+  });
+
+  it('spends only the four existing attempts and leaves manual lookup available', async () => {
+    const { f, c, originals, confirmed } = await start(4);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await confirmed;
+    expect(originals).toHaveLength(4);
+    expect(c.getState()).toMatchObject({
+      status: 'QUEUE_ACK',
+      code: 'UPSTREAM_UNAVAILABLE',
+      receipt: null,
+      canRecover: true,
+      canConfirm: false,
+    });
+    await c.recoverOriginal();
+    expect(originals).toHaveLength(5);
+    expect(c.getState().status).toBe('FINAL_VERIFIED');
+    expect(
+      f.calls.filter(({ path }) => path === '/v1/office-command'),
+    ).toHaveLength(1);
+    c.disconnect();
+  });
+
+  it.each([
+    [503, 'UPSTREAM_UNAVAILABLE', false, false],
+    [503, 'SOURCE_UNAVAILABLE', true, false],
+    [502, 'UPSTREAM_UNAVAILABLE', true, false],
+    [503, 'UPSTREAM_UNAVAILABLE', true, true],
+  ] as const)(
+    'stops on %i %s retryable=%s mismatched=%s',
+    async (status, code, retryable, mismatched) => {
+      const { f, c, originals, confirmed } = await start(
+        1,
+        status,
+        code,
+        retryable,
+        mismatched,
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      await confirmed;
+      expect(originals).toHaveLength(1);
+      expect(c.getState()).toMatchObject({
+        status: 'QUEUE_ACK',
+        receipt: null,
+        canConfirm: false,
+        canRecover: true,
+      });
+      expect(
+        f.calls.filter(({ path }) => path === '/v1/office-command'),
+      ).toHaveLength(1);
+      c.disconnect();
+    },
+  );
+
+  it('stops immediately when the view is invalidated during the wait', async () => {
+    const { f, c, originals, confirmed } = await start(1);
+    await vi.advanceTimersByTimeAsync(500);
+    f.invalidate();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await confirmed;
+    expect(originals).toHaveLength(1);
+    expect(c.getState()).toMatchObject({
+      receipt: null,
+      canConfirm: false,
+      canRecover: false,
+    });
+    expect(
+      f.calls.filter(({ path }) => path === '/v1/office-command'),
+    ).toHaveLength(1);
+  });
+});
+
+it('refreshes the authorized page from the FINAL button without resubmitting or requerying a verified receipt', async () => {
+  const f = fixedOfficeCommandFixture('central_bank');
+  const c = controller(f);
+  f.submit('ack');
+  await c.refresh();
+  expect(c.stage(f.request)).toBe(true);
+  expect(c.review()).toBe(true);
+  await c.confirm();
+  f.recover('final');
+  f.read('unavailable');
+  await c.lookupAndRefresh();
+  const { receipt } = c.getState();
+  expect(c.getState()).toMatchObject({
+    status: 'UNAVAILABLE',
+    receipt: { outcome: 'COMMITTED' },
+    currentHead: null,
+    canLookupFinal: true,
+    canConfirm: false,
+  });
+  const previous = f.calls.length;
+  f.read('page');
+  await c.lookupAndRefresh();
+  expect(f.calls.slice(previous).map(({ path }) => path)).toEqual([
+    '/v1/postwar-office-runtime',
+  ]);
+  expect(c.getState()).toMatchObject({
+    status: 'FINAL_VERIFIED',
+    receipt,
+    currentHead: { worldVersion: '3' },
+    completion: false,
+    canConfirm: false,
+  });
+  expect(
+    f.calls.filter(({ path }) => path === '/v1/office-command'),
+  ).toHaveLength(1);
+  expect(
+    f.calls.filter(({ path }) => path === '/v1/command-recovery'),
+  ).toHaveLength(1);
+  c.disconnect();
 });
