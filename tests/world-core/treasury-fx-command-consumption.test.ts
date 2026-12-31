@@ -70,7 +70,7 @@ function harness(type = 'UNKNOWN_TEST_ONLY') {
   const world = `WORLD_TEST_ONLY_FX_${++serial}`;
   const selected = command(world, type);
   const statements: string[] = [];
-  const query = vi.fn(async (sql: string) => {
+  const select = vi.fn(async (sql: string) => {
     statements.push(sql);
     if (sql.includes('from world_v2.command_queue'))
       return {
@@ -88,6 +88,11 @@ function harness(type = 'UNKNOWN_TEST_ONLY') {
       };
     throw Error('UNEXPECTED_PROTOCOL_SQL:' + sql);
   });
+  async function query<Row extends object>(sql: string) {
+    const result = await select(sql);
+    const rows: object[] = result.rows;
+    return { rows: rows as Row[], rowCount: result.rowCount };
+  }
   const database: SqlDatabase = {
     query,
     transaction: async (consume) => consume({ query }),
@@ -255,7 +260,7 @@ describe('fixed genuine Treasury FX durable composition', () => {
         expect(h.statements).toHaveLength(2);
         for (const sql of h.statements) {
           expect(sql).toContain(
-            'order by available_at_sim_time, priority_rank, command_id limit 1',
+            'order by command_queue.available_at_sim_time, priority_rank, command_id limit 1',
           );
           expect(sql).not.toMatch(
             /command_type|office_id|skip locked|update|source|authorization|lease/iu,
