@@ -657,10 +657,39 @@ export class DurableV08LedgerLineageReader {
     });
   }
 
-  async readCommandFrom(
+  readCommandFrom(
     transaction: SqlExecutor,
     requestedWorldId: string,
     requestedCommandId: string,
+  ): Promise<Readonly<CanonicalCommand>> {
+    return this.#readLockedCommandFrom(
+      transaction,
+      requestedWorldId,
+      requestedCommandId,
+      'SHARE',
+    );
+  }
+
+  /** The claim transaction must lock and validate this same submission before
+   * taking any lease, head or queue locks. It may not reuse the selector read. */
+  readCommandForClaimFrom(
+    transaction: SqlExecutor,
+    requestedWorldId: string,
+    requestedCommandId: string,
+  ): Promise<Readonly<CanonicalCommand>> {
+    return this.#readLockedCommandFrom(
+      transaction,
+      requestedWorldId,
+      requestedCommandId,
+      'UPDATE',
+    );
+  }
+
+  async #readLockedCommandFrom(
+    transaction: SqlExecutor,
+    requestedWorldId: string,
+    requestedCommandId: string,
+    lock: 'SHARE' | 'UPDATE',
   ): Promise<Readonly<CanonicalCommand>> {
     const result = await transaction.query<DurableCommandRow>(
       `select actor_id as command_actor_id,
@@ -681,7 +710,7 @@ export class DurableV08LedgerLineageReader {
               correlation_id
          from world_v2.command_submission
         where world_id = $1 and command_id = $2
-        for share`,
+        ${lock === 'UPDATE' ? 'for update' : 'for share'}`,
       [worldId(requestedWorldId), requestedCommandId],
     );
     const row = result.rows[0];

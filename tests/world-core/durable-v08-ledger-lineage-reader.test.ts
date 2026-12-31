@@ -15,6 +15,7 @@ import {
   canonicalSerialize,
   commandId,
   commodityId,
+  countryId,
   createAuthoritativeTransition,
   createFinancialAccount,
   createFinancialPostingBatch,
@@ -49,7 +50,7 @@ import type {
 const sha256Hex = (input: string): string =>
   createHash('sha256').update(input, 'utf8').digest('hex');
 const WORLD = worldId('WORLD_DURABLE_LINEAGE');
-const COUNTRY = 'COUNTRY_DURABLE';
+const COUNTRY = countryId('COUNTRY_DURABLE');
 const OWNER = legalEntityId('ENTITY_DURABLE_OWNER');
 
 function canonicalIntent(value: { readonly fingerprint: unknown }): string {
@@ -265,7 +266,9 @@ function database(input: {
   readonly values: ReturnType<typeof fixture>;
 }): SqlDatabase {
   const { values } = input;
-  const query: SqlExecutor['query'] = async <Row extends object>(statement) => {
+  const query: SqlExecutor['query'] = async <Row extends object>(
+    statement: string,
+  ) => {
     let rows: readonly object[];
     if (statement.includes('from world_v2.world_head')) {
       rows = [{ world_version: '1', event_sequence: '1' }];
@@ -467,7 +470,10 @@ describe('immutable historical command read boundary', () => {
     const { command, row } = history(),
       statements: string[] = [];
     const executor: SqlExecutor = {
-      query: async <Row extends object>(sql: string, parameters) => {
+      query: async <Row extends object>(
+        sql: string,
+        parameters?: readonly unknown[],
+      ) => {
         statements.push(sql);
         expect(parameters).toEqual([WORLD, command.commandId]);
         return { rows: [row] as Row[], rowCount: 1 };
@@ -497,6 +503,20 @@ describe('immutable historical command read boundary', () => {
       ),
     ).toBe(canonicalSerialize(command));
     expect(statements[1]).toMatch(/for share/iu);
+    expect(
+      canonicalSerialize(
+        await reader.readCommandForClaimFrom(
+          executor,
+          WORLD,
+          command.commandId,
+        ),
+      ),
+    ).toBe(canonicalSerialize(command));
+    expect(statements).toHaveLength(3);
+    expect(statements[2]).toBe(
+      statements[1]!.replace(/for share$/u, 'for update'),
+    );
+    expect(statements[2]).toMatch(/for update$/iu);
   });
   it('retains missing/duplicate/corrupt durable evidence refusal and backend errors', async () => {
     const { command, row } = history(),
@@ -528,13 +548,22 @@ describe('immutable historical command read boundary', () => {
         database: db,
         sha256Hex,
       });
-      const result = reader.readCommandReadOnlyFrom(
-        executor,
-        WORLD,
-        command.commandId,
-      );
-      if (mode === 'BACKEND') await expect(result).rejects.toBe(failure);
-      else await expect(result).rejects.toThrow();
+      for (const method of [
+        'readCommandReadOnlyFrom',
+        'readCommandFrom',
+        'readCommandForClaimFrom',
+      ] as const) {
+        const result = reader[method](executor, WORLD, command.commandId);
+        if (mode === 'BACKEND') await expect(result).rejects.toBe(failure);
+        else
+          await expect(result).rejects.toMatchObject({
+            code: 'TRANSITION_EVIDENCE_INVALID',
+            message:
+              mode === 'MISSING' || mode === 'DUPLICATE'
+                ? 'Durable Command is absent or duplicated'
+                : 'Durable Command hashes differ from canonical command intent',
+          });
+      }
     }
   });
 });
