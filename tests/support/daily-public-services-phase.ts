@@ -42,7 +42,7 @@ const types = [
 ];
 const at = { worldVersion: '0', eventSequence: '0' };
 
-function replay() {
+export function serviceOpening() {
   const { f, social, openingEncumbrances, fxOriginals } =
     createFinanceSocialContinuationFixture();
   const entries = ['SCHOOL', 'MEDICAL'].map((kind, i) => {
@@ -119,8 +119,9 @@ function replay() {
       { countryId: country, employerId: quote.governmentEntityId, role: 'GOV' },
     ],
   }).state;
-  const continuation = prepareFinanceSocialReplayContinuation(
-    {
+  return {
+    seed,
+    initial: {
       opening,
       expectedHead: at,
       socialCountries: [
@@ -129,15 +130,19 @@ function replay() {
       openingEncumbrances,
       fxOriginals: [{ ...fxOriginals[0]!, quote }],
     },
-    sha,
-  );
+  };
+}
+
+function replay() {
+  const { initial: setup } = serviceOpening();
+  const continuation = prepareFinanceSocialReplayContinuation(setup, sha);
   return appendFinanceSocialReplayPage({
     continuation,
     sha256Hex: sha,
     page: {
       schemaVersion: 'finance-social-replay-page-v1',
       worldId,
-      seedFingerprint: seed.fingerprint,
+      seedFingerprint: setup.opening.seedFingerprint,
       fromHead: at,
       throughHead: at,
       expectedHead: at,
@@ -147,8 +152,7 @@ function replay() {
   });
 }
 
-function fixture(day = 2) {
-  const continuation = replay();
+function fixture(day = 2, continuation = replay()) {
   const view = readFinanceSocialReplayContinuation(continuation);
   const boundaryIndex = String(day),
     startReceiptId = 'START_TEST',
@@ -333,6 +337,7 @@ function fixture(day = 2) {
     view,
   };
 }
+export { fixture as serviceFixture };
 describe('daily public services from day two on genuine mixed replay', () => {
   function prior(
     f: ReturnType<typeof fixture>,

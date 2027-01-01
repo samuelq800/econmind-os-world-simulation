@@ -3,18 +3,23 @@
  * Custody of the independent day originals and the clock remains with Worker. */
 import { canonicalSha256, type Sha256Hex } from '../commands/command.js';
 import {
+  readFinanceSocialReplayContinuation,
   readFinanceSocialReplayContinuationView,
+  type FinanceSocialReplayContinuation,
   type FinanceSocialReplayContinuationView,
   type FinanceSocialReplayHead,
 } from '../commands/finance-social-replay-continuation.js';
-import { readPostwarNarrowGoodsLifecycleFrontier } from '../commands/finance-budget-native.js';
+import {
+  readPostwarNarrowGoodsLifecycleFrontier,
+  type PublicServiceTreasuryOriginal,
+} from '../commands/finance-budget-native.js';
 import { SOCIAL_JOB_MATCH_DUE_COMMAND } from '../commands/social-employment-service.js';
 import {
   foundationFactBinding,
   type FoundationFact,
   type FoundationTraceRequest,
 } from '../engine-kernels/foundation-provenance.js';
-import { deriveBeneficialHousingRentDuePeriods } from '../finance/beneficial-housing-rent.js';
+import { readBeneficialRentStatement } from '../finance/beneficial-housing-rent.js';
 import type { FinancialLedgerState } from '../finance/financial-ledger.js';
 import type { InventoryLedgerState } from '../inventory/inventory-ledger.js';
 import { Money } from '../numeric/money.js';
@@ -40,6 +45,7 @@ import {
 } from './deterministic-order.js';
 import { SIMULATION_TICKS_PER_DAY } from './simulation-clock.js';
 import { readDailyLabourMatches } from './daily-labour-match-evidence.js';
+import { prepareDailyPublicServicesPhase } from './daily-public-services-phase.js';
 
 interface DayScope {
   readonly worldId: string;
@@ -141,12 +147,7 @@ function requireScope(actual: DayScope, expected: DayScope) {
 /** Walk issued H0 and each verified page once. Frames are complete COMMITTED
  * groups; a plan, reservation or budget approval produces no synthetic money
  * or stock. Return posting references only, never infer GDP from turnover. */
-function readDay(
-  pages: Iterable<FinanceSocialReplayContinuationView>,
-  scope: DayScope,
-  boundary: bigint,
-  sha: Sha256Hex,
-) {
+function createDayReader(scope: DayScope, boundary: bigint, sha: Sha256Hex) {
   let last: FinanceSocialReplayContinuationView | undefined;
   let opening: InventoryLedgerState | undefined;
   let history = scope.seedFingerprint,
@@ -164,7 +165,7 @@ function readDay(
       inventoryPostingIds: readonly string[];
     }>
   >();
-  for (const page of pages) {
+  function observe(page: FinanceSocialReplayContinuationView) {
     last = readFinanceSocialReplayContinuationView(
       page,
       sha,
@@ -212,20 +213,31 @@ function readDay(
       );
     }
   }
-  if (!last?.complete || !opening || !same(last.head, scope.head))
-    invalid('INCOMPLETE_REPLAY');
-  return { last, rows, prior, history, opening };
+  function read() {
+    if (!last?.complete || !opening || !same(last.head, scope.head))
+      invalid('INCOMPLETE_REPLAY');
+    return { last, rows, prior, history, opening };
+  }
+  return { observe, read };
 }
 
-export function prepareDailySettlementEvidence(input: {
+interface DailyOriginals {
   readonly frontier: DailySettlementFrontierInput;
-  /** Issued origin, followed by all verified pages up to the period cutoff. */
-  readonly pages: Iterable<FinanceSocialReplayContinuationView>;
   readonly trace: FoundationTraceRequest;
   readonly original: FoundationFact<DailyBusinessOriginal>;
   readonly stages: readonly FoundationFact<DailyStageOriginal>[];
-  readonly sha256Hex: Sha256Hex;
-}) {
+}
+
+type ServiceInput = Parameters<typeof prepareDailyPublicServicesPhase>[0];
+export interface PagedDailyPreparationRequest extends DailyOriginals {
+  /** A single country's held originals at the current Phase 8 frontier. */
+  readonly publicServices?: Omit<
+    ServiceInput,
+    'frontier' | 'trace' | 'continuation'
+  >;
+}
+
+function openDay(input: DailyOriginals, sha256Hex: Sha256Hex) {
   const frontier = deriveDailySettlementFrontier(input.frontier);
   if (
     frontier.state === 'NO_CROSSED_BOUNDARY' ||
@@ -249,15 +261,104 @@ export function prepareDailySettlementEvidence(input: {
   };
   requireScope(day, scope);
   const boundary = BigInt(frontier.boundarySimTime);
-  const { last, rows, prior, history, opening } = readDay(
-    input.pages,
+  return {
+    frontier,
+    original,
+    day,
     scope,
     boundary,
-    input.sha256Hex,
-  );
+    sha256Hex,
+    ...createDayReader(scope, boundary, sha256Hex),
+  };
+}
+
+export function prepareDailySettlementEvidence(
+  input: DailyOriginals & {
+    /** Issued origin, followed by all verified pages up to the period cutoff. */
+    readonly pages: Iterable<FinanceSocialReplayContinuationView>;
+    readonly sha256Hex: Sha256Hex;
+  },
+) {
+  const reader = openDay(input, input.sha256Hex);
+  for (const page of input.pages) reader.observe(page);
+  return reconcileDay(input, reader, null);
+}
+
+export type DailySettlementEvidence = ReturnType<
+  typeof prepareDailySettlementEvidence
+>;
+const observations = new WeakMap<
+  DailySettlementEvidence,
+  FinanceSocialReplayContinuationView
+>();
+
+/** Check identity without replaying earlier pages or trusting a copied report. */
+export function assertPagedDailyObservation(
+  day: DailySettlementEvidence,
+  view: FinanceSocialReplayContinuationView,
+) {
+  if (observations.get(day) !== view)
+    invalid('SAME_ISSUED_DAILY_OBSERVATION_REQUIRED');
+}
+
+/** Worker observes H0 and every page as it is verified. Retain the opening
+ * stock and current-day references only. The live cursor is borrowed for
+ * Phase 8, and is still retired by the existing Worker owner. */
+export function createPagedDailyPreparation(
+  input: PagedDailyPreparationRequest,
+  sha256Hex: Sha256Hex,
+  treasury?: PublicServiceTreasuryOriginal,
+) {
+  const reader = openDay(input, sha256Hex);
+  const held =
+    treasury === undefined ? undefined : Object.freeze({ ...treasury });
+  const pin = canonicalSha256(canonicalHashInput(input), sha256Hex);
+  return Object.freeze({
+    observe(
+      continuation: FinanceSocialReplayContinuation,
+    ): FinanceSocialReplayContinuationView['result'] {
+      const page = readFinanceSocialReplayContinuation(continuation);
+      reader.observe(page);
+      return page.result;
+    },
+    finish(
+      continuation: FinanceSocialReplayContinuation,
+    ): DailySettlementEvidence {
+      if (
+        reader.read().last !==
+          readFinanceSocialReplayContinuation(continuation) ||
+        pin !== canonicalSha256(canonicalHashInput(input), sha256Hex)
+      )
+        invalid('SAME_HELD_ORIGINALS_AND_CURSOR_REQUIRED');
+      const services =
+        input.publicServices === undefined
+          ? null
+          : prepareDailyPublicServicesPhase(
+              {
+                ...input.publicServices,
+                frontier: input.frontier,
+                trace: input.trace,
+                continuation,
+              },
+              held,
+            );
+      const result = reconcileDay(input, reader, services);
+      observations.set(result, reader.read().last);
+      return result;
+    },
+  });
+}
+
+function reconcileDay(
+  input: PagedDailyPreparationRequest,
+  reader: ReturnType<typeof openDay>,
+  publicServices: ReturnType<typeof prepareDailyPublicServicesPhase> | null,
+) {
+  const { frontier, original, day, scope, boundary, sha256Hex } = reader;
+  const { last, rows, prior, history, opening } = reader.read();
   const { financialState: financial, inventoryState: inventory } = last.result;
   const fingerprint = (value: unknown) =>
-    canonicalSha256(canonicalHashInput(value), input.sha256Hex);
+    canonicalSha256(canonicalHashInput(value), sha256Hex);
   const historyThrough = (
     index: string,
     prefix: string,
@@ -278,6 +379,17 @@ export function prepareDailySettlementEvidence(input: {
       : historyThrough(previous, prior, day.openingPopulation))
   )
     invalid('PRIOR_HISTORY_CHANGED');
+  // The prefix check establishes consistency with the supplied population.
+  // This path has no independent closed-day record binding that population
+  // to the previous boundary. A matching checksum cannot authenticate it.
+  const priorBoundary =
+    previous === '0'
+      ? null
+      : Object.freeze({
+          boundaryIndex: previous,
+          status: 'PENDING' as const,
+          reason: 'PRIOR_BOUNDARY_ORIGINAL_REQUIRED' as const,
+        });
   if (
     !financial ||
     !inventory ||
@@ -314,6 +426,22 @@ export function prepareDailySettlementEvidence(input: {
   )
     invalid('EXPLICIT_STAGE_ORIGINALS_REQUIRED');
   const facts = new Set([original.factRef]);
+  if (publicServices && input.publicServices) {
+    const { policies, demand, supply, delivery, outstanding, previous } =
+      input.publicServices;
+    for (const service of [
+      policies,
+      demand,
+      supply,
+      delivery,
+      outstanding,
+      previous,
+    ]) {
+      if (!service) continue;
+      if (facts.has(service.factRef)) invalid('DUPLICATE_ORIGINAL');
+      facts.add(service.factRef);
+    }
+  }
   const unassigned = new Set(rows.keys());
   const populationIds = new Set(
     population.newlyAppliedFacts.map((f) => f.factId),
@@ -337,15 +465,31 @@ export function prepareDailySettlementEvidence(input: {
       ![...rows.values()].some(
         (r) => r.commandType === SOCIAL_JOB_MATCH_DUE_COMMAND,
       ));
-  const servicePending = frontier.nextPhase?.stageId === 'PUBLIC_SERVICES';
+  const servicePending =
+    publicServices?.status === 'HOLD' ||
+    (publicServices === null &&
+      frontier.state === 'NEXT_PHASE_REQUIRED' &&
+      frontier.nextPhase.stageId === 'PUBLIC_SERVICES');
+  // A phase without its own verified receipt may already have real commands.
+  // Retain those commands and their original binding, without turning an
+  // empty page, a source row or a partial observation into phase completion.
+  const currentPhase =
+    frontier.nextPhase &&
+    Object.freeze({
+      ...frontier.nextPhase,
+      status: 'PENDING' as const,
+      reason: 'CURRENT_PHASE_BUSINESS_EVIDENCE_REQUIRED' as const,
+    });
   const stages = SETTLEMENT_STAGE_ENTRIES.map((stage, index) => {
     const fact = input.stages[index]!;
     const binding = foundationFactBinding(input.trace, fact, 'daily stage');
     const data = fact.payload;
     requireScope(data, scope);
-    const pending =
+    const requiresPendingOriginal =
       (stage.id === 'LABOUR_MARKET' && labourPending) ||
       (stage.id === 'PUBLIC_SERVICES' && servicePending);
+    const pending =
+      requiresPendingOriginal || currentPhase?.stageId === stage.id;
     if (
       facts.has(binding.factRef) ||
       !binding.predecessorFactRefs.includes(original.factRef) ||
@@ -355,12 +499,13 @@ export function prepareDailySettlementEvidence(input: {
           null) ||
       !Array.isArray(data.commandIds) ||
       !Array.isArray(data.populationFactIds) ||
-      data.kind !==
-        (pending
-          ? 'PENDING'
-          : data.commandIds.length || data.populationFactIds.length
-            ? 'OBSERVED'
-            : 'ZERO_EVENTS')
+      (data.kind === 'PENDING'
+        ? !pending
+        : requiresPendingOriginal ||
+          data.kind !==
+            (data.commandIds.length || data.populationFactIds.length
+              ? 'OBSERVED'
+              : 'ZERO_EVENTS'))
     )
       invalid('EXACT_ORDERED_STAGE_REQUIRED');
     facts.add(binding.factRef);
@@ -372,7 +517,7 @@ export function prepareDailySettlementEvidence(input: {
     return Object.freeze({
       stageId: stage.id,
       constitutionSourceId: stage.sourceId,
-      kind: data.kind,
+      kind: pending ? ('PENDING' as const) : data.kind,
       originalFingerprint: fingerprint(binding),
       commands: Object.freeze(data.commandIds.map((id) => rows.get(id)!)),
       populationFactIds: Object.freeze([...data.populationFactIds]),
@@ -383,7 +528,7 @@ export function prepareDailySettlementEvidence(input: {
     last,
     frontier.boundaryIndex,
     stages,
-    input.sha256Hex,
+    sha256Hex,
   );
 
   // A missing family is unknown. In particular it cannot certify zero debt.
@@ -391,26 +536,50 @@ export function prepareDailySettlementEvidence(input: {
     evidence: last.lastPage.evidence,
     frames: last.lastPage.frames,
     worldId: scope.worldId,
-    sha256Hex: input.sha256Hex,
+    sha256Hex,
   });
   const rent = last.result.beneficialHousingRentOrigins;
   const simTime = SimTime.fromTicks((boundary - 1n).toString());
-  const nextDueRent =
-    rent === undefined
-      ? null
-      : Object.freeze(
-          rent.flatMap(({ receipt, state }) =>
-            deriveBeneficialHousingRentDuePeriods({
+  const rentStatements = !rent?.length
+    ? null
+    : Object.freeze(
+        rent.map(({ receipt, state }) =>
+          readBeneficialRentStatement(
+            {
               receipt,
               state,
               financialBefore: financial,
               simTime,
-            }),
+            },
+            sha256Hex,
           ),
-        );
+        ),
+      );
+  // Preserve the earliest-period index for consumers of the previous summary.
+  // The statement is the sole source for principal, paid cash and arrears.
+  const nextDueRent =
+    rentStatements &&
+    Object.freeze(
+      rentStatements.flatMap((statement) =>
+        statement.leases.flatMap((lease) =>
+          lease.oldestDueSimTime === null
+            ? []
+            : [
+                Object.freeze({
+                  leaseId: lease.leaseId,
+                  countryId: statement.countryId,
+                  periodIndex: lease.closedPeriods,
+                  dueSimTime: lease.oldestDueSimTime,
+                  genesisReceiptFingerprint:
+                    statement.genesisReceiptFingerprint,
+                }),
+              ],
+        ),
+      ),
+    );
   return Object.freeze({
     status:
-      labourPending || servicePending
+      priorBoundary || currentPhase || labourPending || servicePending
         ? ('HOLD' as const)
         : ('PREPARATION_ONLY' as const),
     dayStatus: 'NOT_CLOSED' as const,
@@ -424,7 +593,11 @@ export function prepareDailySettlementEvidence(input: {
     stages: Object.freeze(stages),
     population: population.countryTransitions,
     observedLabourMatches,
+    publicServices,
+    rentStatements,
     pending: Object.freeze({
+      priorBoundary,
+      currentPhase,
       labourPlans,
       goods: pendingGoods,
       budgetHolds: last.result.budgetEncumbrances,
@@ -443,7 +616,3 @@ export function prepareDailySettlementEvidence(input: {
     ),
   });
 }
-
-export type DailySettlementEvidence = ReturnType<
-  typeof prepareDailySettlementEvidence
->;

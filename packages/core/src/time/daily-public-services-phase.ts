@@ -5,11 +5,14 @@
  * admit a source, authorize a policy, spend, issue a receipt or close a day.
  */
 import {
+  readPublicServiceTreasury,
+  type PublicServiceTreasuryOriginal,
+} from '../commands/finance-budget-native.js';
+import {
   checkPublicServiceCarry,
   reviewPublicServiceAppropriation,
   type PriorPublicServiceReview,
 } from './daily-public-services-evidence.js';
-import { readPublicServiceTreasury } from '../commands/finance-budget-native.js';
 import {
   readFinanceSocialReplayContinuation,
   type FinanceSocialReplayContinuation,
@@ -39,7 +42,7 @@ const services = {
 } as const;
 type Kind = keyof typeof services;
 
-interface Scope {
+export interface DailyPublicServiceScope {
   readonly worldId: string;
   readonly startReceiptId: string;
   readonly countryId: string;
@@ -138,7 +141,7 @@ export interface DailyServiceDelivery extends Service {
 }
 
 type Original<T> = FoundationFact<{
-  readonly scope: Scope;
+  readonly scope: DailyPublicServiceScope;
   readonly rows: readonly T[];
 }>;
 
@@ -168,21 +171,24 @@ function min(a: bigint, b: bigint) {
   return a < b ? a : b;
 }
 
-export function prepareDailyPublicServicesPhase(input: {
-  readonly frontier: DailySettlementFrontierInput;
-  readonly country: string;
-  readonly continuation: FinanceSocialReplayContinuation;
-  readonly trace: FoundationTraceRequest;
-  readonly policies: Original<DailyServicePolicy>;
-  readonly demand: Original<DailyServiceDemand>;
-  readonly supply: Original<DailyServiceSupply>;
-  readonly delivery: Original<DailyServiceDelivery>;
-  /** Current unpaid balances of earlier commitments, even if policy expired.
-   * Neither the original gross obligation nor a payment plan proves a balance. */
-  readonly outstanding: Original<UnpaidWelfare>;
-  /** Optional consistency evidence only, not proof of prior publication. */
-  readonly previous?: Original<PriorPublicServiceReview>;
-}) {
+export function prepareDailyPublicServicesPhase(
+  input: {
+    readonly frontier: DailySettlementFrontierInput;
+    readonly country: string;
+    readonly continuation: FinanceSocialReplayContinuation;
+    readonly trace: FoundationTraceRequest;
+    readonly policies: Original<DailyServicePolicy>;
+    readonly demand: Original<DailyServiceDemand>;
+    readonly supply: Original<DailyServiceSupply>;
+    readonly delivery: Original<DailyServiceDelivery>;
+    /** Current unpaid balances of earlier commitments, even if policy expired.
+     * Neither the original gross obligation nor a payment plan proves a balance. */
+    readonly outstanding: Original<UnpaidWelfare>;
+    /** Optional consistency evidence only, not proof of prior publication. */
+    readonly previous?: Original<PriorPublicServiceReview>;
+  },
+  treasuryOriginal?: PublicServiceTreasuryOriginal,
+) {
   const frontier = deriveDailySettlementFrontier(input.frontier);
   const day = BigInt(frontier.boundaryIndex);
   if (
@@ -207,14 +213,18 @@ export function prepareDailyPublicServicesPhase(input: {
     inventoryState.worldVersion !== view.head.worldVersion
   )
     invalid('COMPLETE_REPLAY_REQUIRED');
-  const treasury = readPublicServiceTreasury(view.lastPage.evidence, country);
+  const treasury = readPublicServiceTreasury(
+    view.lastPage.evidence,
+    country,
+    treasuryOriginal,
+  );
   if (
     treasury.lastSimTime > BigInt(frontier.boundarySimTime) ||
     input.trace.snapshotAt.unit !== 'sim_millisecond' ||
     input.trace.snapshotAt.amount !== frontier.boundarySimTime
   )
     invalid('SNAPSHOT_BOUNDARY');
-  const scope: Scope = Object.freeze({
+  const scope: DailyPublicServiceScope = Object.freeze({
     worldId: frontier.worldId,
     startReceiptId: frontier.startReceiptId,
     countryId: country,

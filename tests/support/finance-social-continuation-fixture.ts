@@ -81,7 +81,7 @@ export function createFinanceSocialContinuationFixture(
     return {
       schemaVersion: 'finance-social-replay-page-v1',
       worldId: world,
-      seedFingerprint: f.seed.fingerprint,
+      seedFingerprint: prior.seedFingerprint,
       fromHead: prior.head,
       throughHead: frames.length
         ? {
@@ -187,7 +187,7 @@ export function createFinanceSocialContinuationFixture(
         policy,
         binding: {
           seedRef: f.seed.seedId,
-          seedFingerprint: f.seed.fingerprint,
+          seedFingerprint: current.seedFingerprint,
           admissionRef: options.admissionRef ?? 'TEST_ONLY_ADMISSION_NOT_PG',
           financialSourceId: f.seed.sources[0]!.sourceId,
           originalsSHA256: 'sha256:' + 'b'.repeat(64),
