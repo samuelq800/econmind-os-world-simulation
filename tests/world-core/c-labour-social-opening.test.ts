@@ -477,6 +477,60 @@ describe('C pure genesis labour constructor, capped integer allocation and capac
     ).toThrow('Duplicate');
   });
 
+  it('groups interleaved jobs per call without changing source order or error precedence', () => {
+    const base = labourInput();
+    const locationId = 'REGION_01_E2';
+    const split = {
+      ...base,
+      positions: [
+        ...base.positions,
+        { ...position('POSITION_C', '5'), locationId },
+      ],
+      targets: [...base.targets, { ...base.targets[0]!, locationId }],
+      populationAvailability: [
+        ...base.populationAvailability,
+        { ...base.populationAvailability[0]!, locationId },
+      ],
+      skillAvailability: [
+        ...base.skillAvailability,
+        { ...base.skillAvailability[0]!, locationId },
+      ],
+      nonEmployedAggregates: [
+        ...base.nonEmployedAggregates,
+        { ...base.nonEmployedAggregates[0]!, locationId },
+      ],
+    };
+    const expected = materializeOpeningLabourState(split);
+    expect(
+      materializeOpeningLabourState({
+        ...split,
+        targets: [...split.targets].reverse(),
+        positions: [
+          split.positions[1]!,
+          split.positions[2]!,
+          split.positions[0]!,
+        ],
+      }),
+    ).toEqual(expected);
+    const invalid = {
+      ...split,
+      positions: [{ ...split.positions[0]!, locationId: '?' }],
+    };
+    expect(() =>
+      materializeOpeningLabourState({
+        ...invalid,
+        targets: [{ ...split.targets[0]!, countryId: '?' }],
+      }),
+    ).toThrow('CountryId');
+    expect(() => materializeOpeningLabourState(invalid)).toThrow(
+      'IdempotencyKey',
+    );
+    expect(() =>
+      materializeOpeningLabourState({ ...invalid, targets: [] }),
+    ).toThrow('Every demand needs an explicit');
+    expect(materializeOpeningLabourState(split)).toEqual(expected);
+  });
+
   it('validates exact occupation/skill, employer, wage/funding, full skill conservation and existing E03 population bound', () => {
     const input = labourInput();
     const state = materializeOpeningLabourState(input);

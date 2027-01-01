@@ -172,6 +172,39 @@ function changedReceipt(
 }
 
 describe('actual source to persisted global physical service receipt', () => {
+  it('checks all siblings and finds the unique operating source regardless of size', () => {
+    const withSibling = (payload: unknown) => {
+      const sibling = createOpeningSource(
+        {
+          schemaVersion: OPENING_SOURCE_SCHEMA_VERSION,
+          sourceId: openingSourceId('SOURCE_PHYSICAL_SIBLING_TEST'),
+          sourceKind: 'TEST_FIXTURE',
+          sourceVersion: 'TEST_ONLY_V1',
+          locator: 'TEST_ONLY_PHYSICAL_SIBLING',
+          payload,
+        },
+        sha,
+      );
+      return createOpeningSeed(
+        { ...seed, sources: [...seed.sources, sibling] },
+        sha,
+      );
+    };
+    const largest = Math.max(
+      ...seed.sources.map((s) => s.canonicalPayload.length),
+    );
+    expect(read(withSibling({ filler: 'x'.repeat(largest + 1) }))).toEqual(
+      created.receipt,
+    );
+    expect(() =>
+      read(
+        withSibling({
+          schemaVersion: 'postwar-operating-genesis-seed-source-v1',
+        }),
+      ),
+    ).toThrow('Exactly one documented operating seed source required');
+    expect(() => read(withSibling([]))).toThrow('Record required');
+  });
   it('binds persisted service capacity and input references to the same globally conserved physical receipt', () => {
     const over = clone(serviceClaims);
     over[0]!.capacityCount = '99999999999999999';
