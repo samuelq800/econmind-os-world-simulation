@@ -8,6 +8,7 @@ on:
       - 'docs/reviews/preopen-recovery-20261224/continuous-compaction-foundation-review*.mjs'
       - 'database/proposals/season1-runtime-clock-*.sql'
       - 'docs/reviews/preopen-recovery-20261224/continuous-successor-readback.sql'
+      - 'docs/reviews/preopen-recovery-20261224/continuous-work-stage-publication-bridge-review.sql'
       - 'tests/support/continuous-successor-readback-pg17.sql'
       - 'apps/world-api/src/runtime.ts'
       - 'apps/world-api/src/runtime/registered-continuous-*.ts'
@@ -52,29 +53,36 @@ jobs:
           node --test tests/support/h0-standby-liveness.test.mjs
           node tests/support/season1-runtime-clock-continuous-pglite.mjs
           node tests/support/continuous-domain-registration-pglite.mjs
+          node tests/support/continuous-work-stage-bridge-pg17.mjs
           node tests/support/continuous-schedule-compaction-current-pglite.mjs
           node --test docs/reviews/preopen-recovery-20261224/continuous-compaction-foundation-review.source.test.mjs
       - name: Fresh local PostgreSQL 17 owner and due fixtures
         shell: bash
         run: |
           set -euo pipefail
-          for fixture in continuous-owner-pg17 continuous-due-pg17 continuous-schedule-compaction-current-pglite; do
+          for fixture in continuous-owner-pg17 continuous-due-pg17 continuous-schedule-compaction-current-pglite continuous-work-stage-bridge-pg17; do
             container="continuous-fixture-${fixture}"
+            bootstrap_user=postgres
+            if [[ "$fixture" == continuous-work-stage-bridge-pg17 ]]; then bootstrap_user=supabase_admin; fi
             docker run --rm -d --name "$container" --network host \
-              -e POSTGRES_PASSWORD=fixture-only-password \
+              -e POSTGRES_USER="$bootstrap_user" -e POSTGRES_PASSWORD=fixture-only-password \
               -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust' postgres:17 \
               -c cluster_name=econmind_continuous_disposable \
               -c listen_addresses=127.0.0.1 -p 55483
             trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
             for i in $(seq 1 60); do
-              if docker exec "$container" pg_isready -h 127.0.0.1 -p 55483 -U postgres >/dev/null; then break; fi
+              if docker exec "$container" pg_isready -h 127.0.0.1 -p 55483 -U "$bootstrap_user" >/dev/null; then break; fi
               sleep 1
             done
             if [[ "$fixture" == continuous-owner-pg17 ]]; then
               sed '/^-- INSERT_READBACK_HERE/r docs/reviews/preopen-recovery-20261224/continuous-successor-readback.sql' tests/support/continuous-successor-readback-pg17.sql |
                 docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -p 55483 -d postgres
             fi
-            FIXTURE_PORT=55483 node "tests/support/${fixture}.mjs"
+            if [[ "$fixture" == continuous-work-stage-bridge-pg17 ]]; then
+              ECONMIND_WORK_STAGE_PG17=1 FIXTURE_PORT=55483 node "tests/support/${fixture}.mjs"
+            else
+              FIXTURE_PORT=55483 node "tests/support/${fixture}.mjs"
+            fi
             docker stop "$container" >/dev/null
             trap - EXIT
           done

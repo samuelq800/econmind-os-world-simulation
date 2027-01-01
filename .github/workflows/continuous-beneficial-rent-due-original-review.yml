@@ -9,6 +9,8 @@ on:
       - database/proposals/beneficial-rent-chunked-opening/beneficial-rent-compact-scope.sql
       - tests/support/test-continuous-beneficial-rent-due-original-review.mjs
       - tests/world-core/continuous-beneficial-rent-due-agreement.test.ts
+      - tests/world-core/continuous-beneficial-rent-obligation.test.ts
+      - apps/world-worker/src/persistence/continuous-beneficial-rent-obligation.ts
       - apps/world-worker/src/persistence/assert-continuous-rent-due-original.ts
       - apps/world-worker/src/persistence/postwar-beneficial-housing-rent-runtime.ts
       - tools/office-connection/postwar-schema-delta.mjs
@@ -48,4 +50,4 @@ jobs:
           pnpm --filter @econmind/core build
           pnpm --filter @econmind/world-worker build
           pnpm --filter @econmind/world-api build
-      - run: pnpm exec vitest run tests/world-core/postwar-schema-delta.test.ts tests/world-core/continuous-beneficial-rent-due-agreement.test.ts
+      - run: pnpm exec vitest run tests/world-core/postwar-schema-delta.test.ts tests/world-core/continuous-beneficial-rent-due-agreement.test.ts tests/world-core/continuous-beneficial-rent-obligation.test.ts
