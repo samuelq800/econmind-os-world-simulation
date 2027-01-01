@@ -5,7 +5,11 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { Pool } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { COMMAND_SCHEMA_VERSION, parseCanonicalCommand } from '@econmind/core';
+import {
+  COMMAND_SCHEMA_VERSION,
+  createFinalCommandReceipt,
+  parseCanonicalCommand,
+} from '@econmind/core';
 import { createFinanceSocialCommandConsumptionPreparation } from '../../apps/world-worker/src/preparation/durable-command-consumption.js';
 import {
   createPostwarSocialRuntimeConnection,
@@ -20,6 +24,11 @@ import { createPostgresFinanceBudgetWorldCapacitySource } from '../../apps/world
 import { DurableV08LedgerLineageReader } from '../../apps/world-worker/src/persistence/durable-v08-ledger-lineage-reader.js';
 import { isBoundedFinanceBudgetIntakeRuntime } from '../../apps/world-worker/src/intake/prepared-finance-budget-intake-runtime.js';
 import { boundManualOfficeIntakeRuntime } from '../../apps/world-worker/src/intake/manual-office-intake-runtime.js';
+import * as socialRuntime from '../../apps/world-worker/src/runtime-preparation/social-runtime-connection.js';
+import {
+  POSTWAR_NARROW_TRADE_CURRENT_SESSION_QUERY,
+  POSTWAR_NARROW_TRADE_AUTOMATIC_PAGED_SCOPE_QUERY,
+} from '../../apps/world-worker/src/persistence/postwar-narrow-trade-current-source.js';
 import * as reservation from '../../apps/world-worker/src/preparation/local-narrow-reservation-worker.js';
 import * as shipment from '../../apps/world-worker/src/persistence/sql-narrow-treasury-gcu-shipment-preparation-source.js';
 import * as delivery from '../../apps/world-worker/src/persistence/sql-narrow-treasury-gcu-delivery-preparation-source.js';
@@ -55,6 +64,7 @@ function harness(
   forcedWorld?: string,
   withFx = false,
   withOptionalOffices = false,
+  tradeRows?: (sql: string) => object[] | undefined,
 ) {
   const world = forcedWorld ?? `WORLD_TEST_ONLY_FIXED_CONSUMER_${++serial}`;
   const makeCommand = (commandType: string, suffix: string) =>
@@ -103,6 +113,8 @@ function harness(
   const query = vi.fn(
     async (sql: string, parameters: readonly unknown[] = []) => {
       statements.push({ sql, parameters });
+      const rows = tradeRows?.(sql);
+      if (rows) return { rows, rowCount: rows.length };
       if (sql === workerIdentityQuery)
         return {
           rows: [
@@ -302,6 +314,201 @@ describe('fixed Finance/Social global FIFO boundary', () => {
         expect(oldReserve).not.toHaveBeenCalled();
         expect(oldShip).not.toHaveBeenCalled();
         expect(oldDelivery).not.toHaveBeenCalled();
+      } finally {
+        await h.connection.stop();
+      }
+    },
+  );
+
+  it.each(
+    ['CORE_GOODS_SHIPMENT_V1', 'CORE_GOODS_DELIVERY_V1'].flatMap((type) =>
+      ['PENDING', 'CLAIMED', 'OTHER_FENCE'].map((state) => ({ type, state })),
+    ),
+  )(
+    'checks the real $type source inside the $state claim and rolls back on refusal',
+    async ({ type, state }) => {
+      const worker = 'WORKER_TEST_ONLY_SHARED';
+      const h = harness(
+        type,
+        undefined,
+        false,
+        true,
+        (sql): object[] | undefined => {
+          if (sql.includes('from world_v2.command_receipt')) return [];
+          if (sql.includes('from world_v2.world_writer_lease'))
+            return [
+              {
+                world_id: h.world,
+                holder_id: worker,
+                fencing_token: '1',
+                acquired_at_real: at,
+                renewed_at_real: at,
+                lease_expires_at_real: '2026-10-29T00:01:00.000Z',
+              },
+            ];
+          if (
+            sql.includes('from world_v2.command_queue') &&
+            state !== 'PENDING'
+          )
+            return [
+              {
+                command_id: h.first.commandId,
+                authority_kind: 'VERSIONED_AUTOMATIC',
+                queue_state: 'CLAIMED',
+                available_at_sim_time: '10',
+                claimed_by: worker,
+                claim_fencing_token: state === 'OTHER_FENCE' ? '2' : '1',
+              },
+            ];
+          if (sql.includes('update world_v2.command_queue')) return [{}];
+          if (sql === POSTWAR_NARROW_TRADE_CURRENT_SESSION_QUERY)
+            return [
+              {
+                role_name: workerRole,
+                rolsuper: false,
+                rolbypassrls: false,
+                rolcreatedb: false,
+                rolcreaterole: false,
+                rolreplication: false,
+                owner_member: false,
+                reader_member: true,
+                read_only: 'off',
+                isolation: 'repeatable read',
+                backend_pid: '10',
+                virtual_xid: '1/3',
+              },
+            ];
+          // No economic originals or valid candidate are supplied.
+          if (sql === POSTWAR_NARROW_TRADE_AUTOMATIC_PAGED_SCOPE_QUERY)
+            return [];
+        },
+      );
+      try {
+        vi.spyOn(
+          socialRuntime,
+          'isPreparedPostwarSocialRuntimeConnection',
+        ).mockReturnValue(true);
+        vi.spyOn(
+          DurableV08LedgerLineageReader.prototype,
+          'readCommandForClaimFrom',
+        ).mockResolvedValue(h.first);
+        vi.spyOn(
+          DurableV08LedgerLineageReader.prototype,
+          'rebuildFrom',
+        ).mockResolvedValue({ headWorldVersion: '0' } as never);
+        const consumer = h.ports.runtime.consumer;
+        consumer.startPreparation();
+        const result = await consumer.consumeOnce();
+        const sql = h.statements.map((s) => s.sql);
+        const tx = sql.slice(sql.lastIndexOf('begin'));
+        expect(result).toMatchObject({
+          status: 'BLOCKED',
+          reason: 'DURABLE_PRIMITIVE_REJECTED',
+          commandId: h.first.commandId,
+          detail: expect.stringContaining(
+            state === 'OTHER_FENCE'
+              ? 'Claim belongs to another holder/fence'
+              : 'one complete fixed automatic source required',
+          ),
+        });
+        expect(
+          sql.filter((s) => s.includes('from world_v2.command_receipt')),
+        ).toHaveLength(2);
+        expect(
+          tx.filter(
+            (s) => s === 'set transaction isolation level repeatable read',
+          ),
+        ).toHaveLength(1);
+        expect(tx).toContain(POSTWAR_SOURCE_REVOCATION_FENCE_QUERY);
+        expect(
+          tx.filter((s) => s.includes('update world_v2.command_queue')),
+        ).toHaveLength(state === 'PENDING' ? 1 : 0);
+        expect(
+          tx.filter(
+            (s) => s === POSTWAR_NARROW_TRADE_AUTOMATIC_PAGED_SCOPE_QUERY,
+          ),
+        ).toHaveLength(state === 'OTHER_FENCE' ? 0 : 1);
+        if (state === 'PENDING')
+          expect(
+            tx.indexOf(POSTWAR_NARROW_TRADE_AUTOMATIC_PAGED_SCOPE_QUERY),
+          ).toBeGreaterThan(
+            tx.findIndex((s) => s.includes('update world_v2.command_queue')),
+          );
+        expect(tx.at(-1)).toBe('rollback');
+        expect(tx).not.toContain('commit');
+      } finally {
+        await h.connection.stop();
+      }
+    },
+  );
+  it.each([1, 2])(
+    'recovers a Trade FINAL visible at receipt read %i without a new claim',
+    async (visibleAt) => {
+      let reads = 0;
+      const h = harness(
+        'CORE_GOODS_SHIPMENT_V1',
+        undefined,
+        false,
+        true,
+        (sql): object[] | undefined => {
+          if (!sql.includes('from world_v2.command_receipt')) return;
+          if (++reads < visibleAt) return [];
+          // A rejected fixture exercises identity validation without a successful trade.
+          const receipt = createFinalCommandReceipt({
+            command: h.first,
+            outcome: 'REJECTED',
+            reasonCode: 'COMMAND_SCHEMA_INVALID',
+            transition: null,
+            simTime: h.first.simTime,
+            recordedAtReal: at,
+          });
+          return [
+            {
+              schema_version: receipt.schemaVersion,
+              world_id: receipt.worldId,
+              command_id: receipt.commandId,
+              idempotency_key: receipt.idempotencyKey,
+              command_fingerprint: receipt.commandFingerprint,
+              outcome: receipt.outcome,
+              reason_code: receipt.reasonCode,
+              transition_id: receipt.transitionId,
+              world_version_before: receipt.worldVersionBefore,
+              world_version_after: receipt.worldVersionAfter,
+              sim_time: receipt.simTime.toCanonicalValue(),
+              event_ids: receipt.eventIds,
+              recorded_at_real: receipt.recordedAtReal,
+            },
+          ];
+        },
+      );
+      try {
+        vi.spyOn(
+          socialRuntime,
+          'isPreparedPostwarSocialRuntimeConnection',
+        ).mockReturnValue(true);
+        const locked = vi
+          .spyOn(
+            DurableV08LedgerLineageReader.prototype,
+            'readCommandForClaimFrom',
+          )
+          .mockResolvedValue(h.first);
+        const consumer = h.ports.runtime.consumer;
+        consumer.startPreparation();
+        expect(await consumer.consumeOnce()).toMatchObject({
+          status: 'PROCESSED',
+          source: 'EXISTING_FINAL',
+          commandId: h.first.commandId,
+          receipt: { outcome: 'REJECTED', commandId: h.first.commandId },
+        });
+        expect(locked).toHaveBeenCalledTimes(visibleAt - 1);
+        expect(reads).toBe(visibleAt);
+        expect(
+          h.statements.some(({ sql }) =>
+            /world_writer_lease|update world_v2.command_queue|read_postwar_narrow_trade/iu.test(
+              sql,
+            ),
+          ),
+        ).toBe(false);
       } finally {
         await h.connection.stop();
       }

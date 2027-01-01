@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { SimTime } from '../../packages/core/src/numeric/sim-time.js';
+import {
+  ENGINE_STAGE_MAPPING_VERSION,
+  SETTLEMENT_STAGE_ENTRIES,
+  SETTLEMENT_STAGE_REGISTRY_VERSION,
+} from '../../packages/core/src/time/deterministic-order.js';
+import { prepareDailyNationalAccountsPhase } from '../../packages/core/src/time/daily-national-accounts-phase.js';
+import { type DailySettlementFrontierInput } from '../../packages/core/src/time/daily-settlement-frontier.js';
 
 import {
   createFoundationFact,
   type FoundationFact,
+  type FoundationTraceRequest,
 } from '../../packages/core/src/engine-kernels/foundation-provenance.js';
 import {
   NationalAccountsReconciliationError,
@@ -486,6 +495,155 @@ describe('V23.2 pure accounts reconciliation', () => {
       assertFixedBasketCpiReplay(input, {
         ...result,
         headlineCostChange: money('999'),
+      }),
+    ).toThrow();
+  });
+});
+
+describe('Daily Phase 13 source preparation (not a phase receipt)', () => {
+  const dailyTrace: FoundationTraceRequest = {
+    ...trace,
+    snapshotAt: { amount: '172800000', unit: 'sim_millisecond' },
+  };
+  const dailyBasis: NationalAccountsBasis = {
+    ...basis,
+    startInclusive: { amount: '86400000', unit: 'sim_millisecond' },
+    endExclusive: { amount: '172800000', unit: 'sim_millisecond' },
+  };
+  function forDay<T extends { readonly basis: NationalAccountsBasis }>(
+    prior: FoundationFact<T>,
+    sourceTrace: FoundationTraceRequest = dailyTrace,
+    sourceBasis: NationalAccountsBasis = dailyBasis,
+  ): FoundationFact<T> {
+    return createFoundationFact({
+      trace: sourceTrace,
+      factRef: prior.factRef,
+      sourceRef: prior.sourceRef,
+      predecessorFactRefs: prior.predecessorFactRefs,
+      payload: { ...prior.payload, basis: sourceBasis },
+    });
+  }
+  function accountForDay(): CurrentAccountInput {
+    const a = currentAccount();
+    return {
+      ...a,
+      trace: dailyTrace,
+      completenessFact: forDay(a.completenessFact),
+      sectorFacts: a.sectorFacts.map((item) => forDay(item)),
+      productTaxFacts: a.productTaxFacts.map((item) => forDay(item)),
+      productSubsidyFacts: a.productSubsidyFacts.map((item) => forDay(item)),
+      expenditureFact: forDay(a.expenditureFact),
+      eligibilityFact: forDay(a.eligibilityFact),
+      externalClosureFact: forDay(a.externalClosureFact),
+      externalFlowFacts: a.externalFlowFacts.map((item) => forDay(item)),
+    };
+  }
+  function cpiForDay(
+    sourceTrace: FoundationTraceRequest = dailyTrace,
+    sourceBasis: NationalAccountsBasis = dailyBasis,
+  ): FixedBasketCpiInput {
+    const c = cpi();
+    return {
+      ...c,
+      trace: sourceTrace,
+      closureFact: forDay(c.closureFact, sourceTrace, sourceBasis),
+      categoryFacts: c.categoryFacts.map((item) =>
+        forDay(item, sourceTrace, sourceBasis),
+      ),
+    };
+  }
+  function frontierForDay(
+    boundary = '2',
+    priorPhases = 12,
+  ): DailySettlementFrontierInput {
+    const closedHeadFactSha256 = 'd'.repeat(64);
+    let predecessor = closedHeadFactSha256;
+    return {
+      worldId: 'WORLD_FIXTURE',
+      startReceiptId: 'START_FIXTURE',
+      closedThroughBoundaryIndex: (BigInt(boundary) - 1n).toString(),
+      closedHeadFactSha256,
+      // Deliberately include downtime to prove a later clock does not
+      // allow the adapter to skip the earliest pending boundary.
+      simTime: SimTime.fromTicks('259200000'),
+      currentBoundaryPhaseReceipts: SETTLEMENT_STAGE_ENTRIES.slice(
+        0,
+        priorPhases,
+      ).map((stage, index) => {
+        const factSha256 = (index + 1).toString(16).padStart(64, '0');
+        const receipt = {
+          worldId: 'WORLD_FIXTURE',
+          startReceiptId: 'START_FIXTURE',
+          boundaryIndex: boundary,
+          stageId: stage.id,
+          stageRegistryVersion: SETTLEMENT_STAGE_REGISTRY_VERSION,
+          engineMappingVersion: ENGINE_STAGE_MAPPING_VERSION,
+          predecessorFactSha256: predecessor,
+          factSha256,
+        };
+        predecessor = factSha256;
+        return receipt;
+      }),
+    };
+  }
+  const input = () => ({
+    frontier: frontierForDay(),
+    countryRef: 'COUNTRY.A',
+    currentAccount: accountForDay(),
+    cpi: cpiForDay(),
+  });
+
+  it('reuses real calculation kernels at the earliest unclosed day', () => {
+    const result = prepareDailyNationalAccountsPhase(input());
+    expect(result.status).toBe('PREPARATION_ONLY');
+    expect(result.frontier.boundaryIndex).toBe('2');
+    expect(result.frontier.nextPhase?.stageId).toBe('NATIONAL_ACCOUNTS');
+    expect(result.account.expenditureReconciliation.productionGdp).toEqual(
+      money('145'),
+    );
+    expect(result.account.currentAccount).toEqual(money('12'));
+    expect(result.cpi).toEqual(prepareFixedBasketCpi(cpiForDay()));
+    expect(result).not.toHaveProperty('phaseReceipt');
+    expect(result).not.toHaveProperty('closedThroughBoundaryIndex');
+    expect(prepareDailyNationalAccountsPhase(input())).toEqual(result);
+  });
+
+  it('rejects skipped stage, later-day inputs, and different countries', () => {
+    expect(() =>
+      prepareDailyNationalAccountsPhase({
+        ...input(),
+        frontier: frontierForDay('2', 11),
+      }),
+    ).toThrow('DAILY_NATIONAL_ACCOUNTS_FRONTIER_REQUIRED');
+    expect(() =>
+      prepareDailyNationalAccountsPhase({
+        ...input(),
+        frontier: frontierForDay('1'),
+      }),
+    ).toThrow('DAILY_NATIONAL_ACCOUNTS_PERIOD_MISMATCH');
+    expect(() =>
+      prepareDailyNationalAccountsPhase({
+        ...input(),
+        cpi: cpiForDay(dailyTrace, { ...dailyBasis, countryRef: 'COUNTRY.B' }),
+      }),
+    ).toThrow('DAILY_NATIONAL_ACCOUNTS_BASIS_MISMATCH');
+  });
+
+  it('rejects a different source snapshot and incomplete real evidence', () => {
+    expect(() =>
+      prepareDailyNationalAccountsPhase({
+        ...input(),
+        cpi: cpiForDay({
+          ...dailyTrace,
+          snapshot: { ...dailyTrace.snapshot, snapshotRef: 'SNAPSHOT.OTHER' },
+        }),
+      }),
+    ).toThrow('DAILY_NATIONAL_ACCOUNTS_SNAPSHOT_MISMATCH');
+    const a = accountForDay();
+    expect(() =>
+      prepareDailyNationalAccountsPhase({
+        ...input(),
+        currentAccount: { ...a, externalFlowFacts: [] },
       }),
     ).toThrow();
   });

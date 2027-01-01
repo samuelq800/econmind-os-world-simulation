@@ -488,14 +488,19 @@ try {
     }
   }
   // A filtered ledger cannot turn paid period 0 back into an unpaid one.
-  const snapshot = async () => rows(`
+  const snapshot = async () =>
+    rows(`
     SELECT (SELECT jsonb_agg(h) FROM world_v2.world_head h) head,
            (SELECT jsonb_agg(c) FROM world_v2.command_submission c) commands,
            (SELECT jsonb_agg(r) FROM world_v2.command_receipt r) receipts,
            (SELECT jsonb_agg(e) FROM world_v2.authoritative_event e) events,
            (SELECT jsonb_agg(s ORDER BY country_id) FROM world_v2.postwar_beneficial_rent_source s) originals`);
   const prior = await snapshot();
-  const active = ['command_submission', 'command_receipt', 'authoritative_event'];
+  const active = [
+    'command_submission',
+    'command_receipt',
+    'authoritative_event',
+  ];
   for (const table of active) {
     await db.exec(`ALTER TABLE world_v2.${table} ENABLE ROW LEVEL SECURITY;
       CREATE POLICY rent_world ON world_v2.${table} FOR SELECT TO ${owner}
@@ -507,29 +512,43 @@ try {
   assert.equal(paid[0].scope.state, 'NOT_DUE');
   const leases = JSON.parse(receipt).leases;
   const index = indexContinuousRentPeriods(leases, [{ leaseId: lease }], []);
-  const checkPaid = (sql) => assertContinuousRentDueOriginal({
-    ...leases[0], worldId: world, countryId: country, registrationRef: 'REG',
-    seedFingerprint: 'SEED_FP', genesisReceiptFingerprint: fp,
-    worldVersion: '1', eventSequence: '1', simTime: '20',
-    nextPeriodIndex: index(lease).nextPeriodIndex, coreDue: index(lease).due,
-    coreNextUnpaid: {
+  const checkPaid = (sql) =>
+    assertContinuousRentDueOriginal({
+      ...leases[0],
+      worldId: world,
       countryId: country,
-      leaseId: lease,
-      periodIndex: '1',
-      dueSimTime: '30',
+      registrationRef: 'REG',
+      seedFingerprint: 'SEED_FP',
       genesisReceiptFingerprint: fp,
-    },
-    sql,
-  });
+      worldVersion: '1',
+      eventSequence: '1',
+      simTime: '20',
+      nextPeriodIndex: index(lease).nextPeriodIndex,
+      coreDue: index(lease).due,
+      coreNextUnpaid: {
+        countryId: country,
+        leaseId: lease,
+        periodIndex: '1',
+        dueSimTime: '30',
+        genesisReceiptFingerprint: fp,
+      },
+      sql,
+    });
   checkPaid(paid[0].scope);
   assert.throws(() => checkPaid(open), /SQL_CORE_DUE_ORIGINAL_MISMATCH/);
-  console.log('PASS worker accepted paid snapshot and rejected stale unpaid response');
+  console.log(
+    'PASS worker accepted paid snapshot and rejected stale unpaid response',
+  );
   assert.deepEqual(await paidBatch(), paid);
   for (const table of active) {
     await db.exec(`CREATE POLICY hide ON world_v2.${table} AS RESTRICTIVE
       FOR SELECT TO ${owner} USING (false)`);
     try {
-      await assert.rejects(paidBatch(), /HISTORY_INCOMPLETE|EVENT_LINEAGE_INVALID/, table);
+      await assert.rejects(
+        paidBatch(),
+        /HISTORY_INCOMPLETE|EVENT_LINEAGE_INVALID/,
+        table,
+      );
       console.log('PASS filtered history rejected', table);
     } finally {
       await db.exec('DROP POLICY hide ON world_v2.' + table);
@@ -553,7 +572,9 @@ try {
   }
   assert.deepEqual(await paidBatch(), paid);
   assert.deepEqual(await snapshot(), prior);
-  console.log('PASS idempotent batch and unchanged head, commands, receipts, events, originals');
+  console.log(
+    'PASS idempotent batch and unchanged head, commands, receipts, events, originals',
+  );
   const next = await call('30', '1', '1');
   assert.equal(next.periodIndex, '1');
   assert.equal(next.dueSimTime, '30');

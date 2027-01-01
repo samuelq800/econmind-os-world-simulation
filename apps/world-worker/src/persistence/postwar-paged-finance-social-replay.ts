@@ -13,11 +13,14 @@ import {
   canonicalSha256,
   canonicalSerialize,
   parseSocialEmploymentServiceCommand,
+  SimTime,
   type SocialEmploymentReadFacts,
 } from '@econmind/core';
-import type {
-  FinanceNativeBudgetCanonicalFrame,
-  FinanceNativeBudgetMixedPrefixResult,
+import {
+  readPostwarNarrowGoodsLifecycleFrontier,
+  type PostwarNarrowGoodsLifecycleFrontier,
+  type FinanceNativeBudgetCanonicalFrame,
+  type FinanceNativeBudgetMixedPrefixResult,
 } from '@econmind/core/finance-budget-native';
 import type { PostwarSocialEmploymentStateDocument } from '../preparation/postwar-social-employment-state.js';
 import { assertSocialPhysicalAttemptEnvelope } from './social-physical-attempt-envelope.js';
@@ -79,7 +82,23 @@ function captureGoodsHistory(request?: GoodsHistoryRequest) {
         observedSimTime: request.observedSimTime,
       };
 }
+type GoodsFrontierRequest = Readonly<{ observedSimTime: string }>;
+function captureGoodsFrontier(request?: GoodsFrontierRequest) {
+  return request === undefined
+    ? undefined
+    : { observedSimTime: request.observedSimTime };
+}
+export interface PostwarPagedGoodsFrontier {
+  readonly classification: 'COMPLETE_PAGED_GOODS_OBLIGATION_DATA_NOT_EXECUTION_AUTHORITY';
+  readonly worldId: string;
+  readonly seedFingerprint: string;
+  readonly head: FinanceSocialReplayHead;
+  readonly observedSimTime: string;
+  readonly obligations: readonly Readonly<PostwarNarrowGoodsLifecycleFrontier>[];
+}
 export interface PostwarPagedFinanceSocialReplay {
+  /** Whole narrow Goods frontier, not a schedule or an admission. */
+  readonly goodsFrontier?: Readonly<PostwarPagedGoodsFrontier>;
   /** Only committed movement data. No due time or publication authority. */
   readonly goodsHistory?: Readonly<PostwarNarrowGoodsReceiptHistory>;
   readonly classification: 'COMPLETE_PAGED_CORE_REPLAY_DATA_NOT_ADMISSION';
@@ -211,6 +230,7 @@ export function finishPostwarPagedReplay(input: {
   readonly seedFingerprint: string;
   readonly expectedHead: FinanceSocialReplayHead;
   readonly goodsHistory?: GoodsHistoryRequest;
+  readonly goodsFrontier?: GoodsFrontierRequest;
 }) {
   const {
     continuation,
@@ -220,6 +240,7 @@ export function finishPostwarPagedReplay(input: {
     expectedHead,
     goodsHistory,
   } = input;
+  const goodsFrontier = captureGoodsFrontier(input.goodsFrontier);
   try {
     const view = readFinanceSocialReplayContinuation(continuation);
     if (
@@ -237,8 +258,33 @@ export function finishPostwarPagedReplay(input: {
       checked.coverage.pageProof.pageCount !== view.pageCount
     )
       invalid('exact genuine Core coverage required');
+    // Every earlier page is in the genuine Core last-page evidence. Chronology
+    // is monotonic across pages; an observation older than the locked head
+    // may not describe the current outstanding obligations.
+    let frontier: Readonly<PostwarPagedGoodsFrontier> | undefined;
+    if (goodsFrontier !== undefined) {
+      const observed = SimTime.fromTicks(goodsFrontier.observedSimTime);
+      const last = view.lastPage.frames.at(-1);
+      if (last && last.command.simTime.ticks > observed.ticks)
+        invalid('Goods frontier exceeds observation time');
+      frontier = Object.freeze({
+        classification:
+          'COMPLETE_PAGED_GOODS_OBLIGATION_DATA_NOT_EXECUTION_AUTHORITY',
+        worldId,
+        seedFingerprint,
+        head: view.head,
+        observedSimTime: observed.toCanonicalValue(),
+        obligations: readPostwarNarrowGoodsLifecycleFrontier({
+          evidence: view.lastPage.evidence,
+          worldId,
+          frames: view.lastPage.frames,
+          sha256Hex: sha,
+        }),
+      });
+    }
     return Object.freeze({
       view,
+      ...(frontier === undefined ? {} : { goodsFrontier: frontier }),
       ...(goodsHistory === undefined
         ? {}
         : {
@@ -263,6 +309,7 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
   > & {
     readonly expectedHead?: PreparedPostwarFinanceSocialFxReplayRequest['expectedHead'];
     readonly goodsHistory?: GoodsHistoryRequest;
+    readonly goodsFrontier?: GoodsFrontierRequest;
     readonly currentCaptainCountries?: readonly Readonly<{
       countryId: string;
       requireCaptain: boolean;
@@ -270,6 +317,7 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
   },
 ): Promise<Readonly<PostwarPagedFinanceSocialReplay>> {
   const goodsHistory = captureGoodsHistory(input.goodsHistory);
+  const goodsFrontier = captureGoodsFrontier(input.goodsFrontier);
   const b = consumePreparedPostwarSocialFinancialReplayBase(input.baseline);
   if (
     b.pins.worldId !== input.worldId ||
@@ -572,6 +620,7 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
       seedFingerprint: input.seedFingerprint,
       expectedHead,
       ...(goodsHistory === undefined ? {} : { goodsHistory }),
+      ...(goodsFrontier === undefined ? {} : { goodsFrontier }),
     });
     const { view } = completed;
     const result: Readonly<PostwarPagedFinanceSocialReplay> = Object.freeze({
@@ -636,12 +685,14 @@ export async function readPagedFromPreparedSocialBaseOnHeldExecutor(
     readonly hostCountryId: string;
     readonly expectedHead?: PreparedPostwarFinanceSocialFxReplayRequest['expectedHead'];
     readonly goodsHistory?: GoodsHistoryRequest;
+    readonly goodsFrontier?: GoodsFrontierRequest;
     readonly captainCountryId?: string;
     readonly requireCaptain?: boolean;
     readonly omoOriginalMode?: 'OFFICIAL_RUNTIME' | 'TEST_ONLY_LOCAL';
   },
 ): Promise<Readonly<PostwarPagedFinanceSocialReplay>> {
   const goodsHistory = captureGoodsHistory(input.goodsHistory);
+  const goodsFrontier = captureGoodsFrontier(input.goodsFrontier);
   const social = input.socialConnection;
   if (!isPostwarSocialRuntimeConnection(social, input.worldId))
     invalid('genuine same-World Social connection required');
@@ -681,6 +732,7 @@ export async function readPagedFromPreparedSocialBaseOnHeldExecutor(
         seedFingerprint: b.pins.contentHash,
         admissionRef: b.pins.admissionRef,
         ...(goodsHistory === undefined ? {} : { goodsHistory }),
+        ...(goodsFrontier === undefined ? {} : { goodsFrontier }),
         ...(input.pendingWaterDeliveryCommand === undefined
           ? {}
           : { pendingWaterDeliveryCommand: input.pendingWaterDeliveryCommand }),

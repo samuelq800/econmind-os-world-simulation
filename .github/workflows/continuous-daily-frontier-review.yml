@@ -5,7 +5,9 @@ on:
     paths:
       - .github/workflows/continuous-daily-frontier-review.yml
       - packages/core/src/time/daily-settlement-frontier.ts
+      - packages/core/src/time/daily-stock-reconciliation-phase.ts
       - tests/world-core/daily-settlement-frontier-review.test.ts
+      - tests/world-core/daily-stock-reconciliation-phase.test.ts
 permissions:
   contents: read
 jobs:
@@ -26,4 +28,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @econmind/core build
-      - run: pnpm exec vitest run tests/world-core/daily-settlement-frontier-review.test.ts tests/world-core/deterministic-order.test.ts
+      - run: pnpm exec vitest run tests/world-core/daily-settlement-frontier-review.test.ts tests/world-core/deterministic-order.test.ts tests/world-core/daily-stock-reconciliation-phase.test.ts tests/world-core/v12-resource-inventory-foundation.test.ts

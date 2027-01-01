@@ -30,6 +30,7 @@ import { isPostwarCentralBankOmoRuntime } from '../persistence/postwar-central-b
 import { isPostwarNarrowTradeReservationRuntime } from './postwar-narrow-trade-reservation-candidate.js';
 import { isPostwarNarrowTradeAutomaticRuntime } from './postwar-narrow-trade-shipment-delivery-candidates.js';
 import { isPostwarNarrowTradeCurrentSource } from '../persistence/postwar-narrow-trade-current-source.js';
+import { readFinalReceiptFrom } from '../persistence/atomic-transition-repository.js';
 import {
   reserveRegisteredWorldFiniteConsumer,
   releaseRegisteredWorldFiniteConsumer,
@@ -488,7 +489,13 @@ function createDurableCommandConsumer(
             : command.commandType === BENEFICIAL_HOUSING_RENT_COMMAND
               ? 'Beneficial rent'
               : 'Delivery';
-    await input.database.transaction(async (transaction) => {
+    const tradeSource =
+      financeSocialBinding !== null &&
+      (command.commandType === 'CORE_GOODS_SHIPMENT_V1' ||
+        command.commandType === 'CORE_GOODS_DELIVERY_V1')
+        ? officeReaders.tradeSource
+        : undefined;
+    return input.database.transaction(async (transaction) => {
       // Follow atomic/intake submission-before-lease/head lock order. Never
       // take the queue lock in the selector and then wait for a submission.
       const durable = await lineage.readCommandForClaimFrom(
@@ -498,6 +505,12 @@ function createDurableCommandConsumer(
       );
       if (canonicalSerialize(durable) !== canonicalSerialize(command))
         invalid(`${label} differs from durable canonical Command`);
+      // Recover a FINAL visible in the shared REPEATABLE READ snapshot before
+      // checking the head. Later serialization conflicts still stop this step.
+      if (tradeSource) {
+        const final = await readFinalReceiptFrom(transaction, durable);
+        if (final) return final;
+      }
       // Fixed prepared sources validate the complete prefix before claim and
       // again under held guards at Atomic's cutoff. Their queue claim needs
       // the actual lease/head, never a cold seed rebuild. Goods retain their
@@ -541,6 +554,16 @@ function createDurableCommandConsumer(
         SimTime.fromTicks(row.available_at_sim_time).ticks > simTime.ticks
       )
         invalid(`${label} is not an automatic due durable queue member`);
+      // Both Trade source readers require a live CLAIMED row. Verify it on
+      // this same executor so any refusal rolls back a new claim and attempt.
+      const verifyTradeClaim = async () => {
+        if (tradeSource)
+          await tradeSource.inspectAutomaticFrom(transaction, {
+            command: durable,
+            workerId: holder,
+            observedAtReal: at,
+          });
+      };
       if (row.queue_state === 'CLAIMED') {
         if (
           row.claimed_by !== holder ||
@@ -549,6 +572,7 @@ function createDurableCommandConsumer(
           invalid(
             'Claim belongs to another holder/fence; reviewed recovery is required',
           );
+        await verifyTradeClaim();
         return;
       }
       if (row.queue_state !== 'PENDING')
@@ -574,6 +598,7 @@ function createDurableCommandConsumer(
       );
       if (updated.rowCount !== 1)
         invalid(`${label} claim must update exactly one durable row`);
+      await verifyTradeClaim();
     });
   }
 
@@ -977,8 +1002,7 @@ function createDurableCommandConsumer(
         });
       }
       if (tradeInstalled && command.commandType !== 'CORE_GOODS_TRANSFER_V1') {
-        const automatic = officeReaders.tradeAutomatic!,
-          source = officeReaders.tradeSource!;
+        const automatic = officeReaders.tradeAutomatic!;
         const execution = createAuthoritativeWorkerExecution({
           database: input.database,
           workerId: holder,
@@ -990,23 +1014,16 @@ function createDurableCommandConsumer(
           postwarNarrowTradeSourceCommitProtectionPort:
             automatic.sourceCommitProtectionPort,
         });
-        const existing = await execution.repository.readFinalReceipt(command);
-        if (existing !== null)
+        const existing =
+          (await execution.repository.readFinalReceipt(command)) ??
+          (await claimAutomatic(command, at, simTime));
+        if (existing)
           return Object.freeze({
             status: 'PROCESSED',
             commandId: command.commandId,
             source: 'EXISTING_FINAL',
             receipt: existing,
           });
-        await input.database.transaction(async (tx) => {
-          await tx.query('set transaction isolation level repeatable read');
-          await source.inspectAutomaticFrom(tx, {
-            command,
-            workerId: holder,
-            observedAtReal: at,
-          });
-        });
-        await claimAutomatic(command, at, simTime);
         const result = await execution.executeQueuedCommand({
           command,
           authorityKind: 'VERSIONED_AUTOMATIC',
