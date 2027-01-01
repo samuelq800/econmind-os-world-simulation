@@ -5,6 +5,19 @@ import * as C from '@econmind/core';
 import { createPostwarNarrowTradeGoodsFixture } from '../support/postwar-narrow-trade-goods-fixture.js';
 import { narrowCutoffSha as sha } from '../support/postwar-narrow-trade-cutoff-fixture.js';
 import { prepareNarrowTreasuryGcuDeliveryAtomicDraft } from '../../apps/world-worker/src/persistence/narrow-treasury-gcu-delivery-draft.js';
+import {
+  createPostwarNarrowTradeCurrentSource,
+  preparePostwarNarrowTradeGoodsOpening,
+} from '../../apps/world-worker/src/persistence/postwar-narrow-trade-current-source.js';
+import {
+  CONTINUOUS_EXECUTION_STATE_QUERY,
+  createRegisteredContinuousWorldExecutionClock,
+  type RegisteredWorldExecutionState,
+} from '../../apps/world-worker/src/time/registered-world-execution-state.js';
+import type {
+  SqlDatabase,
+  SqlExecutor,
+} from '../../apps/world-worker/src/persistence/sql-database.js';
 import { prepareAtomicTransitionCandidate } from '../../apps/world-worker/src/persistence/atomic-transition-repository.js';
 import {
   createPostwarNarrowTradeAutomaticRuntime,
@@ -95,6 +108,150 @@ async function queue(
   await f.db.exec('set session authorization ' + f.readerRole);
 }
 describe('fixed automatic Goods candidates and same-transaction source cutoff', () => {
+  it('uses the held automatic Goods transaction for the genuine registered clock and pins the unchanged checkpoint', async () => {
+    const f = await createPostwarNarrowTradeGoodsFixture();
+    try {
+      const reserveDraft = await f.runtime.candidateFactory.prepare({
+        command: f.c.command,
+        commitAuthorization: f.c.proof,
+        observedAtReal: f.c.at,
+      });
+      expect(
+        (
+          await f.repository.commit(
+            prepareAtomicTransitionCandidate({
+              command: f.c.command,
+              commitAuthorization: f.c.proof,
+              draft: reserveDraft,
+              sha256Hex: sha,
+            }),
+          )
+        ).receipt.outcome,
+      ).toBe('COMMITTED');
+      const shipment = lifecycle(f, 'SHIP', '1');
+      await queue(f, shipment);
+      // Real disposable Trade schema and an isolated, explicitly synthetic
+      // registered-state oracle. A second connection is forbidden: production
+      // must use the actual registered owner RPC, not this oracle or a stub.
+      let secondary = 0;
+      const forbidden = (): never => {
+        secondary++;
+        throw Error('NESTED_REGISTERED_CLOCK_TRANSACTION');
+      };
+      const clockDatabase: SqlDatabase = {
+        query: forbidden,
+        transaction: forbidden,
+      };
+      type Registration = Extract<
+        RegisteredWorldExecutionState,
+        { controlMode: 'CONTINUOUS' }
+      >;
+      const reg: Registration = {
+        schemaVersion: 'world-continuous-execution-registration-v1',
+        controlMode: 'CONTINUOUS',
+        mode: 'RUNNING',
+        registrationRef: 'REG_TEST_ONLY_GOODS',
+        worldId: f.world,
+        workerId: f.holder,
+        seedId: f.seed.seedId,
+        seedFingerprint: f.seed.fingerprint,
+        admissionRef: f.admissionRef,
+        modelVersion: f.seed.replayBinding.modelVersion,
+        consumerRole: f.readerRole,
+        clockSourceRef: 'CLOCK_TEST_ONLY',
+        clockSourceSha256: 'a'.repeat(64),
+        controlSourceRef: 'CONTROL_TEST_ONLY',
+        controlSourceSha256: 'b'.repeat(64),
+        soleConsumerRef: 'SOLE_TEST_ONLY',
+        clockVersion: 'SIMULATION_CLOCK_V1',
+        simTime: '0',
+        validFromReal: new Date(Date.parse(f.c.at) - 1000).toISOString(),
+        validUntilReal: new Date(Date.parse(f.c.at) + 60000).toISOString(),
+        startReceiptId: 'START_' + 'A'.repeat(64),
+        clockRevision: '1',
+        clockFactSha256: 'c'.repeat(64),
+        controlRevision: '1',
+        fencingToken: '1',
+      };
+      const clock = createRegisteredContinuousWorldExecutionClock({
+        database: clockDatabase,
+        worldId: f.world,
+        workerId: f.holder,
+        registrationRef: reg.registrationRef,
+      });
+      const source = createPostwarNarrowTradeCurrentSource({
+        runtimeRole: f.readerRole,
+        workerId: f.holder,
+        clock,
+        goodsOpeningPreparation: preparePostwarNarrowTradeGoodsOpening({
+          seed: f.seed,
+          admissionRef: f.admissionRef,
+        }),
+      });
+      const read = async (before = reg, after = before) => {
+        let registrationReads = 0;
+        const result = await f.database.transaction((tx) => {
+          const held: SqlExecutor = {
+            async query<Row extends object>(
+              q: string,
+              args?: readonly unknown[],
+            ) {
+              if (q !== CONTINUOUS_EXECUTION_STATE_QUERY)
+                return tx.query<Row>(q, args);
+              expect(args).toEqual([f.world, f.holder, reg.registrationRef]);
+              const registration_text = C.canonicalSerialize(
+                ++registrationReads === 1 ? before : after,
+              );
+              const registration_sha256 = sha(registration_text);
+              return {
+                rows: [
+                  { registration_text, registration_sha256 } as unknown as Row,
+                ],
+                rowCount: 1,
+              };
+            },
+          };
+          return source.inspectAutomaticFrom(held, {
+            command: shipment,
+            workerId: f.holder,
+            observedAtReal: f.c.at,
+          });
+        });
+        return { result, registrationReads };
+      };
+      const valid = await read();
+      expect(valid.registrationReads).toBe(2);
+      expect(valid.result.binding.registeredExecutionFingerprint).toBe(
+        C.canonicalSha256(C.canonicalHashInput(reg), sha),
+      );
+      await expect(
+        read({ ...reg, consumerRole: 'other_worker' }),
+      ).rejects.toThrow('registered automatic Goods worker');
+      await expect(read({ ...reg, fencingToken: '2' })).rejects.toThrow(
+        'automatic lease',
+      );
+      await expect(
+        read({ ...reg, admissionRef: 'OTHER_ADMISSION' }),
+      ).rejects.toThrow('automatic actual admitted opening');
+      await expect(read(reg, { ...reg, clockRevision: '2' })).rejects.toThrow(
+        'registered automatic Goods checkpoint changed',
+      );
+      expect(secondary).toBe(0);
+      await f.reset();
+      const after = await f.db.query(
+        `select world_version::text,event_sequence::text,(select count(*)::text from world_v2.inventory_posting) as inventory,(select count(*)::text from world_v2.command_receipt) as receipts from world_v2.world_head`,
+      );
+      expect(after.rows[0]).toEqual({
+        world_version: '1',
+        event_sequence: '1',
+        inventory: '1',
+        receipts: '1',
+      });
+    } finally {
+      await f.close();
+    }
+  }, 30000);
+
   it('really commits Reserve→Ship→Deliver once under the same Atomic port, without reauthorizing a retired seller', async () => {
     const f = await createPostwarNarrowTradeGoodsFixture();
     try {
