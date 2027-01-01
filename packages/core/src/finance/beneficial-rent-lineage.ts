@@ -8,6 +8,7 @@ import {
   type Sha256Hex,
 } from '../commands/command.js';
 import { canonicalHashInput } from '../serialization/canonical.js';
+import { isAuthoritativeFinancialLedgerState } from '../opening/ledger-authority.js';
 import type { FinancialLedgerState } from './financial-ledger.js';
 
 export const BENEFICIAL_RENT_COLLECTION_COMMAND =
@@ -28,6 +29,30 @@ export function inheritRentHeads(
 
 export function rentHead(ledger: FinancialLedgerState, country: string) {
   return heads.get(ledger)?.get(country);
+}
+
+/** Compare only the non-serialized per-country journal heads on two
+ * independently issued projections. Ledger contents and receipt identity
+ * are checked separately. Never expose a mutable index or a digest setter. */
+export function sameBeneficialRentJournalHeads(
+  left: FinancialLedgerState,
+  right: FinancialLedgerState,
+): boolean {
+  if (
+    !isAuthoritativeFinancialLedgerState(left) ||
+    !isAuthoritativeFinancialLedgerState(right) ||
+    left.worldId !== right.worldId ||
+    left.worldVersion !== right.worldVersion
+  )
+    return false;
+  const a = heads.get(left),
+    b = heads.get(right);
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [country, digest] of a) {
+    if (b.get(country) !== digest) return false;
+  }
+  return true;
 }
 
 /** Called on a newly created authoritative projection, after actual transition

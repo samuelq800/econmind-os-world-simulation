@@ -17,6 +17,7 @@ import {
   canonicalSha256,
   Money,
   rebuildV08LedgersFromLineage,
+  sameBeneficialRentJournalHeads,
   SimTime,
   validateFinalReceiptForCommand,
   type BeneficialHousingLease,
@@ -140,6 +141,9 @@ export function reviewContinuousRentReadback(input: RentReadbackInput) {
   });
   const actual = aggregateBeneficialHousingLiquidClaim(financial, rights);
   same(rebuilt.financial, financial, 'LEDGER_MISMATCH');
+  // A no-cash event leaves identical public positions and posting arrays.
+  if (!sameBeneficialRentJournalHeads(rebuilt.financial, financial))
+    invalid('RENT_JOURNAL_HEAD_MISMATCH');
   const genesisReceiptFingerprint = rights.fingerprint,
     currency = rights.originalAccount.currency;
   const zero = Money.from('0', currency);
