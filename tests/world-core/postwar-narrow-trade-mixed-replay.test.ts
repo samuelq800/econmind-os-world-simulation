@@ -1008,11 +1008,16 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
       transferCommandId: reserve.command.commandId,
       observedSimTime: '1',
     };
-    const finish = (ends: number[], goodsHistory?: typeof order) => {
+    const finish = (
+      ends: number[],
+      goodsHistory?: typeof order,
+      goodsFrontier?: { observedSimTime: string },
+      finalFrameCount = 5,
+    ) => {
       const anchor = {
         worldId: world,
         seedFingerprint: f.f.seed.fingerprint,
-        expectedHead: headAt(5),
+        expectedHead: headAt(finalFrameCount),
       };
       let cursor = prepareFinanceSocialReplayContinuation(
         {
@@ -1054,10 +1059,11 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
           proof,
           ...anchor,
           ...(goodsHistory === undefined ? {} : { goodsHistory }),
+          ...(goodsFrontier === undefined ? {} : { goodsFrontier }),
         });
         expect(
           readPostwarPagedCurrentProof(proof).coverage.pageProof.frameCount,
-        ).toBe('5');
+        ).toBe(String(finalFrameCount));
         return result;
       } finally {
         retirePostwarPagedCurrentProof(proof);
@@ -1078,6 +1084,49 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
       buyer: f.f.trade.countries.buyer,
     };
   }
+
+  it('discovers each genuine unfinished Goods operation from a complete bounded Worker replay', async () => {
+    const { finish, reserve, shipment } = await historyFixture();
+    const request = { observedSimTime: '1' };
+    const frontier = (n: number, ends: number[]) =>
+      finish(ends, undefined, request, n).goodsFrontier!;
+    expect(frontier(2, [1, 2]).obligations).toEqual([]);
+    const reserved = frontier(3, [1, 2, 3]);
+    expect(reserved).toEqual(frontier(3, [3]));
+    expect(reserved).toMatchObject({
+      classification:
+        'COMPLETE_PAGED_GOODS_OBLIGATION_DATA_NOT_EXECUTION_AUTHORITY',
+      observedSimTime: '1',
+      head: { worldVersion: '3' },
+      obligations: [
+        {
+          transferCommandId: reserve.command.commandId,
+          transferFingerprint: reserve.command.fingerprint,
+          nextOperation: 'SHIPMENT',
+          shipmentId: null,
+          quantity: { amount: '2', unit: 'tonne' },
+        },
+      ],
+    });
+    const shipped = frontier(4, [1, 2, 3, 4]);
+    expect(shipped).toEqual(frontier(4, [4]));
+    expect(shipped.obligations).toHaveLength(1);
+    expect(shipped.obligations[0]).toMatchObject({
+      transferCommandId: reserve.command.commandId,
+      nextOperation: 'DELIVERY',
+      shipmentId: JSON.parse(shipment.command.canonicalPayload).shipmentId,
+    });
+    expect(shipped.obligations[0]).not.toHaveProperty('dueSimTime');
+    expect(shipped.obligations[0]).not.toHaveProperty('destination');
+    expect(frontier(5, [3, 4, 5]).obligations).toEqual([]);
+    expect(() => finish([3, 4], undefined, request)).toThrow(
+      'actual locked head',
+    );
+    expect(() =>
+      finish([3, 4, 5], undefined, { observedSimTime: '0' }),
+    ).toThrow('Goods frontier exceeds observation time');
+    expect(finish([5])).not.toHaveProperty('goodsFrontier');
+  });
 
   it('keeps one delivery payment and the same balances across repeated Worker page layouts', async () => {
     const { finish, order, accounts, buyer } = await historyFixture();
