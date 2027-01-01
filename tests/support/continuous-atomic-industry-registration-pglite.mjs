@@ -4,7 +4,60 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
-const db = new PGlite();
+import { Client } from 'pg';
+const native = process.env.ECONMIND_ATOMIC_INDUSTRY_PG17 === '1';
+let db;
+if (native) {
+  // Do not accept a database URL, remote endpoint, password or production env.
+  const c = new Client({
+    host: '/tmp/econmind-atomic-industry-pg17-fixture-socket',
+    port: 55484,
+    database: 'atomic_industry_fixture',
+    user: 'postgres',
+    password: '',
+    statement_timeout: 15000,
+  });
+  await c.connect();
+  const m = (
+    await c.query(
+      "select current_setting('cluster_name') cluster,current_setting('server_version_num') version,inet_server_addr() is null local,session_user u,current_database() d,rolsuper,rolbypassrls,rolcreaterole from pg_roles where rolname=session_user",
+    )
+  ).rows[0];
+  assert.equal(m.cluster, 'econmind_atomic_industry_fixture');
+  assert.match(m.version, /^17[0-9]{4}$/);
+  assert.equal(m.local, true);
+  assert.equal(m.u, 'postgres');
+  assert.equal(m.d, 'atomic_industry_fixture');
+  assert.equal(m.rolsuper, false);
+  assert.equal(m.rolbypassrls, true);
+  assert.equal(m.rolcreaterole, true);
+  assert.equal(
+    (
+      await c.query(
+        "select count(*)::int n from pg_namespace where nspname in ('private','world_v2')",
+      )
+    ).rows[0].n,
+    0,
+  );
+  const q = (sql, p) => c.query(sql, p),
+    exec = (s) => c.query(s);
+  db = {
+    query: q,
+    exec,
+    close: () => c.end(),
+    transaction: async (fn) => {
+      await exec('begin');
+      try {
+        const r = await fn({ query: q, exec });
+        await exec('commit');
+        return r;
+      } catch (e) {
+        await exec('rollback');
+        throw e;
+      }
+    },
+  };
+} else db = new PGlite();
 const sql = (name) =>
   readFile('database/proposals/continuous-owner/' + name + '.sql', 'utf8');
 const coverage = await sql('registered-domain-coverage');
@@ -72,6 +125,20 @@ try {
     [fn],
   );
   assert.equal(permit.rows[0].allowed, false);
+  // Actual denied function ACL, not just a role-shaped boolean. Fixture-only
+  // schema USAGE lets the unprivileged role reach the EXECUTE ACL check.
+  await db.exec('grant usage on schema private to authenticated');
+  await db.exec('set role authenticated');
+  try {
+    await assert.rejects(
+      db.query(
+        'select private.register_continuous_industry_and_families(null,null,null,null,null,null,null,null,null,null,null,null,null,null)',
+      ),
+      /permission denied/,
+    );
+  } finally {
+    await db.exec('reset role');
+  }
   const stageSha = await digest(stage);
   const verifiers = {};
   for (const family of families) {
@@ -151,6 +218,13 @@ try {
     assert.deepEqual(await count(), empty);
   };
   await reject({ 2: '0'.repeat(64) }, /CURRENT_UNRELEASED/);
+  await db.exec('begin isolation level repeatable read');
+  try {
+    await assert.rejects(call(), /INSTALLER_REQUIRED/);
+  } finally {
+    await db.exec('rollback');
+  }
+  assert.deepEqual(await count(), empty);
   await reject({ 3: 101 }, /DISTINCT_PUBLISHER/);
   await reject({ 6: [] }, /EXACT_SCOPE/);
   await reject({ 6: [scope[0], scope[0]] }, /SCOPE_DIGEST/);
@@ -162,8 +236,23 @@ try {
   await reject({ 11: { ...wagePins, stage: '0'.repeat(64) } }, /FUNCTION_PINS/);
   await reject({ 11: { ...wagePins, other: 'd'.repeat(64) } }, /FUNCTION_PINS/);
   await db.exec("set fixture.sources='false'");
-  await reject({}, /LIVE_CUSTODY/);
+  await reject({}, /LIVE_FAMILY/);
   await db.exec("set fixture.sources='true'");
+  // A changed unapproved WORK routine MUST NOT be called before its pin.
+  await db.exec(
+    "create or replace function world_v2.assert_continuous_industry_work_registration(text,text,text,boolean) returns boolean language plpgsql security definer as $$begin raise exception 'UNPINNED_WORK_EXECUTED'; end$$;",
+  );
+  await reject({}, /LIVE_FAMILY/);
+  await db.exec(
+    "create or replace function world_v2.assert_continuous_industry_work_registration(text,text,text,boolean) returns boolean language sql security definer as $$select $4 AND current_setting('fixture.sources')::boolean AND (SELECT count(*) FROM private.season1_continuous_industry_work_scope WHERE world_id=$1)=2$$;",
+  );
+  assert.equal(
+    await digest(
+      'world_v2.assert_continuous_industry_work_registration(text,text,text,boolean)',
+    ),
+    verifiers.INDUSTRY_WORK,
+  );
+
   await reject(
     { 13: { ...verifiers, TRADE_DELIVERY: 'd'.repeat(64) } },
     /LIVE_FAMILY/,
@@ -222,7 +311,10 @@ try {
   assert.deepEqual(await count(), { work: 1, scope: 2, wage: 1, families: 6 });
   await assert.rejects(call(), /duplicate key/);
   assert.deepEqual(await count(), { work: 1, scope: 2, wage: 1, families: 6 });
-  console.log('CONTINUOUS_ATOMIC_INDUSTRY_REGISTRATION_FIXTURE_ONLY_PASS');
+  console.log(
+    'CONTINUOUS_ATOMIC_INDUSTRY_REGISTRATION_FIXTURE_ONLY_PASS',
+    native ? 'PG17' : 'PGLITE',
+  );
 } finally {
   await db.close();
 }

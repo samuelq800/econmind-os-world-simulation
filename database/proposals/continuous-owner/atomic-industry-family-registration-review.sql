@@ -20,6 +20,7 @@ BEGIN
  -- This is a component of the already protected installer, not a new RPC
  -- granting business authority. No partial invocation outside the installer.
  IF session_user<>'postgres' OR current_user<>session_user OR current_setting('role')<>'none'
+ OR current_setting('transaction_isolation')<>'read committed'
  THEN RAISE EXCEPTION 'CONTINUOUS_INDUSTRY_INSTALLER_REQUIRED' USING ERRCODE='42501'; END IF;
  SELECT * INTO t FROM private.season1_continuous_ticket
  WHERE world_id=p_world AND registration_ref=p_registration FOR UPDATE;
@@ -85,11 +86,9 @@ BEGIN
  p_wage_pins->>'publisher',p_wage_pins->>'cutoff',p_wage_pins->>'source',p_wage_pins->>'link',
  p_wage_pins->>'ownerSource',p_wage_pins->>'ownerLink',p_wage_pins->>'capture',p_wage_pins->>'drain',
  p_wage_pins->>'stage',p_wage_pins->>'reader');
- -- These are the actual existing role/session/source/ACL/trigger verifiers,
- -- not supplied booleans. The final register repeats every family under lock.
- IF world_v2.assert_continuous_industry_work_registration(p_world,p_registration,t.due_adapter_sha256,true) IS NOT TRUE
- OR world_v2.assert_continuous_industry_wage_registration(p_world,p_registration,t.due_adapter_sha256,true) IS NOT TRUE
- THEN RAISE EXCEPTION 'CONTINUOUS_INDUSTRY_LIVE_CUSTODY_REQUIRED'; END IF;
+ -- The fixed six-family registrar compares each independently approved
+ -- verifier digest/owner before invoking it. Never call an unpinned WORK or
+ -- WAGE verifier first; the registrar visits WORK before WAGE under lock.
  PERFORM private.register_continuous_domain_families(p_world,p_registration,p_ticket_sha256,p_stage_sha256,p_verifiers);
  IF clock_timestamp()>=t.valid_until THEN RAISE EXCEPTION 'CONTINUOUS_INDUSTRY_TICKET_EXPIRED'; END IF;
 END $fn$;
