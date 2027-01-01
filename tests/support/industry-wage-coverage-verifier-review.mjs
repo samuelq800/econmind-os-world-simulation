@@ -134,7 +134,11 @@ try {
  CREATE SCHEMA world_v2 AUTHORIZATION postgres;CREATE SCHEMA private AUTHORIZATION postgres;
  GRANT USAGE ON SCHEMA world_v2 TO ${o},${p},${rd},fixture_worker,fixture_pub_login;
  SET SESSION AUTHORIZATION postgres;
- CREATE TABLE private.season1_continuous_ticket(world_id text primary key,registration_ref text,due_adapter_sha256 text,server_start timestamptz,worker_oid oid,writer_oid oid,worker_pid int,writer_pid int);
+ CREATE TABLE private.season1_continuous_ticket(world_id text primary key,registration_ref text,due_adapter_sha256 text,server_start timestamptz,worker_oid oid,writer_oid oid,worker_pid int,writer_pid int,valid_from timestamptz default (clock_timestamp()-interval '1 hour'),valid_until timestamptz default (clock_timestamp()+interval '1 hour'));
+ CREATE TABLE private.season1_runtime_clock_start(world_id text);
+ CREATE TABLE private.season1_continuous_host_release(world_id text);
+ CREATE TABLE private.season1_continuous_control(world_id text);
+ CREATE TABLE private.season1_continuous_domain_family(world_id text);
  CREATE TABLE private.season1_continuous_industry_work_custody(world_id text primary key,registration_ref text,publisher_oid oid,publisher_pid int,publisher_backend_start timestamptz,server_start timestamptz,source_scope_sha256 text);
  CREATE TABLE world_v2.command_receipt(world_id text);
  CREATE FUNCTION world_v2.reject_authoritative_history_mutation() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'immutable';END$$;
@@ -211,6 +215,124 @@ try {
   );
   assert.equal(await query(), true);
   assert.equal(await query('REG_FIXTURE', adapter, true), true);
+  // Reuse this same disposable metadata proof for the exact successor
+  // attachment fragment; no additional fake production authority.
+  const attachment = readFileSync(
+    new URL(
+      '../../docs/reviews/preopen-recovery-20261224/wage-capture-attachment-review.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  await db.exec(attachment);
+  const ticketPin = async () =>
+    (
+      await db.query(
+        "select encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') pin from private.season1_continuous_ticket t where world_id=$1",
+        [world],
+      )
+    ).rows[0].pin;
+  const procPin = async (sig) =>
+    (
+      await db.query(
+        "select encode(sha256(convert_to(pg_get_functiondef($1::regprocedure::oid),'UTF8')),'hex') pin",
+        [sig],
+      )
+    ).rows[0].pin;
+  const capturePin = await procPin(rules[6][0]);
+  const verifierPin = await procPin(
+    'world_v2.assert_continuous_industry_wage_registration(text,text,text,boolean)',
+  );
+  const attachArgs = [
+    world,
+    'REG_FIXTURE',
+    await ticketPin(),
+    capturePin,
+    verifierPin,
+  ];
+  const attach = (args = attachArgs) =>
+    db.query(
+      'select pg_temp.attach_industry_wage_capture($1,$2,$3,$4,$5)',
+      args,
+    );
+  const rejectedAttach = async (expected, args = attachArgs) => {
+    await db.exec('SAVEPOINT rejected_attachment');
+    await assert.rejects(attach(args), expected);
+    await db.exec(
+      'ROLLBACK TO SAVEPOINT rejected_attachment; RELEASE SAVEPOINT rejected_attachment',
+    );
+  };
+  await db.exec('BEGIN');
+  try {
+    await rejectedAttach(/WAGE_CAPTURE_ALREADY_PRESENT/);
+    await db.exec(
+      'DROP TRIGGER capture_continuous_industry_wage_schedule ON world_v2.command_receipt',
+    );
+    assert.equal(await query(), false);
+    for (const index of [3, 4]) {
+      const wrong = attachArgs.slice();
+      wrong[index] = 'f'.repeat(64);
+      await rejectedAttach(
+        /WAGE_ATTACHMENT_REVIEWED_DEFINITIONS_REQUIRED/,
+        wrong,
+      );
+    }
+    const wrongTicket = attachArgs.slice();
+    wrongTicket[2] = 'f'.repeat(64);
+    await rejectedAttach(
+      /WAGE_ATTACHMENT_UNRELEASED_LIVE_TICKET_REQUIRED/,
+      wrongTicket,
+    );
+    await db.exec("SELECT set_config('fixture.live','no',false)");
+    await rejectedAttach(/WAGE_ATTACHMENT_UNRELEASED_LIVE_TICKET_REQUIRED/);
+    await db.exec("SELECT set_config('fixture.live','yes',false)");
+    await db.exec('SAVEPOINT expired_ticket');
+    await db.exec(
+      "UPDATE private.season1_continuous_ticket SET valid_until=clock_timestamp()-interval '1 second'",
+    );
+    const expired = attachArgs.slice();
+    expired[2] = await ticketPin();
+    await rejectedAttach(
+      /WAGE_ATTACHMENT_UNRELEASED_LIVE_TICKET_REQUIRED/,
+      expired,
+    );
+    await db.exec(
+      'ROLLBACK TO SAVEPOINT expired_ticket; RELEASE SAVEPOINT expired_ticket',
+    );
+    for (const table of [
+      'season1_runtime_clock_start',
+      'season1_continuous_host_release',
+      'season1_continuous_control',
+      'season1_continuous_domain_family',
+    ]) {
+      await db.query('INSERT INTO private.' + table + ' VALUES ($1)', [
+        world,
+      ]);
+      await rejectedAttach(/WAGE_ATTACHMENT_UNRELEASED_LIVE_TICKET_REQUIRED/);
+      await db.exec('DELETE FROM private.' + table);
+    }
+    await db.exec("SELECT set_config('fixture.work','no',false)");
+    await rejectedAttach(/WAGE_ATTACHMENT_LIVE_CUSTODY_REQUIRED/);
+    // The rejected custody call must not leave the new trigger behind.
+    assert.equal(
+      Number(
+        (
+          await db.query(
+            "select count(*) n from pg_trigger where tgrelid='world_v2.command_receipt'::regclass and tgname='capture_continuous_industry_wage_schedule'",
+          )
+        ).rows[0].n,
+      ),
+      0,
+    );
+    await db.exec("SELECT set_config('fixture.work','yes',false)");
+    await attach();
+    assert.equal(await query('REG_FIXTURE', adapter, true), true);
+    await rejectedAttach(/WAGE_CAPTURE_ALREADY_PRESENT/);
+  } finally {
+    // Restore the original fixture trigger and all pre-attachment state.
+    await db.exec('ROLLBACK');
+  }
+  assert.equal(await query(), true);
   assert.equal(await query('OTHER'), false);
   assert.equal(await query('REG_FIXTURE', 'b'.repeat(64)), false);
   for (const k of ['fixture.live', 'fixture.work']) {
