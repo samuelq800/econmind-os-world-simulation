@@ -104,11 +104,6 @@ export * from './time/deterministic-order.js';
 export * from './time/simulation-scheduler.js';
 export * from './transfers/narrow-treasury-gcu-delivery.js';
 export * from './transfers/narrow-treasury-gcu-transfer.js';
-export {
-  readPostwarTradeObligations,
-  type TradeDealOriginal,
-  type TradeOriginalRegister,
-} from './transfers/postwar-trade-obligations.js';
 export * from './versions.js';
 export * from './writer/world-writer-lease.js';
 export * from './water/index.js';
@@ -226,3 +221,8 @@ export {
   type SocialPositionOfferReadFacts,
   type SocialPositionOfferPreparedOperation,
 } from './commands/social-employment-position-lifecycle.js';
+export {
+  readPostwarTradeObligations,
+  type TradeDealOriginal,
+  type TradeOriginalRegister,
+} from './transfers/postwar-trade-obligations.js';
