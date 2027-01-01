@@ -7,10 +7,12 @@
 import { createHash } from 'node:crypto';
 import {
   BENEFICIAL_HOUSING_RENT_COMMAND,
+  BENEFICIAL_RENT_COLLECTION_COMMAND,
   canonicalSerialize,
   canonicalDecimal,
   deriveBeneficialHousingRentDuePeriods,
   prepareBeneficialHousingRent,
+  prepareBeneficialRentCollection,
   SimTime,
   type BeneficialHousingRentState,
   type FinancialLedgerState,
@@ -35,28 +37,21 @@ function invalid(reason: string): never {
   throw Error('CONTINUOUS_RENT_OBLIGATION:' + reason);
 }
 
-/**
- * Use the exact genuine composed opening receipt, current Core state/ledger
- * and independently locked SQL original. Later periods remain the same
- * genesis lease's next unpaid obligation, not a new lease or a fake prior
- * committed command. An expired lease or an unfunded payment is not
- * issuable by this narrowly approved payment model.
- */
-export function prepareContinuousRentGenesisObligation(
-  input: Readonly<{
-    preparation: PreparedBeneficialHousingRentSource;
-    registered: RegisteredWorldExecutionState;
-    /** Exact row from the locked paged-current source read. */
-    sourceRow: Readonly<Record<string, unknown>>;
-    financial: FinancialLedgerState;
-    state: BeneficialHousingRentState;
-    countryId: string;
-    leaseId: string;
-    periodIndex: string;
-    /** Exact independent rent original in the same held database scope. */
-    sqlOriginal: unknown;
-  }>,
-) {
+type RentOriginalInput = Readonly<{
+  preparation: PreparedBeneficialHousingRentSource;
+  registered: RegisteredWorldExecutionState;
+  /** Exact row from the locked paged-current source read. */
+  sourceRow: Readonly<Record<string, unknown>>;
+  financial: FinancialLedgerState;
+  state: BeneficialHousingRentState;
+  countryId: string;
+  leaseId: string;
+  periodIndex: string;
+  /** Exact independent rent original in the same held database scope. */
+  sqlOriginal: unknown;
+}>;
+
+function readRentOriginal(input: RentOriginalInput, protocol: 'V1' | 'V2') {
   const source = consumeBeneficialHousingRentSource(input.preparation);
   const registered = parseRegisteredWorldExecutionState(
     canonicalSerialize(input.registered),
@@ -107,7 +102,7 @@ export function prepareContinuousRentGenesisObligation(
   const lease = receipt?.leases.find((e) => e.leaseId === input.leaseId);
   if (!receipt || !lease) invalid('EXACT_GENESIS_LEASE_REQUIRED');
   const observed = SimTime.fromTicks(registered.simTime);
-  if (observed.ticks > BigInt(lease.endTick))
+  if (protocol === 'V1' && observed.ticks > BigInt(lease.endTick))
     invalid('EXPIRED_LEASE_REQUIRES_SEPARATE_RULE');
 
   // The Core checks genuine receipts, state and live ledger; no object
@@ -139,24 +134,7 @@ export function prepareContinuousRentGenesisObligation(
     sql: input.sqlOriginal,
   });
 
-  // Exact canonical existing payment draft also rejects insufficient funds,
-  // prior unrecorded payment, skipped periods and invalid rights. There is
-  // intentionally no fallback which records the period paid or changes
-  // tenancy, cash, clock, or the legal obligation.
-  const payment = prepareBeneficialHousingRent(
-    {
-      receipt,
-      state: input.state,
-      financialBefore: input.financial,
-      leaseId: lease.leaseId,
-      periodIndex: next.periodIndex,
-      simTime: observed,
-    },
-    sha,
-  );
-  return Object.freeze({
-    classification:
-      'GENESIS_RENT_OBLIGATION_INTENT_NOT_EXECUTION_AUTHORITY' as const,
+  const scope = Object.freeze({
     originKind: 'GENESIS_LEASE' as const,
     worldId: source.worldId,
     countryId: receipt.countryId,
@@ -179,10 +157,90 @@ export function prepareContinuousRentGenesisObligation(
     leaseId: lease.leaseId,
     periodIndex: next.periodIndex,
     dueSimTime: next.dueSimTime,
+  });
+  return { scope, receipt, lease, next, observed };
+}
+
+/**
+ * Use the exact genuine composed opening receipt, current Core state/ledger
+ * and independently locked SQL original. Later periods remain the same
+ * genesis lease's next unpaid obligation, not a new lease or a fake prior
+ * committed command. An expired lease or an unfunded payment is not
+ * issuable by this narrowly approved payment model.
+ */
+export function prepareContinuousRentGenesisObligation(
+  input: RentOriginalInput,
+) {
+  const { scope, receipt, lease, next, observed } = readRentOriginal(
+    input,
+    'V1',
+  );
+  // Exact canonical existing payment draft also rejects insufficient funds,
+  // prior unrecorded payment, skipped periods and invalid rights. There is
+  // intentionally no fallback which records the period paid or changes
+  // tenancy, cash, clock, or the legal obligation.
+  const payment = prepareBeneficialHousingRent(
+    {
+      receipt,
+      state: input.state,
+      financialBefore: input.financial,
+      leaseId: lease.leaseId,
+      periodIndex: next.periodIndex,
+      simTime: observed,
+    },
+    sha,
+  );
+  return Object.freeze({
+    classification:
+      'GENESIS_RENT_OBLIGATION_INTENT_NOT_EXECUTION_AUTHORITY' as const,
+    ...scope,
     commandType: BENEFICIAL_HOUSING_RENT_COMMAND,
     commandPayload: payment.commandPayload,
     idempotencyKey: payment.idempotencyKey,
     amount: canonicalDecimal(payment.amount.amount),
     currency: payment.amount.currency,
+  });
+}
+
+/** V2 proposal only. The independent original is for the earliest *unpaid*
+ * period. With zero funds it may be older than the next unrecorded charge.
+ * In that case keep both references, and never represent the later charge
+ * as a payment against the earlier one. No publication authority is issued. */
+export function prepareContinuousRentCollection(input: RentOriginalInput) {
+  const { scope, receipt, lease, observed, next } = readRentOriginal(
+    input,
+    'V2',
+  );
+  const proposal = prepareBeneficialRentCollection(
+    {
+      receipt,
+      state: input.state,
+      financialBefore: input.financial,
+      simTime: observed,
+      tenantGroupId: lease.tenantGroupId,
+    },
+    sha,
+  );
+  if (!proposal) return null;
+  const { commandPayload, eventPayload } = proposal;
+  if (
+    commandPayload.leaseId !== lease.leaseId ||
+    (eventPayload.payment && next.periodIndex !== commandPayload.periodIndex)
+  )
+    invalid('EARLIEST_ACTIONABLE_LEASE_REQUIRED');
+  return Object.freeze({
+    classification:
+      'GENESIS_RENT_COLLECTION_INTENT_NOT_EXECUTION_AUTHORITY' as const,
+    ...scope,
+    oldestUnpaidPeriodIndex: next.periodIndex,
+    oldestUnpaidDueSimTime: next.dueSimTime,
+    periodIndex: commandPayload.periodIndex,
+    dueSimTime: eventPayload.charge?.dueSimTime ?? next.dueSimTime,
+    commandType: BENEFICIAL_RENT_COLLECTION_COMMAND,
+    commandPayload,
+    idempotencyKey: proposal.idempotencyKey,
+    amount: commandPayload.amount,
+    currency: proposal.amount.currency,
+    eventPayload,
   });
 }

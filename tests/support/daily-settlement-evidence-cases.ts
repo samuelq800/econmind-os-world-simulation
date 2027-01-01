@@ -10,7 +10,10 @@ import {
   createE01DailyBoundary,
   createOpeningSeed,
   financialClaimId,
+  prepareDailySettlementEvidence as review,
   rebuildV08LedgersFromLineage,
+  type DailyBusinessOriginal,
+  type DailyStageOriginal,
   type PopulationEngineState,
 } from '../../packages/core/src/index.js';
 import { ENGINE_ENTRIES } from '../../packages/core/src/registries/fixed-catalog.js';
@@ -23,16 +26,13 @@ import {
   readFinanceSocialReplayContinuation as view,
   prepareFinanceSocialReplayContinuation,
   appendFinanceSocialReplayPage,
+  retireFinanceSocialReplayContinuation,
   type FinanceSocialReplayContinuationView,
 } from '../../packages/core/src/commands/finance-social-replay-continuation.js';
-import {
-  prepareDailySettlementEvidence as review,
-  type DailyBusinessOriginal,
-  type DailyStageOriginal,
-} from '../../packages/core/src/time/daily-settlement-evidence.js';
 import { createFinanceSocialContinuationFixture } from './finance-social-continuation-fixture.js';
 import {
   mixedFxFrame,
+  mixedSocialFrame,
   mixedSha as sha,
   mixedWorld as worldId,
 } from './finance-social-fx-replay-fixture.js';
@@ -237,6 +237,83 @@ describe('DAILY verified business and separate outstanding items', () => {
     expect(result.dayStatus).toBe('NOT_CLOSED');
     expect(review(input)).toEqual(result);
   });
+  it('binds a real PLAN and MATCH to phase 6, keeping unresolved plans separate from a zero match', () => {
+    const f = createFinanceSocialContinuationFixture();
+    const plan = mixedSocialFrame(f.social, '0', '1');
+    function sample(outcome: 'PENDING' | 'ZERO' | 'MATCH') {
+      const source =
+        outcome === 'ZERO'
+          ? {
+              ...f.social,
+              facts: {
+                ...f.social.facts,
+                offer: { ...f.social.facts.offer, state: 'REVOKED' as const },
+              },
+            }
+          : f.social;
+      const match =
+        outcome === 'PENDING' ? null : mixedSocialFrame(source, '1', '2', plan);
+      const head = match ? '2' : '1';
+      let cursor = f.start({ worldVersion: head, eventSequence: head });
+      const pages = [view(cursor)];
+      for (const frame of match ? [plan, match] : [plan]) {
+        cursor = f.append(cursor, [frame]);
+        pages.push(view(cursor));
+      }
+      retireFinanceSocialReplayContinuation(cursor);
+      const { input, stage } = originals(pages);
+      return {
+        match,
+        read(matchPhase = 6, pretendSettled = false) {
+          const stages = SETTLEMENT_STAGE_ENTRIES.map(({ phase }) => {
+            const commandIds = [
+              ...(phase === 6 ? [plan.command.commandId] : []),
+              ...(match && phase === matchPhase
+                ? [match.command.commandId]
+                : []),
+            ];
+            return stage(phase, {
+              commandIds,
+              kind:
+                phase === 6 && !match && !pretendSettled
+                  ? 'PENDING'
+                  : commandIds.length || phase === 2
+                    ? 'OBSERVED'
+                    : 'ZERO_EVENTS',
+            });
+          });
+          return review({ ...input, stages });
+        },
+      };
+    }
+    const complete = sample('MATCH');
+    const actual = complete.read();
+    expect(actual.observedLabourMatches).toMatchObject([
+      {
+        planCommandId: plan.command.commandId,
+        commandId: complete.match!.command.commandId,
+        matched: '1',
+        labourFactId: 'SOCIAL_MATCH_' + plan.command.commandId,
+      },
+    ]);
+    expect(actual.pending.labourPlans).toEqual([]);
+    expect(actual.dayStatus).toBe('NOT_CLOSED');
+    expect(() => complete.read(8)).toThrow('DAY_ZERO_LABOUR_STAGE_REQUIRED');
+    const pending = sample('PENDING');
+    expect(pending.read()).toMatchObject({
+      status: 'HOLD',
+      dayStatus: 'NOT_CLOSED',
+      observedLabourMatches: [],
+      pending: { labourPlans: [{ planCommandId: plan.command.commandId }] },
+    });
+    expect(() => pending.read(6, true)).toThrow('EXACT_ORDERED_STAGE');
+    const zero = sample('ZERO').read();
+    expect(zero.observedLabourMatches).toMatchObject([
+      { matched: '0', labourFactId: null },
+    ]);
+    expect(zero.stages[5]?.kind).toBe('OBSERVED');
+    expect(zero.pending.labourPlans).toEqual([]);
+  });
   it('requires a complete issued fold, independent ledger snapshots, and exact day attribution', async () => {
     const { input, stage, original } = await business();
     const { pages, stages } = input;
@@ -374,6 +451,27 @@ describe('DAILY verified business and separate outstanding items', () => {
       ...input,
       frontier: { ...input.frontier, currentBoundaryPhaseReceipts: receipts },
     };
+    for (const phase of [6, 8]) {
+      const prefix = receipts.slice(0, phase - 1);
+      const current = (kind: DailyStageOriginal['kind']) =>
+        review({
+          ...input,
+          frontier: { ...input.frontier, currentBoundaryPhaseReceipts: prefix },
+          stages: receipts.map((_, index) =>
+            stage(index + 1, {
+              kind: index === phase - 1 ? kind : 'ZERO_EVENTS',
+              phaseReceiptFactSha256: prefix[index]?.factSha256 ?? null,
+            }),
+          ),
+        });
+      expect(current('PENDING')).toMatchObject({
+        status: 'HOLD',
+        dayStatus: 'NOT_CLOSED',
+        observedLabourMatches: [],
+      });
+      expect(() => current('ZERO_EVENTS')).toThrow('EXACT_ORDERED_STAGE');
+      expect(() => current('OBSERVED')).toThrow('EXACT_ORDERED_STAGE');
+    }
     expect(() => review(withReceipts)).toThrow('EXACT_ORDERED_STAGE');
     const result = review({
       ...withReceipts,

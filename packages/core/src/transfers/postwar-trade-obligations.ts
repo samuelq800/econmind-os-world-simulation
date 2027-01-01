@@ -46,6 +46,8 @@ export interface TradeDealOriginal {
     perUnit: string;
   }>;
   readonly effectiveSimTime: string;
+  /** Inclusive first agreed delivery tick. Never inferred from a reservation. */
+  readonly deliveryStartAt: string;
   readonly deliveryDueSimTime: string;
   readonly deliveryLocationId: string;
   /** Each committed leg is allocated once. An explicit empty list leaves
@@ -254,7 +256,7 @@ export function readPostwarTradeObligations(input: {
   const rows = r.deals.map((deal: TradeDealOriginal) => {
     exact(
       deal,
-      'basis sellerCountryId buyerCountryId commodityId quantity price effectiveSimTime deliveryDueSimTime deliveryLocationId transfers',
+      'basis sellerCountryId buyerCountryId commodityId quantity price effectiveSimTime deliveryStartAt deliveryDueSimTime deliveryLocationId transfers',
     );
     const key = sourceKey(deal.basis);
     if (seen.has(key)) invalid('duplicate trade original');
@@ -267,7 +269,12 @@ export function readPostwarTradeObligations(input: {
       deal.price.perUnit,
     );
     const effective = tick(deal.effectiveSimTime);
+    const start = tick(deal.deliveryStartAt);
     const deadline = tick(deal.deliveryDueSimTime);
+    if (start < effective || deadline < start)
+      invalid(
+        'ordered delivery window from contract activation or match required',
+      );
     if (
       countryId(ref(deal.sellerCountryId)) ===
         countryId(ref(deal.buyerCountryId)) ||
@@ -277,8 +284,7 @@ export function readPostwarTradeObligations(input: {
       !price.amount.greaterThan(0) ||
       canonicalSerialize(deal.quantity) !== canonicalSerialize(quantity) ||
       canonicalSerialize(deal.price) !== canonicalSerialize(price) ||
-      effective > now ||
-      deadline < effective
+      effective > now
     )
       invalid('effective bilateral terms and exact registered units required');
     inventoryLocationId(ref(deal.deliveryLocationId));
@@ -310,6 +316,11 @@ export function readPostwarTradeObligations(input: {
         return { entry, terms };
       },
     );
+    // ADR-05 preserves actual stock, title and financial history. Only the
+    // delivery tick (never reservation, shipment or observation time) proves
+    // timely performance. Hold exceptions without ordering a second shipment.
+    let deliveredInWindow = Quantity.from('0', quantity.unit);
+    let deliveryPendingReview = Quantity.from('0', quantity.unit);
     const deliveries = Object.freeze(
       matched.flatMap(({ entry, terms }) => {
         const delivery = entry.deliveryEvidence;
@@ -328,12 +339,19 @@ export function readPostwarTradeObligations(input: {
           invalid(
             'unique delivered stock, exact location and ADR-05 transfer required',
           );
+        const at = tick(delivery.simTime);
+        const timing =
+          at < start ? 'EARLY' : at > deadline ? 'LATE' : 'IN_WINDOW';
+        if (timing === 'IN_WINDOW')
+          deliveredInWindow = deliveredInWindow.add(terms.quantity);
+        else deliveryPendingReview = deliveryPendingReview.add(terms.quantity);
         return [
           Object.freeze({
             transferCommandId: entry.transfer.commandId,
             inventoryPostingId: delivery.inventoryPostingId,
             inventoryPostingFingerprint: delivery.inventoryPostingFingerprint,
             simTime: delivery.simTime,
+            timing,
             titleHolderId: destination.titleHolderId,
             riskBearerId: destination.riskBearerId,
             economicRecognitionId: destination.economicRecognitionId,
@@ -377,6 +395,7 @@ export function readPostwarTradeObligations(input: {
       quantity: Object.freeze(quantity.toCanonicalValue()),
       price: Object.freeze(price.toCanonicalValue()),
       effectiveSimTime: deal.effectiveSimTime,
+      deliveryStartAt: deal.deliveryStartAt,
       deliveryDueSimTime: deal.deliveryDueSimTime,
       deliveryLocationId: deal.deliveryLocationId,
       transferCommandIds: Object.freeze(
@@ -385,6 +404,15 @@ export function readPostwarTradeObligations(input: {
       deliveries,
       payments,
       ...balances,
+      deliveredInWindow: Object.freeze(deliveredInWindow.toCanonicalValue()),
+      deliveryPendingReview: Object.freeze(
+        deliveryPendingReview.toCanonicalValue(),
+      ),
+      deliveryWindowStatus: !deliveryPendingReview.amount.isZero()
+        ? ('HOLD' as const)
+        : balances.undelivered.amount === '0'
+          ? ('FULFILLED' as const)
+          : ('OPEN' as const),
       overdueDelivery: balances.undelivered.amount !== '0' && now > deadline,
     });
   });

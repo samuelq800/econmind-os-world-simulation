@@ -8,6 +8,7 @@ import {
   type FinanceSocialReplayHead,
 } from '../commands/finance-social-replay-continuation.js';
 import { readPostwarNarrowGoodsLifecycleFrontier } from '../commands/finance-budget-native.js';
+import { SOCIAL_JOB_MATCH_DUE_COMMAND } from '../commands/social-employment-service.js';
 import {
   foundationFactBinding,
   type FoundationFact,
@@ -38,6 +39,7 @@ import {
   SETTLEMENT_STAGE_ENTRIES,
 } from './deterministic-order.js';
 import { SIMULATION_TICKS_PER_DAY } from './simulation-clock.js';
+import { readDailyLabourMatches } from './daily-labour-match-evidence.js';
 
 interface DayScope {
   readonly worldId: string;
@@ -63,7 +65,7 @@ export interface DailyStageOriginal extends DayScope {
   readonly stageId: string;
   readonly phaseReceiptFactSha256: string | null;
   /** Source attribution, not an Engine-to-Stage execution registration. */
-  readonly kind: 'OBSERVED' | 'ZERO_EVENTS';
+  readonly kind: 'OBSERVED' | 'ZERO_EVENTS' | 'PENDING';
   readonly commandIds: readonly string[];
   readonly populationFactIds: readonly string[];
 }
@@ -316,11 +318,34 @@ export function prepareDailySettlementEvidence(input: {
   const populationIds = new Set(
     population.newlyAppliedFacts.map((f) => f.factId),
   );
+  // An outstanding reservation is a plan, never a filled position. Keep its
+  // identity without returning the stored command or inventing payroll.
+  const labourPlans = Object.freeze(
+    last.result.socialCountries.flatMap(({ countryId, lifecycle }) =>
+      lifecycle.employment.plans
+        .filter((p) => p.state === 'PENDING')
+        .map(({ planCommandId, planFingerprint }) =>
+          Object.freeze({ countryId, planCommandId, planFingerprint }),
+        ),
+    ),
+  );
+  // The current phase has no receipt yet. A generic empty row does not
+  // establish a zero-match operation or prove a service book was checked.
+  const labourPending =
+    labourPlans.length > 0 ||
+    (frontier.nextPhase?.stageId === 'LABOUR_MARKET' &&
+      ![...rows.values()].some(
+        (r) => r.commandType === SOCIAL_JOB_MATCH_DUE_COMMAND,
+      ));
+  const servicePending = frontier.nextPhase?.stageId === 'PUBLIC_SERVICES';
   const stages = SETTLEMENT_STAGE_ENTRIES.map((stage, index) => {
     const fact = input.stages[index]!;
     const binding = foundationFactBinding(input.trace, fact, 'daily stage');
     const data = fact.payload;
     requireScope(data, scope);
+    const pending =
+      (stage.id === 'LABOUR_MARKET' && labourPending) ||
+      (stage.id === 'PUBLIC_SERVICES' && servicePending);
     if (
       facts.has(binding.factRef) ||
       !binding.predecessorFactRefs.includes(original.factRef) ||
@@ -331,9 +356,11 @@ export function prepareDailySettlementEvidence(input: {
       !Array.isArray(data.commandIds) ||
       !Array.isArray(data.populationFactIds) ||
       data.kind !==
-        (data.commandIds.length || data.populationFactIds.length
-          ? 'OBSERVED'
-          : 'ZERO_EVENTS')
+        (pending
+          ? 'PENDING'
+          : data.commandIds.length || data.populationFactIds.length
+            ? 'OBSERVED'
+            : 'ZERO_EVENTS')
     )
       invalid('EXACT_ORDERED_STAGE_REQUIRED');
     facts.add(binding.factRef);
@@ -352,6 +379,12 @@ export function prepareDailySettlementEvidence(input: {
     });
   });
   if (unassigned.size || populationIds.size) invalid('UNATTRIBUTED_FACTS');
+  const observedLabourMatches = readDailyLabourMatches(
+    last,
+    frontier.boundaryIndex,
+    stages,
+    input.sha256Hex,
+  );
 
   // A missing family is unknown. In particular it cannot certify zero debt.
   const pendingGoods = readPostwarNarrowGoodsLifecycleFrontier({
@@ -376,7 +409,10 @@ export function prepareDailySettlementEvidence(input: {
           ),
         );
   return Object.freeze({
-    status: 'PREPARATION_ONLY' as const,
+    status:
+      labourPending || servicePending
+        ? ('HOLD' as const)
+        : ('PREPARATION_ONLY' as const),
     dayStatus: 'NOT_CLOSED' as const,
     frontier,
     originalFingerprint: fingerprint(original),
@@ -387,7 +423,9 @@ export function prepareDailySettlementEvidence(input: {
     ),
     stages: Object.freeze(stages),
     population: population.countryTransitions,
+    observedLabourMatches,
     pending: Object.freeze({
+      labourPlans,
       goods: pendingGoods,
       budgetHolds: last.result.budgetEncumbrances,
       payrollHolds: last.result.socialReservations,
@@ -405,3 +443,7 @@ export function prepareDailySettlementEvidence(input: {
     ),
   });
 }
+
+export type DailySettlementEvidence = ReturnType<
+  typeof prepareDailySettlementEvidence
+>;

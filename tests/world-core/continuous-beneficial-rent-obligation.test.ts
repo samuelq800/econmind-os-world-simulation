@@ -6,10 +6,16 @@ import {
   prepareBeneficialHousingRentSource,
   consumeBeneficialHousingRentSource,
 } from '../../apps/world-worker/src/persistence/postwar-beneficial-housing-rent-source.js';
-import { prepareContinuousRentGenesisObligation } from '../../apps/world-worker/src/persistence/continuous-beneficial-rent-obligation.js';
+import {
+  prepareContinuousRentGenesisObligation,
+  prepareContinuousRentCollection,
+} from '../../apps/world-worker/src/persistence/continuous-beneficial-rent-obligation.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-function fixture(price?: string) {
+function fixture(
+  price?: string,
+  leasesFor?: (l: C.BeneficialHousingLease) => C.BeneficialHousingLease[],
+) {
   const orig = createBeneficialHousingRentChildCoreFixture(1);
   const receipt = orig.receipts[0]!;
   const child = price
@@ -25,10 +31,12 @@ function fixture(price?: string) {
           regions: receipt.regions,
           pools: receipt.pools,
           groups: receipt.groups,
-          leases: receipt.leases.map((l) => ({
-            ...l,
-            rentPerHouseholdPerPeriod: price,
-          })),
+          leases: leasesFor
+            ? receipt.leases.flatMap(leasesFor)
+            : receipt.leases.map((l) => ({
+                ...l,
+                rentPerHouseholdPerPeriod: price,
+              })),
         },
         sha,
       )
@@ -125,6 +133,7 @@ function fixture(price?: string) {
       sqlOriginal,
     },
     rights,
+    childSeed: child.seed,
     lease,
   };
 }
@@ -355,5 +364,661 @@ describe('typed rent genesis obligation publication input', () => {
     );
     expect(C.canonicalSerialize(expensive.financial)).toBe(before);
     expect(expensive.state.paid).toEqual([]);
+  });
+});
+
+type RentScope = {
+  readonly receipt: C.BeneficialHousingReclassificationReceipt;
+  readonly state: C.BeneficialHousingRentState;
+  readonly financialBefore: C.FinancialLedgerState;
+};
+function atStart(f: ReturnType<typeof fixture>): RentScope {
+  return {
+    receipt: f.rights,
+    state: f.input.state,
+    financialBefore: f.input.financial,
+  };
+}
+function after(
+  s: RentScope,
+  r: { state: C.BeneficialHousingRentState; financial: C.FinancialLedgerState },
+): RentScope {
+  return { receipt: s.receipt, state: r.state, financialBefore: r.financial };
+}
+const statement = (s: RentScope, tick: string) =>
+  C.readBeneficialRentStatement(
+    { ...s, simTime: C.SimTime.fromTicks(tick) },
+    sha,
+  ).leases;
+function proposal(s: RentScope, tick: string) {
+  return C.prepareBeneficialRentCollection(
+    {
+      ...s,
+      tenantGroupId: s.receipt.leases[0]!.tenantGroupId,
+      simTime: C.SimTime.fromTicks(tick),
+    },
+    sha,
+  );
+}
+function makeStep(
+  s: RentScope,
+  tick: string,
+  body: {
+    type: string;
+    event: string;
+    idempotencyKey: string;
+    payload: unknown;
+    eventPayload: unknown;
+  },
+) {
+  const before = s.state.worldVersion,
+    next = (BigInt(before) + 1n).toString();
+  const command = C.parseCanonicalCommand(
+    {
+      schemaVersion: C.COMMAND_SCHEMA_VERSION,
+      worldId: s.receipt.worldId,
+      countryId: s.receipt.countryId,
+      actorId: 'ACTOR_TEST_ONLY_RENT',
+      authSubject: '00000000-0000-4000-8000-000000000001',
+      commandId: 'COMMAND_TEST_ONLY_RENT_' + next,
+      commandType: body.type,
+      correlationId: 'CORRELATION_TEST_ONLY_RENT_' + next,
+      expectedWorldVersion: before,
+      officeId: null,
+      idempotencyKey: body.idempotencyKey,
+      payload: body.payload,
+      simTime: tick,
+      submittedAtReal: '2026-12-01T00:00:00.000Z',
+    },
+    sha,
+  );
+  const event = C.parseAuthoritativeEvent(
+    {
+      schemaVersion: C.EVENT_SCHEMA_VERSION,
+      worldId: s.receipt.worldId,
+      eventId: 'EVENT_TEST_ONLY_RENT_' + next,
+      eventType: body.event,
+      sequence: next,
+      worldVersion: next,
+      simTime: tick,
+      causationCommandId: command.commandId,
+      correlationId: command.correlationId,
+      correctsEventId: null,
+      payload: body.eventPayload,
+      recordedAtReal: '2026-12-01T00:00:00.000Z',
+    },
+    sha,
+  );
+  return {
+    command,
+    transition: C.createAuthoritativeTransition({
+      command,
+      worldVersionBefore: before,
+      worldVersionAfter: next,
+      events: [event],
+    }),
+  };
+}
+function collect(s: RentScope, tick: string, draft = proposal(s, tick)!) {
+  const frame = makeStep(s, tick, {
+    type: C.BENEFICIAL_RENT_COLLECTION_COMMAND,
+    event: C.BENEFICIAL_RENT_COLLECTION_EVENT,
+    idempotencyKey: draft.idempotencyKey,
+    payload: draft.commandPayload,
+    eventPayload: draft.eventPayload,
+  });
+  const result = C.settleBeneficialRentCollection({ ...s, ...frame }, sha);
+  return {
+    ...frame,
+    result,
+    scope: after(s, result),
+    step: {
+      ...frame,
+      leaseId: draft.commandPayload.leaseId,
+      periodIndex: draft.commandPayload.periodIndex,
+      posting: result.posting,
+    },
+  };
+}
+// A separate posted transfer of existing funds, never an opening balance edit,
+// allowance, rent rebate or part of the behavior under test.
+function postedTransfer(
+  s: RentScope,
+  tick: string,
+  value: string,
+  seed: C.OpeningSeed,
+  originals: readonly (ReturnType<typeof makeStep> & {
+    posting: C.FinancialPostingBatch | null;
+  })[],
+) {
+  const terms = s.receipt.leases[0]!;
+  const landlord = s.receipt.subaccounts.find(
+    (a) => a.groupId === terms.landlordGroupId,
+  )!.account;
+  const tenant = s.receipt.subaccounts.find(
+    (a) => a.groupId === terms.tenantGroupId,
+  )!.account;
+  const amount = C.Money.from(value, tenant.currency);
+  const suffix = s.state.worldVersion;
+  const { command, transition } = makeStep(s, tick, {
+    type: 'TEST_ONLY_SEPARATE_HOUSEHOLD_TRANSFER_V1',
+    event: 'TEST_ONLY_SEPARATE_HOUSEHOLD_POSTED_V1',
+    idempotencyKey: 'TRANSFER_TEST_ONLY_' + suffix,
+    payload: { value },
+    eventPayload: { value },
+  });
+  const posting = C.createFinancialPostingBatch(
+    {
+      schemaVersion: C.FINANCIAL_POSTING_SCHEMA_VERSION,
+      batchId: C.financialPostingBatchId('BATCH_TEST_ONLY_TRANSFER_' + suffix),
+      worldId: command.worldId,
+      causationCommandId: command.commandId,
+      causationEventIds: transition.eventIds,
+      worldVersionBefore: transition.worldVersionBefore,
+      worldVersionAfter: transition.worldVersionAfter,
+      simTime: command.simTime,
+      command,
+      transition,
+      settlementCurrency: tenant.currency,
+      legs: [
+        {
+          legId: C.financialPostingLegId('CREDIT_TEST_ONLY_TRANSFER_' + suffix),
+          account: landlord,
+          direction: 'CREDIT',
+          amount,
+          counterpartyAccountId: tenant.accountId,
+        },
+        {
+          legId: C.financialPostingLegId('DEBIT_TEST_ONLY_TRANSFER_' + suffix),
+          account: tenant,
+          direction: 'DEBIT',
+          amount,
+          counterpartyAccountId: landlord.accountId,
+        },
+      ],
+    },
+    sha,
+  );
+  const financial = C.rebuildV08LedgersFromLineage({
+    seed,
+    sha256Hex: sha,
+    transitions: [...originals, { command, transition, posting }].map((x) => ({
+      command: x.command,
+      transition: x.transition,
+      inventoryPostings: [],
+      financialPostingBatches: x.posting ? [x.posting] : [],
+    })),
+  }).financial;
+  const state = C.synchronizeBeneficialHousingRentState(
+    { receipt: s.receipt, state: s.state, financial },
+    sha,
+  );
+  return {
+    scope: after(s, { state, financial }),
+    command,
+    transition,
+    posting,
+  };
+}
+describe('V2 contractual rent accrual and actual cash collection', () => {
+  it('posts only real money and keeps the oldest debt after expiry without extending rights', () => {
+    const f = fixture('20'),
+      s = atStart(f);
+    expect(proposal(s, '10')).toBeNull();
+    const quote = proposal(s, '11')!;
+    const tenant = s.receipt.subaccounts.find(
+      (a) => a.groupId === f.lease.tenantGroupId,
+    )!;
+    const cash = tenant.openingAmount;
+    const unpaid = C.Money.from('40', 'AAA')
+      .subtract(C.Money.from(cash, 'AAA'))
+      .amount.toFixed();
+    expect(quote.eventPayload.charge).toMatchObject({
+      leaseId: f.lease.leaseId,
+      principal: '40',
+      periodIndex: '0',
+      dueSimTime: '11',
+    });
+    expect(quote.eventPayload.payment?.amount).toBe(cash);
+    expect(quote.eventPayload.outstanding).toBe(unpaid);
+    const first = collect(s, '11');
+    expect(first.result.state.paid).toHaveLength(0);
+    expect(first.result.entry.payment?.amount).toBe(cash);
+    expect(first.result.posting!.legs).toHaveLength(2);
+    expect(statement(first.scope, '11')[0]).toMatchObject({
+      totalDue: '40',
+      totalPaid: cash,
+      outstanding: unpaid,
+      closedPeriods: '0',
+      recordedPeriods: '1',
+    });
+    expect(proposal(first.scope, '11')).toBeNull();
+    const future = statement(first.scope, '600')[0]!;
+    expect(future).toMatchObject({
+      contractState: 'EXPIRED',
+      totalDue: '120',
+      totalPaid: cash,
+      oldestDueSimTime: '11',
+    });
+    expect(statement(first.scope, '31')).toEqual(statement(first.scope, '600'));
+    expect(s.receipt.leases).toHaveLength(1);
+    const retry = C.settleBeneficialRentCollection(
+      { ...first.scope, command: first.command, transition: first.transition },
+      sha,
+    );
+    expect(retry.outcome).toBe('EXACT_DUPLICATE');
+    expect(retry.posting).toBeNull();
+    expect(retry.financial).toBe(first.scope.financialBefore);
+    expect(() =>
+      C.prepareBeneficialHousingRent(
+        {
+          ...first.scope,
+          simTime: C.SimTime.fromTicks('21'),
+          leaseId: f.lease.leaseId,
+          periodIndex: '0',
+        },
+        sha,
+      ),
+    ).toThrow('collection protocol');
+    expect(() => proposal(first.scope, '10')).toThrow('REGRESSED');
+  });
+  it('stores an event without a payment for zero cash, rejects skipped journal history, and rebuilds both projections', () => {
+    const f = fixture('20'),
+      s = atStart(f);
+    const a = collect(s, '11'),
+      b = collect(a.scope, '21');
+    expect(b.result.posting).toBeNull();
+    expect(b.result.entry).toMatchObject({
+      periodIndex: '1',
+      payment: null,
+      charge: { principal: '40', dueSimTime: '21' },
+      outstanding: '40',
+    });
+    expect(b.scope.financialBefore.positions).toBe(
+      a.scope.financialBefore.positions,
+    );
+    expect(b.scope.financialBefore.appliedBatches).toBe(
+      a.scope.financialBefore.appliedBatches,
+    );
+    expect(b.scope.state.paid).toHaveLength(0);
+    expect(proposal(b.scope, '21')).toBeNull();
+    expect(() =>
+      C.synchronizeBeneficialHousingRentState(
+        {
+          state: a.scope.state,
+          receipt: f.rights,
+          financial: b.scope.financialBefore,
+        },
+        sha,
+      ),
+    ).toThrow('domain replay');
+    expect(() =>
+      C.synchronizeBeneficialHousingRentState(
+        {
+          state: s.state,
+          receipt: f.rights,
+          financial: a.scope.financialBefore,
+        },
+        sha,
+      ),
+    ).toThrow('domain replay');
+    const rebuilt = C.replayBeneficialHousingRent(
+      { seed: f.childSeed, receipt: f.rights, steps: [a.step, b.step] },
+      sha,
+    );
+    expect(rebuilt.state).toEqual(b.scope.state);
+    expect(statement(after(s, rebuilt), '21')).toEqual(
+      statement(b.scope, '21'),
+    );
+    expect(() =>
+      C.synchronizeBeneficialHousingRentState(
+        {
+          state: a.scope.state,
+          receipt: f.rights,
+          financial: rebuilt.financial,
+        },
+        sha,
+      ),
+    ).toThrow('domain replay');
+    expect(() =>
+      C.replayBeneficialHousingRent(
+        {
+          seed: f.childSeed,
+          receipt: f.rights,
+          steps: [a.step, { ...b.step, posting: a.result.posting }],
+        },
+        sha,
+      ),
+    ).toThrow('historical rent posting differs');
+    expect(() =>
+      C.replayBeneficialHousingRent(
+        {
+          seed: f.childSeed,
+          receipt: f.rights,
+          steps: [{ ...a.step, posting: null }],
+        },
+        sha,
+      ),
+    ).toThrow('historical rent posting differs');
+    const retry = C.settleBeneficialRentCollection(
+      { ...b.scope, command: b.command, transition: b.transition },
+      sha,
+    );
+    expect(retry.outcome).toBe('EXACT_DUPLICATE');
+    expect(retry.entry.payment).toBeNull();
+  });
+  it('uses later actual funds against the oldest period first and never posts the charge twice', () => {
+    const f = fixture('20'),
+      s = atStart(f),
+      a = collect(s, '11'),
+      b = collect(a.scope, '21');
+    const paymentOne = postedTransfer(b.scope, '41', '1', f.childSeed, [
+      a.step,
+      b.step,
+    ]);
+    expect(() =>
+      C.synchronizeBeneficialHousingRentState(
+        {
+          state: a.scope.state,
+          receipt: f.rights,
+          financial: paymentOne.scope.financialBefore,
+        },
+        sha,
+      ),
+    ).toThrow('domain replay');
+    const c = collect(paymentOne.scope, '41');
+    expect(c.result.entry).toMatchObject({
+      obligationId: a.result.entry.obligationId,
+      periodIndex: '0',
+      charge: null,
+      payment: { amount: '1' },
+    });
+    expect(c.scope.state.paid).toHaveLength(0);
+    const paymentTwo = postedTransfer(c.scope, '41', '10', f.childSeed, [
+      a.step,
+      b.step,
+      paymentOne,
+      c.step,
+    ]);
+    const d = collect(paymentTwo.scope, '41');
+    expect(d.result.entry).toMatchObject({
+      obligationId: a.result.entry.obligationId,
+      periodIndex: '0',
+      charge: null,
+      payment: { amount: c.result.entry.outstanding },
+      outstanding: '0',
+    });
+    expect(d.scope.state.paid).toHaveLength(1);
+    expect(statement(d.scope, '41')[0]).toMatchObject({
+      totalDue: '120',
+      totalPaid: '40',
+      outstanding: '80',
+      oldestDueSimTime: '21',
+      recordedPeriods: '2',
+    });
+    const e = collect(d.scope, '41');
+    expect(e.result.entry).toMatchObject({
+      obligationId: b.result.entry.obligationId,
+      periodIndex: '1',
+      charge: null,
+    });
+    expect(e.result.entry.payment!.amount).toBe(
+      C.Money.from('10', 'AAA')
+        .subtract(C.Money.from(c.result.entry.outstanding, 'AAA'))
+        .amount.toFixed(),
+    );
+    const periods = collect(e.scope, '41');
+    expect(periods.result.entry).toMatchObject({
+      periodIndex: '2',
+      charge: { dueSimTime: '31' },
+      payment: null,
+    });
+    expect(proposal(periods.scope, '600')).toBeNull();
+    const joint = C.rebuildV08LedgersFromLineage({
+      seed: f.childSeed,
+      sha256Hex: sha,
+      transitions: [
+        a.step,
+        b.step,
+        paymentOne,
+        c.step,
+        paymentTwo,
+        d.step,
+        e.step,
+        periods.step,
+      ].map(({ command, transition, posting }) => ({
+        command,
+        transition,
+        inventoryPostings: [],
+        financialPostingBatches: posting ? [posting] : [],
+      })),
+    });
+    expect(joint.financial).toEqual(periods.scope.financialBefore);
+    expect(
+      C.aggregateBeneficialHousingLiquidClaim(joint.financial, f.rights)
+        .availableAmount,
+    ).toBe('100.000003');
+    expect(
+      statement({ ...periods.scope, financialBefore: joint.financial }, '600'),
+    ).toEqual(statement(periods.scope, '600'));
+  });
+  it('caps the day-360 true-up and accepts only separately evidenced subsequent lease terms', () => {
+    const split = (lease: C.BeneficialHousingLease) => [
+      {
+        ...lease,
+        endTick: '360',
+        periodTicks: '1',
+        rentPerHouseholdPerPeriod: '0.1',
+      },
+      {
+        ...lease,
+        leaseId: 'LEASE_DAY_360',
+        startTick: '360',
+        endTick: '361',
+        periodTicks: '1',
+        rentPerHouseholdPerPeriod: '0.100002',
+      },
+    ];
+    const original = fixture('0.1', split),
+      s = atStart(original);
+    const sum = (t: string) =>
+      statement(s, t)
+        .reduce(
+          (a, l) => a.add(C.Money.from(l.totalDue, 'AAA')),
+          C.Money.from('0', 'AAA'),
+        )
+        .amount.toFixed();
+    expect(sum('360')).toBe('71.8');
+    expect(sum('361')).toBe('72.000004');
+    expect(sum('601')).toBe('72.000004');
+    expect(
+      statement(s, '601').every((l) => l.contractState === 'EXPIRED'),
+    ).toBe(true);
+    const renewed = fixture('0.1', (l) => [
+      ...split(l),
+      {
+        ...l,
+        leaseId: 'LEASE_SEPARATELY_SIGNED',
+        genesisRightsRef: 'SEPARATE_CONTRACT',
+        startTick: '361',
+        endTick: '601',
+        periodTicks: '1',
+        rentPerHouseholdPerPeriod: '0.2',
+      },
+    ]);
+    const r = atStart(renewed);
+    expect(statement(r, '361')[2]).toMatchObject({
+      maturedPeriods: '0',
+      contractState: 'ACTIVE',
+    });
+    expect(statement(r, '362')[2]).toMatchObject({
+      maturedPeriods: '1',
+      totalDue: '0.4',
+    });
+    expect(statement(r, '601')[2]).toMatchObject({
+      maturedPeriods: '240',
+      totalDue: '96',
+    });
+    expect(proposal(r, '601')!.commandPayload.leaseId).toBe(
+      renewed.lease.leaseId,
+    );
+    expect(() =>
+      C.prepareBeneficialRentCollection(
+        {
+          ...r,
+          tenantGroupId: 'GROUP_01_PUBLIC_RENTER',
+          simTime: C.SimTime.fromTicks('601'),
+        },
+        sha,
+      ),
+    ).toThrow('private tenant');
+  });
+  it('binds the worker proposal to the exact original and preserves legacy full-payment intent', () => {
+    const f = fixture('20'),
+      s = atStart(f),
+      { input } = f;
+    const at = (tick: string) => ({
+      ...input,
+      registered: { ...input.registered, simTime: tick },
+      sqlOriginal: { ...input.sqlOriginal, observedSimTime: tick },
+    });
+    const late = prepareContinuousRentCollection(at('600'))!;
+    expect(late).toMatchObject({
+      commandType: C.BENEFICIAL_RENT_COLLECTION_COMMAND,
+      periodIndex: '0',
+      dueSimTime: '11',
+      observedSimTime: '600',
+      eventPayload: { charge: { principal: '40' } },
+    });
+    expect(() =>
+      prepareContinuousRentCollection({
+        ...at('600'),
+        sqlOriginal: input.sqlOriginal,
+      }),
+    ).toThrow('MISMATCH');
+    expect(() =>
+      prepareContinuousRentCollection({ ...input, state: { ...input.state } }),
+    ).toThrow('genuine');
+    expect(() =>
+      prepareContinuousRentCollection({
+        ...input,
+        sourceRow: { ...input.sourceRow, world_version: '2' },
+      }),
+    ).toThrow('SCOPE');
+    expect(() => prepareContinuousRentGenesisObligation(at('600'))).toThrow(
+      'EXPIRED',
+    );
+    const a = collect(s, '11'),
+      b = at('21');
+    const next = prepareContinuousRentCollection({
+      ...b,
+      financial: a.result.financial,
+      state: a.result.state,
+      sourceRow: { ...b.sourceRow, world_version: '1', event_sequence: '1' },
+      sqlOriginal: {
+        ...b.sqlOriginal,
+        head: { worldVersion: '1', eventSequence: '1' },
+      },
+    });
+    expect(next).toMatchObject({
+      oldestUnpaidPeriodIndex: '0',
+      oldestUnpaidDueSimTime: '11',
+      periodIndex: '1',
+      dueSimTime: '21',
+      amount: '0',
+      eventPayload: { payment: null },
+    });
+  });
+  it('never acknowledges a fully paid V2 command as a V1 duplicate', () => {
+    const f = fixture(),
+      current = collect(atStart(f), '11');
+    expect(current.scope.state.paid).toHaveLength(1);
+    expect(() =>
+      C.settleBeneficialHousingRent(
+        {
+          ...current.scope,
+          command: current.command,
+          transition: current.transition,
+          leaseId: f.lease.leaseId,
+          periodIndex: '0',
+        },
+        sha,
+      ),
+    ).toThrow('genuine rent');
+  });
+  it('checks the V2 journal even on a genuine V1 duplicate with identical ledger batches', () => {
+    const f = fixture('16'),
+      initial = atStart(f),
+      period = { leaseId: f.lease.leaseId, periodIndex: '0' },
+      first = C.prepareBeneficialHousingRent(
+        { ...initial, ...period, simTime: C.SimTime.fromTicks('11') },
+        sha,
+      ),
+      original = {
+        ...period,
+        ...makeStep(initial, '11', {
+          type: C.BENEFICIAL_HOUSING_RENT_COMMAND,
+          event: C.BENEFICIAL_HOUSING_RENT_EVENT,
+          idempotencyKey: first.idempotencyKey,
+          payload: first.commandPayload,
+          eventPayload: first.eventPayload,
+        }),
+      },
+      v1 = C.settleBeneficialHousingRent({ ...initial, ...original }, sha),
+      partiallyPaid = collect(after(initial, v1), '21'),
+      a = collect(partiallyPaid.scope, '31'),
+      b = collect(partiallyPaid.scope, '32');
+    expect(a.result.posting).toBeNull();
+    expect(b.result.posting).toBeNull();
+    expect(a.scope.state.worldVersion).toBe(b.scope.state.worldVersion);
+    expect(a.result.financial.appliedBatches).toBe(
+      b.result.financial.appliedBatches,
+    );
+    expect(a.scope.state.rentJournal).not.toEqual(b.scope.state.rentJournal);
+    expect(
+      C.settleBeneficialHousingRent({ ...a.scope, ...original }, sha),
+    ).toMatchObject({
+      outcome: 'EXACT_DUPLICATE',
+      posting: null,
+      paidReceipt: v1.paidReceipt,
+    });
+    expect(() =>
+      C.settleBeneficialHousingRent(
+        { ...a.scope, ...original, financialBefore: b.result.financial },
+        sha,
+      ),
+    ).toThrow('domain replay');
+  });
+  it('rejects a changed amount, fabricated cash, foreign rights and a duplicate at a different head', () => {
+    const f = fixture('20'),
+      s = atStart(f),
+      q = proposal(s, '11')!;
+    expect(() =>
+      collect(s, '11', {
+        ...q,
+        commandPayload: { ...q.commandPayload, amount: '40' },
+      }),
+    ).toThrow('collection command differs');
+    expect(() =>
+      collect(s, '11', {
+        ...q,
+        eventPayload: { ...q.eventPayload, outstanding: '0' },
+      }),
+    ).toThrow('collection event differs');
+    const a = collect(s, '11'),
+      z = proposal(a.scope, '21')!;
+    expect(() =>
+      collect(a.scope, '21', {
+        ...z,
+        eventPayload: { ...z.eventPayload, payment: q.eventPayload.payment },
+      }),
+    ).toThrow('collection event differs');
+    expect(() => collect(a.scope, '21', q)).toThrow('oldest actionable');
+    expect(() =>
+      proposal({ ...s, receipt: fixture('21').rights }, '11'),
+    ).toThrow();
+    expect(() =>
+      statement({ ...a.scope, financialBefore: s.financialBefore }, '21'),
+    ).toThrow('current rent head');
   });
 });
