@@ -323,9 +323,7 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
     });
     await f.runtime.consumer.stop();
   });
-  it('binds six distinct teammates to their own seats and settles one Captain decision exactly once', async () => {
-    // Six independently signed TEST_ONLY identities share one team. PGlite has
-    // one session, so these are sequential requests at the same World version.
+  it('overlaps requests from six distinct teammates and settles one Captain decision exactly once', async () => {
     const f = await positiveFixture();
     const { worldId, countryId, commandId, idempotencyKey } = f.request;
     const team = (
@@ -379,15 +377,31 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
     ).toEqual([{ team_id: 'TEAM_TEST_ONLY', members: 6 }]);
 
     const seats = createAuthenticatedCurrentSeatService(readConfig(f.config));
+    // The service verifies each JWT before its first binding read. Hold all
+    // six requests there, then lend PGlite's single session to one request
+    // at a time. This exercises overlapping requests, not six SQL connections.
+    const waiting: Array<() => void> = [];
+    const barrier = Promise.withResolvers<void>();
+    let collecting = true;
     const commands = createAuthenticatedOfficeCommandService({
       ...f.config,
+      readPool: {
+        async connect() {
+          if (collecting)
+            await new Promise<void>((resume) => {
+              waiting.push(resume);
+              if (waiting.length === team.length) barrier.resolve();
+            });
+          return f.config.readPool.connect();
+        },
+      },
       runtime: f.runtime,
       resolveActorId: async (subject) => actors.get(subject) ?? null,
     });
     const submit = (subject: string, request = f.request) =>
       commands.handle({
         authorization: 'Bearer ' + f.token(subject),
-        request: f.envelope(request),
+        request: { ...f.envelope(request), requestId: randomUUID() },
       });
     const receipt = (subject: string) =>
       readAuthenticatedPostgresFinalCommandReceipt({
@@ -422,13 +436,30 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
             ],
           },
         });
+      }
+      const batch = team.map(async ({ subject, officeId }) => {
+        try {
+          return { officeId, response: await submit(subject) };
+        } finally {
+          // An early rejection must fail the overlap count, not hang the test.
+          if (collecting) barrier.resolve();
+          else waiting.shift()?.();
+        }
+      });
+      await barrier.promise;
+      const overlapping = waiting.length;
+      collecting = false;
+      waiting.shift()?.();
+      const responses = await Promise.all(batch);
+      expect(overlapping).toBe(6);
+      for (const { officeId, response } of responses) {
         if (officeId === 'CAPTAIN') {
-          expect(await submit(subject)).toMatchObject({
+          expect(response).toMatchObject({
             httpStatus: 202,
             body: { ok: true, state: { status: 'QUEUED', source: 'NEW' } },
           });
         } else {
-          expect(await submit(subject)).toMatchObject({
+          expect(response).toMatchObject({
             httpStatus: 403,
             body: {
               ok: false,
