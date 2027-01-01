@@ -4,6 +4,11 @@
  * These facts must come from the held source reader. This calculation cannot
  * admit a source, authorize a policy, spend, issue a receipt or close a day.
  */
+import {
+  checkPublicServiceCarry,
+  reviewPublicServiceAppropriation,
+  type PriorPublicServiceReview,
+} from './daily-public-services-evidence.js';
 import { readPublicServiceTreasury } from '../commands/finance-budget-native.js';
 import {
   readFinanceSocialReplayContinuation,
@@ -175,6 +180,8 @@ export function prepareDailyPublicServicesPhase(input: {
   /** Current unpaid balances of earlier commitments, even if policy expired.
    * Neither the original gross obligation nor a payment plan proves a balance. */
   readonly outstanding: Original<UnpaidWelfare>;
+  /** Optional consistency evidence only, not proof of prior publication. */
+  readonly previous?: Original<PriorPublicServiceReview>;
 }) {
   const frontier = deriveDailySettlementFrontier(input.frontier);
   const day = BigInt(frontier.boundaryIndex);
@@ -226,6 +233,7 @@ export function prepareDailyPublicServicesPhase(input: {
       input.supply,
       input.delivery,
       input.outstanding,
+      ...(input.previous ? [input.previous] : []),
     ].map((f) => {
       const binding = foundationFactBinding<unknown>(
         input.trace,
@@ -292,8 +300,52 @@ export function prepareDailyPublicServicesPhase(input: {
       currency,
     );
   }
-  const unpaid: UnpaidWelfare[] = [];
-  function retain(c: UnpaidWelfare) {
+  // No current mixed reducer publishes a phase-8 close, authenticates
+  // welfare-purpose payments, or consumes the funding entitlement. Even a
+  // perfect consistency check below cannot manufacture those authorities.
+  const reasons = new Set<string>([
+    'PRIOR_CLOSED_DAY_PUBLICATION_REQUIRED',
+    'WELFARE_PAYMENT_HISTORY_REQUIRED',
+    'SERVICE_ENTITLEMENT_PUBLICATION_REQUIRED',
+  ]);
+  const prior = input.previous?.payload.rows[0];
+  if (input.previous && (input.previous.payload.rows.length !== 1 || !prior))
+    invalid('ONE_PRIOR_CLOSE_REQUIRED');
+  if (prior) {
+    if (
+      count(prior.boundaryIndex) !== dayIndex ||
+      prior.closedHeadFactSha256 !== scope.closedHeadFactSha256 ||
+      count(prior.worldVersion) > count(scope.worldVersion) ||
+      count(prior.eventSequence) > count(scope.eventSequence) ||
+      count(prior.worldVersion) > count(prior.eventSequence)
+    )
+      invalid('PRIOR_CLOSE_SCOPE_REQUIRED');
+    const waiting = new Map(prior.waiting.map((d) => [d.serviceId, d.waiting]));
+    if (
+      waiting.size !== prior.waiting.length ||
+      waiting.size !== demands.size ||
+      [...demands.values()].some(
+        (d) => d.previousWaiting !== waiting.get(d.serviceId),
+      )
+    )
+      invalid('WAITING_CARRY_MISMATCH');
+    for (const value of [...prior.receiptRefs, ...prior.materialAllocationRefs])
+      unique(used, value);
+    if (
+      prior.worldVersion === scope.worldVersion ||
+      prior.eventSequence === scope.eventSequence
+    )
+      reasons.add('UNCHANGED_ECONOMIC_HEAD');
+    checkPublicServiceCarry({
+      continuation: input.continuation,
+      treasury,
+      countryId: country,
+      previous: prior,
+      outstanding: input.outstanding.payload.rows,
+      currency,
+    });
+  } else reasons.add('PRIOR_CARRY_ORIGINAL_REQUIRED');
+  function validateClaim(c: UnpaidWelfare) {
     unique(claims, c.claimRef);
     unique(requests, c.paymentRequestRef);
     if (
@@ -303,24 +355,33 @@ export function prepareDailyPublicServicesPhase(input: {
       count(c.committedSimDay) > count(c.dueSimDay)
     )
       invalid('UNPAID_WELFARE_ORIGINAL_REQUIRED');
-    unpaid.push(
-      Object.freeze({
-        claimRef: c.claimRef,
-        paymentRequestRef: c.paymentRequestRef,
-        state: c.state,
-        amount: Object.freeze(money(c.amount, true).toCanonicalValue()),
-        serviceId: c.serviceId,
-        committedSimDay: c.committedSimDay,
-        dueSimDay: c.dueSimDay,
-      }),
-    );
+    money(c.amount, true);
   }
   for (const c of input.outstanding.payload.rows) {
     if (count(c.committedSimDay) >= day) invalid('PRIOR_CLAIM_REQUIRED');
-    retain(c);
+    validateClaim(c);
+  }
+  // Previously settled claims cannot be recreated as new commitments.
+  for (const { claim } of prior?.obligations ?? []) {
+    claims.add(claim.claimRef);
+    requests.add(claim.paymentRequestRef);
   }
   let available = treasury.available;
-  const rows = [...policies.keys()].sort().map((serviceId) => {
+  const reviewLine = reviewPublicServiceAppropriation(
+    input.continuation,
+    country,
+    treasury,
+  );
+  const funding = (lineRef: string, amount: Money) => {
+    const reason = reviewLine(lineRef, amount);
+    reasons.add('APPROPRIATION_CONSUMPTION_REQUIRED');
+    reasons.add(reason);
+    // An existing envelope is already held in the TGA. Do not double
+    // subtract it, nor treat an unmatched free balance as an appropriation.
+    if (reason === 'SOCIAL_APPROPRIATION_ORIGINAL_REQUIRED')
+      available = available.subtract(amount);
+  };
+  for (const serviceId of [...policies.keys()].sort()) {
     const p = policies.get(serviceId)!;
     const demand = matches(p, demands.get(serviceId)),
       supply = matches(p, supplies.get(serviceId)),
@@ -341,6 +402,19 @@ export function prepareDailyPublicServicesPhase(input: {
     const total = count(demand.previousWaiting) + count(demand.newDemand);
     const completed = count(delivery.completed);
     unique(used, delivery.receiptRef);
+    if (completed > 0n) {
+      reasons.add('VERIFIED_SERVICE_RECEIPT_REQUIRED');
+      if (p.kind === 'SCHOOL' || p.kind === 'MEDICAL') {
+        // Stock on hand is only a capacity bound. It cannot prove delivery
+        // and cannot be consumed twice by repeating a receipt on a new day.
+        if (
+          !inventoryState.appliedPostings.some(
+            (r) => r.socialService?.serviceEventId === delivery.receiptRef,
+          )
+        )
+          reasons.add('INVENTORY_CONSUMPTION_ORIGINAL_REQUIRED');
+      }
+    }
     const a = supply.allocation;
     if (!active && a !== null) invalid('INACTIVE_POLICY');
     if (a !== null && (typeof a !== 'object' || Array.isArray(a)))
@@ -378,7 +452,7 @@ export function prepareDailyPublicServicesPhase(input: {
       )
         invalid('FUNDING_ORIGINAL_REQUIRED');
       const budget = money(a.operatingBudget);
-      available = available.subtract(budget);
+      funding(a.fundingRef, budget);
       if (
         cost(p.operatingCostPerUnit, completed).amount.greaterThan(
           budget.amount,
@@ -449,7 +523,10 @@ export function prepareDailyPublicServicesPhase(input: {
         unique(used, a.benefitFunding.fundingRef);
         if (!p.benefit || p.benefit.fundingRef !== a.benefitFunding.fundingRef)
           invalid('WELFARE_FUNDING_REQUIRED');
-        available = available.subtract(money(a.benefitFunding.amount, true));
+        funding(
+          a.benefitFunding.fundingRef,
+          money(a.benefitFunding.amount, true),
+        );
       }
       if (available.amount.isNegative())
         invalid('UNENCUMBERED_TREASURY_EXCEEDED');
@@ -481,29 +558,17 @@ export function prepareDailyPublicServicesPhase(input: {
         )
       )
         invalid('WELFARE_COMMITMENT_EXCEEDED');
-      retain(c);
+      validateClaim(c);
     }
-    return Object.freeze({
-      serviceId,
-      kind: p.kind,
-      unit,
-      policyRef: p.policyRef,
-      active,
-      completed: delivery.completed,
-      waiting: (total - completed).toString(),
-      receiptRef: delivery.receiptRef,
-    });
-  });
-  unpaid.sort((a, b) =>
-    a.claimRef < b.claimRef ? -1 : a.claimRef > b.claimRef ? 1 : 0,
-  );
+  }
+  // Missing publication evidence is a HOLD, not a zero balance or service.
+  // Never expose caller-composed rows, arrears, beneficiaries or receipts as
+  // phase results. Phase 6 SOCIAL_MATCH has its own, separate evidence.
   return Object.freeze({
-    status: 'PREPARATION_ONLY' as const,
+    status: 'HOLD' as const,
+    reasons: Object.freeze([...reasons].sort()),
     frontier,
     scope,
-    originals,
-    rows: Object.freeze(rows),
-    unpaid: Object.freeze(unpaid),
-    arrears: Object.freeze(unpaid.filter((c) => count(c.dueSimDay) <= day)),
+    checkedSourceCount: originals.length,
   });
 }

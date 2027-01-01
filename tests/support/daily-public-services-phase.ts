@@ -17,6 +17,10 @@ import {
   retireFinanceSocialReplayContinuation,
 } from '../../packages/core/src/commands/finance-social-replay-continuation.js';
 import { createPostwarDayOneFxQuoteData } from '../../packages/core/src/finance/postwar-day-one-treasury-fx.js';
+import {
+  reviewPublicServiceAppropriation,
+  type PriorPublicServiceReview,
+} from '../../packages/core/src/time/daily-public-services-evidence.js';
 import { readPublicServiceTreasury } from '../../packages/core/src/commands/finance-budget-native.js';
 import { createFinanceSocialContinuationFixture } from './finance-social-continuation-fixture.js';
 import {
@@ -330,31 +334,141 @@ function fixture(day = 2) {
   };
 }
 describe('daily public services from day two on genuine mixed replay', () => {
-  it('reports only measured service, carries waiting demand and separates welfare obligations from payments', () => {
+  function prior(
+    f: ReturnType<typeof fixture>,
+    change: Partial<PriorPublicServiceReview> = {},
+  ) {
+    const review: PriorPublicServiceReview = {
+      boundaryIndex: String(BigInt(f.scope.boundaryIndex) - 1n),
+      worldVersion: '0',
+      eventSequence: '0',
+      closedHeadFactSha256: f.scope.closedHeadFactSha256,
+      waiting: f.demand.map((d) => ({
+        serviceId: d.serviceId,
+        waiting: d.previousWaiting,
+      })),
+      receiptRefs: [],
+      materialAllocationRefs: [],
+      obligations: [
+        { claim: f.previous, payeeAccountId: 'TEST_ONLY_HOUSEHOLD' },
+      ],
+      payments: [],
+      ...change,
+    };
+    return f.fact('PRIOR_CLOSE', [review]);
+  }
+  function held(value: ReturnType<typeof prepare>) {
+    expect(value.status).toBe('HOLD');
+    for (const key of [
+      'rows',
+      'completed',
+      'unpaid',
+      'arrears',
+      'paid',
+      'beneficiaries',
+      'receipt',
+    ])
+      expect(value).not.toHaveProperty(key);
+    expect(value.reasons).toContain('PRIOR_CLOSED_DAY_PUBLICATION_REQUIRED');
+    expect(value.reasons).toContain('WELFARE_PAYMENT_HISTORY_REQUIRED');
+    expect(value.reasons).toContain('SERVICE_ENTITLEMENT_PUBLICATION_REQUIRED');
+  }
+  it('holds even internally consistent service and transfer claims until the responsible owners publish them', () => {
     const f = fixture(),
       input = f.input(),
       value = prepare(input);
-    expect(value.status).toBe('PREPARATION_ONLY');
-    expect(value.rows).toHaveLength(5);
-    expect(
-      value.rows.every(
-        (r) => r.active && r.completed === '2' && r.waiting === '4',
-      ),
-    ).toBe(true);
-    expect(value.unpaid.map((c) => c.amount)).toEqual([
-      money('1.235'),
-      money('2.25'),
-    ]);
-    expect(value.arrears.map((c) => c.claimRef)).toEqual(['TODAY']);
-    expect(prepare(fixture(30).input()).arrears.map((c) => c.claimRef)).toEqual(
-      ['CARRY', 'TODAY'],
-    );
+    held(value);
+    held(prepare(fixture(30).input()));
+    expect(value.checkedSourceCount).toBe(5);
+    expect(value.reasons).toContain('PRIOR_CARRY_ORIGINAL_REQUIRED');
     expect(prepare(input)).toEqual(value);
     expect(f.view.result.financialState!.appliedBatches).toEqual([]);
     expect(f.view.result.inventoryState!.appliedPostings).toEqual([]);
-    expect(Object.isFrozen(value.rows[0])).toBe(true);
-    expect(value.rows[0]).not.toHaveProperty('paid');
-    expect(value.rows[0]).not.toHaveProperty('beneficiaries');
+    expect(Object.isFrozen(value.reasons)).toBe(true);
+  });
+  it('cannot invent a programme appropriation by matching policy and supply labels at H0', () => {
+    const f = fixture(),
+      fundingRef = 'NONEXISTENT_APPROPRIATION';
+    f.policies[0] = { ...f.policies[0]!, fundingRef };
+    f.supply[0] = {
+      ...f.supply[0]!,
+      allocation: { ...f.supply[0]!.allocation!, fundingRef },
+    };
+    const value = prepare(f.input());
+    held(value);
+    expect(value.reasons).toContain('SOCIAL_APPROPRIATION_ORIGINAL_REQUIRED');
+    expect(f.view.result.budgetState.envelopes).toEqual([]);
+  });
+  it('does not erase a prior claim, invent a larger one or use an unposted payment', () => {
+    const f = fixture(30),
+      account = prior(f);
+    for (const rows of [[], [{ ...f.previous, amount: money('999999999') }]]) {
+      const input = {
+        ...f.input(),
+        outstanding: f.fact('REVIEW_BALANCE', rows),
+      };
+      held(prepare(input));
+      expect(() => prepare({ ...input, previous: account })).toThrow(
+        'WELFARE_CARRY_MISMATCH',
+      );
+    }
+    const payment = {
+      claimRef: f.previous.claimRef,
+      paymentRequestRef: f.previous.paymentRequestRef,
+      amount: f.previous.amount,
+      commandId: 'PAY_TEST_ONLY',
+      batchId: 'MISSING',
+      batchFingerprint: 'sha256:' + sha('MISSING'),
+    };
+    expect(() =>
+      prepare({
+        ...f.input(),
+        previous: prior(f, { payments: [payment] }),
+        outstanding: f.fact('UNPAID', []),
+      }),
+    ).toThrow('WELFARE_PAYMENT_ORIGINAL_REQUIRED');
+    const fake = { ...f.previous, amount: money('999999999') };
+    held(
+      prepare({
+        ...f.input(),
+        previous: prior(f, {
+          obligations: [{ claim: fake, payeeAccountId: 'TEST_ONLY_HOUSEHOLD' }],
+        }),
+        outstanding: f.fact('MATCHING_FAKE', [fake]),
+      }),
+    );
+  });
+  it('cannot replay the same day-two receipts, material allocations or funding at the day-three boundary', () => {
+    const a = fixture(),
+      b = fixture(3);
+    held(prepare(a.input()));
+    held(prepare(b.input()));
+    expect(a.view.head).toEqual(b.view.head);
+    expect(a.delivery.map((d) => d.receiptRef)).toEqual(
+      b.delivery.map((d) => d.receiptRef),
+    );
+    for (const change of [
+      { receiptRefs: a.delivery.map((d) => d.receiptRef) },
+      { materialAllocationRefs: [a.supply[0]!.allocation!.inputsRef] },
+    ])
+      expect(() =>
+        prepare({ ...b.input(), previous: prior(b, change) }),
+      ).toThrow('DUPLICATE_REFERENCE');
+    const value = prepare({ ...b.input(), previous: prior(b) });
+    held(value);
+    expect(value.reasons).toContain('UNCHANGED_ECONOMIC_HEAD');
+    expect(value.reasons).toContain('APPROPRIATION_CONSUMPTION_REQUIRED');
+    expect(value.reasons).toContain('INVENTORY_CONSUMPTION_ORIGINAL_REQUIRED');
+    expect(value.reasons).toContain('SOCIAL_APPROPRIATION_ORIGINAL_REQUIRED');
+    expect(() =>
+      prepare({ ...b.input(), previous: prior(b, { waiting: [] }) }),
+    ).toThrow('WAITING_CARRY_MISMATCH');
+    expect(() =>
+      prepare({
+        ...b.input(),
+        previous: prior(b, { closedHeadFactSha256: sha('OTHER') }),
+      }),
+    ).toThrow('PRIOR_CLOSE_SCOPE');
   });
   it('does not silently extend a first-day grant or erase old claims when a policy expires', () => {
     const f = fixture(600);
@@ -370,14 +484,14 @@ describe('daily public services from day two on genuine mixed replay', () => {
       ...f.demand[3]!,
       approvals: { registerRef: 'EXPIRED', eligible: '3', approved: '0' },
     };
-    const actual = prepare(f.input());
-    expect(actual.rows.find((r) => r.kind === 'WELFARE')).toMatchObject({
-      active: false,
-      completed: '0',
-      waiting: '6',
-    });
-    expect(actual.arrears).toEqual([f.previous]);
-    expect(actual.rows.find((r) => r.kind === 'POLICE')?.active).toBe(true);
+    held(prepare({ ...f.input(), previous: prior(f) }));
+    expect(() =>
+      prepare({
+        ...f.input(),
+        previous: prior(f),
+        outstanding: f.fact('EMPTY', []),
+      }),
+    ).toThrow('WELFARE_CARRY_MISMATCH');
   });
   it('requires the correct next day, stage, paired source, country, head and original snapshot', () => {
     expect(() => prepare(fixture(1).input())).toThrow('DAY_TWO_FRONTIER');
@@ -550,7 +664,7 @@ describe('daily public services from day two on genuine mixed replay', () => {
     f.policies[3] = { ...p, benefit: { ...p.benefit!, approvalRef: '' } };
     expect(() => prepare(f.input())).toThrow('REFERENCE_REQUIRED');
     f.policies[3] = p;
-    expect(prepare(f.input()).unpaid).toEqual([f.previous]);
+    held(prepare({ ...f.input(), previous: prior(f) }));
   });
   it('deducts existing holds and the same budget envelope once across replayed pages', async () => {
     const f = fixture(),
@@ -564,7 +678,7 @@ describe('daily public services from day two on genuine mixed replay', () => {
       ...s,
       allocation: { ...s.allocation!, operatingBudget: money('789.75') },
     };
-    expect(prepare(f.input()).rows).toHaveLength(5);
+    held(prepare(f.input()));
     const fx = createFinanceSocialContinuationFixture();
     let cursor = fx.start({ worldVersion: '2', eventSequence: '4' });
     const envelope = await fx.budget(cursor, 'ENV');
@@ -581,6 +695,18 @@ describe('daily public services from day two on genuine mixed replay', () => {
         country,
       ).available.toCanonicalValue(),
     ).toEqual(money('799'));
+    const treasury = readPublicServiceTreasury(view.lastPage.evidence, country);
+    const reviewLine = reviewPublicServiceAppropriation(
+      cursor,
+      country,
+      treasury,
+    );
+    for (const [lineRef, amount, expected] of [
+      ['LINE_PAGE_LINE', '0.25', 'FINANCE_SELF_ADMINISTRATION_NOT_SOCIAL'],
+      ['LINE_PAGE_LINE', '0.250001', 'INSUFFICIENT_COMMITMENT_CAPACITY'],
+      ['MISSING', '0.01', 'SOCIAL_APPROPRIATION_ORIGINAL_REQUIRED'],
+    ] as const)
+      expect(reviewLine(lineRef, C.Money.from(amount, 'XAA'))).toBe(expected);
     retireFinanceSocialReplayContinuation(cursor);
   });
 });
