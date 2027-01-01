@@ -929,6 +929,66 @@ describe('V2 contractual rent accrual and actual cash collection', () => {
       eventPayload: { payment: null },
     });
   });
+  it('never acknowledges a fully paid V2 command as a V1 duplicate', () => {
+    const f = fixture(),
+      current = collect(atStart(f), '11');
+    expect(current.scope.state.paid).toHaveLength(1);
+    expect(() =>
+      C.settleBeneficialHousingRent(
+        {
+          ...current.scope,
+          command: current.command,
+          transition: current.transition,
+          leaseId: f.lease.leaseId,
+          periodIndex: '0',
+        },
+        sha,
+      ),
+    ).toThrow('genuine rent');
+  });
+  it('checks the V2 journal even on a genuine V1 duplicate with identical ledger batches', () => {
+    const f = fixture('16'),
+      initial = atStart(f),
+      period = { leaseId: f.lease.leaseId, periodIndex: '0' },
+      first = C.prepareBeneficialHousingRent(
+        { ...initial, ...period, simTime: C.SimTime.fromTicks('11') },
+        sha,
+      ),
+      original = {
+        ...period,
+        ...makeStep(initial, '11', {
+          type: C.BENEFICIAL_HOUSING_RENT_COMMAND,
+          event: C.BENEFICIAL_HOUSING_RENT_EVENT,
+          idempotencyKey: first.idempotencyKey,
+          payload: first.commandPayload,
+          eventPayload: first.eventPayload,
+        }),
+      },
+      v1 = C.settleBeneficialHousingRent({ ...initial, ...original }, sha),
+      partiallyPaid = collect(after(initial, v1), '21'),
+      a = collect(partiallyPaid.scope, '31'),
+      b = collect(partiallyPaid.scope, '32');
+    expect(a.result.posting).toBeNull();
+    expect(b.result.posting).toBeNull();
+    expect(a.scope.state.worldVersion).toBe(b.scope.state.worldVersion);
+    expect(a.result.financial.appliedBatches).toBe(
+      b.result.financial.appliedBatches,
+    );
+    expect(a.scope.state.rentJournal).not.toEqual(b.scope.state.rentJournal);
+    expect(
+      C.settleBeneficialHousingRent({ ...a.scope, ...original }, sha),
+    ).toMatchObject({
+      outcome: 'EXACT_DUPLICATE',
+      posting: null,
+      paidReceipt: v1.paidReceipt,
+    });
+    expect(() =>
+      C.settleBeneficialHousingRent(
+        { ...a.scope, ...original, financialBefore: b.result.financial },
+        sha,
+      ),
+    ).toThrow('domain replay');
+  });
   it('rejects a changed amount, fabricated cash, foreign rights and a duplicate at a different head', () => {
     const f = fixture('20'),
       s = atStart(f),

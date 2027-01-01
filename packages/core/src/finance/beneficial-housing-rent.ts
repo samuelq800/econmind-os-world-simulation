@@ -1312,10 +1312,13 @@ export function settleBeneficialHousingRent(
   if (
     !states.has(input.state) ||
     !receipts.has(input.receipt) ||
-    input.state.genesisReceiptFingerprint !== input.receipt.fingerprint
+    input.state.genesisReceiptFingerprint !== input.receipt.fingerprint ||
+    input.command.commandType !== BENEFICIAL_HOUSING_RENT_COMMAND
   )
-    invalid('genuine rent state/receipt required');
+    invalid('genuine rent state/receipt and V1 command required');
   if (previous) {
+    // Equal batches do not identify a journal after a cashless V2 charge.
+    assertJournalHead(input.financialBefore, input.receipt, input.state);
     if (
       previous.commandFingerprint !== input.command.fingerprint ||
       previous.transitionFingerprint !==
@@ -1345,7 +1348,6 @@ export function settleBeneficialHousingRent(
     sha,
   );
   if (
-    input.command.commandType !== BENEFICIAL_HOUSING_RENT_COMMAND ||
     input.command.worldId !== input.receipt.worldId ||
     input.command.countryId !== input.receipt.countryId ||
     input.command.expectedWorldVersion !== input.financialBefore.worldVersion ||
