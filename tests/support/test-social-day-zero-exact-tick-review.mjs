@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { renderSocialDayZeroExactTickReview } from '../../database/proposals/helpers/render-social-day-zero-exact-tick-review.mjs';
+import { renderContinuousDueBeforeClockReview } from '../../database/proposals/helpers/render-continuous-due-before-clock-review.mjs';
 const H = (x) => createHash('sha256').update(x).digest('hex');
 const source = readFileSync(
   new URL('./test-social-match-day-zero-capture-review.mjs', import.meta.url),
@@ -13,28 +13,52 @@ assert.equal(
   H(source),
   '17decd6f70184306c1bcd3a2dae6ad3180b425812f5d32bd5c1fa41b21e32367',
 );
-const dir = new URL(
-  '../../database/proposals/continuous-owner/',
-  import.meta.url,
+const dir = new URL('../../database/proposals/', import.meta.url);
+const clock = readFileSync(
+  new URL('season1-runtime-clock-continuous.sql', dir),
+  'utf8',
 );
 const capture = readFileSync(
-  new URL('social-match-day-zero-capture-review.sql', dir),
+  new URL('continuous-owner/social-match-day-zero-capture-review.sql', dir),
   'utf8',
 );
 const drain = readFileSync(
-  new URL('social-match-day-zero-drain-review.sql', dir),
+  new URL('continuous-owner/social-match-day-zero-drain-review.sql', dir),
   'utf8',
 );
-const review = renderSocialDayZeroExactTickReview(capture, drain);
+const review = renderContinuousDueBeforeClockReview(clock, capture, drain);
+assert.equal(
+  review.sha256,
+  '2bd37233723a5d9d28f2ea5d482848fdc2683965023cbe192cf0d6d0f9f16b63',
+);
+assert.equal(
+  review.sql,
+  readFileSync(
+    new URL('continuous-owner/continuous-due-before-clock-review.sql', dir),
+    'utf8',
+  ),
+);
 assert.throws(
-  () => renderSocialDayZeroExactTickReview(capture + ' ', drain),
+  () => renderContinuousDueBeforeClockReview(clock, capture + ' ', drain),
   /ORIGINAL_BYTES_REQUIRED/,
 );
 assert.throws(
-  () => renderSocialDayZeroExactTickReview(capture, drain + ' '),
+  () => renderContinuousDueBeforeClockReview(clock, capture, drain + ' '),
   /ORIGINAL_BYTES_REQUIRED/,
 );
-assert.equal(review.sql.split(review.sentinel).length, 2);
+const sentinel =
+  "DO $review_only$ BEGIN RAISE EXCEPTION 'CONTINUOUS_DUE_BEFORE_CLOCK_REVIEW_ONLY_UNBOUND'; END $review_only$;";
+assert.equal(review.sql.split(sentinel).length, 2);
+const oldClock = clock.match(
+  /create function world_v2\.advance_season1_runtime_clock\([\s\S]*?\nend \$fn\$;/iu,
+)?.[0];
+assert.ok(oldClock);
+const setup = `
+CREATE TABLE private.season1_runtime_clock_start(world_id text,receipt_id text);
+CREATE TABLE private.season1_runtime_clock_head(world_id text PRIMARY KEY,start_receipt_id text,revision bigint,observed_at timestamptz,sim_time bigint,scheduler_bytes text,scheduler_sha256 text,fact_sha256 text);
+CREATE TABLE private.season1_runtime_clock_advance_fact(world_id text,revision bigint,start_receipt_id text,predecessor_sha256 text,observed_at timestamptz,elapsed bigint,sim_time bigint,scheduler_sha256 text,fact_original text,fact_sha256 text);
+CREATE TABLE world_v2.world_writer_lease(world_id text,holder_id text,fencing_token bigint,lease_expires_at_real timestamptz);
+`;
 const marker = '} finally {\n  await db.close();';
 assert.equal(source.split(marker).length, 2);
 const drainSentinel =
@@ -42,6 +66,7 @@ const drainSentinel =
 assert.equal(drain.split(drainSentinel).length, 2);
 const body = `
 await db.exec(${JSON.stringify(drain.replace(drainSentinel, ''))});
+await db.exec(${JSON.stringify(setup)}); await db.exec(${JSON.stringify(oldClock)});
 const clockAt = (tick) => db.query("UPDATE private.fixture_clock SET state=jsonb_set(state,'{simTime}',to_jsonb($1::text))",[tick]);
 const sourceFor = async (event) => (await rows("select private.continuous_social_match_day_zero_due_source($1,$2::jsonb) s",[world,JSON.stringify(event)]))[0].s;
 const intentFor = async (id) => (await rows("select event_original from private.season1_runtime_schedule_intent where schedule_command_id=$1",[id]))[0].event_original;
@@ -60,10 +85,10 @@ try {
   assert.notEqual(readback.planSimTime,readback.dueSimTime);
 } finally { await db.exec('ROLLBACK'); }
 const baseline = await meta();
-await assert.rejects(db.exec(${JSON.stringify(review.sql)}), /SOCIAL_DAY_ZERO_EXACT_TICK_REVIEW_ONLY_UNBOUND/);
+await assert.rejects(db.exec(${JSON.stringify(review.sql)}), /CONTINUOUS_DUE_BEFORE_CLOCK_REVIEW_ONLY_UNBOUND/);
 await db.exec('ROLLBACK');
 assert.deepEqual(await meta(), baseline);
-await db.exec(${JSON.stringify(review.sql.replace(review.sentinel, ''))});
+await db.exec(${JSON.stringify(review.sql.replace(sentinel, ''))});
 assert.deepEqual(await meta(), baseline);
 for (const [id,tick] of [['PLAN_STALE_PATCH','60001'],['PLAN_FUTURE_PATCH','59999']]) {
   await clockAt(tick);
@@ -90,8 +115,6 @@ try {
   await db.query("update private.season1_runtime_schedule_intent set event_original=$1::jsonb where schedule_command_id='PLAN_EXACT_PATCH'",[JSON.stringify(forged)]);
   assert.equal(await sourceFor(forged),null);
 } finally { await db.exec('ROLLBACK'); }
-await assert.rejects(db.exec(${JSON.stringify(review.sql.replace(review.sentinel, ''))}), /SOCIAL_EXACT_TICK_ORIGINAL_FUNCTIONS_REQUIRED/);
-await db.exec('ROLLBACK');
 console.log('SOCIAL_DAY_ZERO_EXACT_TICK_NATIVE_BOUNDARY_PASS',native?'PG17':'PGLITE');
 `;
 const tmp = new URL(
