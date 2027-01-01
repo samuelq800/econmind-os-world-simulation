@@ -20,9 +20,11 @@ DO $base$ BEGIN
 END $base$;
 
 -- A single immutable transaction binding of independently approved pins.
--- nativeManifest is an OUTER protected native-release binding, not a signature
--- verifier in this SQL. The protected installer must validate the exact signed
--- manifest, own the transaction and issue no arbitrary DDL/business SQL afterward.
+-- The INNER canonical intent bytes and SHA bind the exact same SQL pins.
+-- The independently approved OUTER protected manifest binds that inner SHA and
+-- the bound SQL SHA; its digest is NOT embedded in its own SQL. The protected
+-- installer must verify the actual outer approval and exact SQL bytes, then
+-- own the transaction. This SQL checks consistency, not signature/authority.
 -- The xid prevents completing custody in a different transaction.
 CREATE TABLE private.season1_continuous_successor_enrollment (
  world_id text PRIMARY KEY REFERENCES private.season1_continuous_ticket,
@@ -154,12 +156,44 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION private.assert_continuous_successor_trigger_set() FROM PUBLIC,anon,authenticated,service_role;
 
+-- Reject the legacy/ambiguous outer digest field. The approved OS renderer
+-- supplies the exact canonical INNER bytes (no credentials) and their SHA.
+-- JSONB equality binds its pins to every SQL input pin excluding this pair.
+CREATE FUNCTION private.assert_continuous_successor_native_intent_binding(p jsonb,p_world text,p_registration text)
+RETURNS void LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $fn$
+DECLARE raw text;intent jsonb;
+ intent_keys constant text[]:=ARRAY['osCommit','worldCommit','protection','expiresAt','worldId','registrationRef','b','pins','familyEvidence','wagePins','scopeApprovalSha256','sourceInventorySha256','protectedJobReviewSha256','executionBudgetMs','sourceReviews'];
+BEGIN
+ IF p_world IS DISTINCT FROM 'WORLD_POSTWAR_GCU_OPENING_20261029_V1'
+ OR coalesce(p_registration,'')!~'^[A-Z][A-Z0-9_-]{0,255}$'
+ OR jsonb_typeof(p) IS DISTINCT FROM 'object' OR p ? 'nativeManifest'
+ OR jsonb_typeof(p->'nativeIntentSha256') IS DISTINCT FROM 'string'
+ OR coalesce(p->>'nativeIntentSha256','')!~'^[a-f0-9]{64}$' OR p->>'nativeIntentSha256'~'^0+$'
+ OR jsonb_typeof(p->'nativeIntentCanonical') IS DISTINCT FROM 'string'
+ THEN RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_INNER_INTENT_REQUIRED'; END IF;
+ raw:=p->>'nativeIntentCanonical';
+ IF octet_length(raw) NOT BETWEEN 1 AND 64000
+ OR encode(sha256(convert_to(raw,'UTF8')),'hex') IS DISTINCT FROM p->>'nativeIntentSha256'
+ THEN RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_INNER_INTENT_DIGEST_REQUIRED'; END IF;
+ BEGIN intent:=raw::jsonb;
+ EXCEPTION WHEN invalid_text_representation THEN
+  RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_INNER_INTENT_JSON_REQUIRED';
+ END;
+ IF jsonb_typeof(intent) IS DISTINCT FROM 'object' OR NOT(intent ?& intent_keys)
+ OR (intent-intent_keys)<>'{}'::jsonb
+ OR intent->>'worldId' IS DISTINCT FROM p_world OR intent->>'registrationRef' IS DISTINCT FROM p_registration
+ OR jsonb_typeof(intent->'pins') IS DISTINCT FROM 'object'
+ OR intent->'pins' IS DISTINCT FROM (p-ARRAY['nativeIntentSha256','nativeIntentCanonical'])
+ THEN RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_INNER_INTENT_PIN_BINDING_REQUIRED'; END IF;
+END $fn$;
+REVOKE ALL ON FUNCTION private.assert_continuous_successor_native_intent_binding(jsonb,text,text) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION private.assert_continuous_successor_enrollment_pins(t private.season1_continuous_ticket,b private.season1_runtime_clock_binding,p jsonb)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET timezone='UTC' SET datestyle='ISO, YMD' AS $fn$
 DECLARE pred jsonb;family text;source_revision bigint;
  families constant text[]:=ARRAY['DAILY_SETTLEMENT','INDUSTRY_WORK','INDUSTRY_WAGE','SOCIAL_MATCH','BENEFICIAL_RENT','TRADE_DELIVERY'];
- hash_keys constant text[]:=ARRAY['nativeManifest','target','ticket','clock','catalog','catalogHelper','sourceFenceHelper','predecessor','liveSessions','stage','familyGate','industryScope','industryWrapper','lateWriteGuard','sourceChangeGuard'];
- all_keys constant text[]:=hash_keys||ARRAY['sourceRevision','familyVerifiers','industryCount'];
+ hash_keys constant text[]:=ARRAY['nativeIntentSha256','target','ticket','clock','catalog','catalogHelper','sourceFenceHelper','predecessor','liveSessions','stage','familyGate','industryScope','industryWrapper','lateWriteGuard','sourceChangeGuard'];
+ all_keys constant text[]:=hash_keys||ARRAY['nativeIntentCanonical','sourceRevision','familyVerifiers','industryCount'];
 BEGIN
  IF session_user<>'postgres' OR current_user<>session_user OR current_setting('role')<>'none'
  OR current_setting('transaction_isolation')<>'read committed' OR current_setting('transaction_read_only')<>'off'
@@ -170,6 +204,7 @@ BEGIN
  OR jsonb_typeof(p->'industryCount') IS DISTINCT FROM 'string' OR coalesce(p->>'industryCount','')!~'^[1-9][0-9]{0,4}$' OR (p->>'industryCount')::int>10000
  OR jsonb_typeof(p->'familyVerifiers') IS DISTINCT FROM 'object' OR NOT((p->'familyVerifiers') ?& families) OR ((p->'familyVerifiers')-families)<>'{}'::jsonb
  THEN RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_EXACT_PROTECTED_INPUT_REQUIRED' USING ERRCODE='42501'; END IF;
+ PERFORM private.assert_continuous_successor_native_intent_binding(p,t.world_id,t.registration_ref);
  IF NOT EXISTS(SELECT FROM pg_control_system() WHERE NOT pg_is_in_recovery() AND inet_server_addr() IS NOT NULL
   AND encode(sha256(convert_to(jsonb_build_array(system_identifier::text,current_database(),
    (SELECT oid::text FROM pg_database WHERE datname=current_database()))::text,'UTF8')),'hex')=p->>'target')
