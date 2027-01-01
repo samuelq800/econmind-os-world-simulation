@@ -1034,23 +1034,23 @@ export interface BeneficialHousingRentDuePeriod {
   readonly dueSimTime: string;
   readonly genesisReceiptFingerprint: CanonicalSha256;
 }
-export function deriveBeneficialHousingRentDuePeriods(input: {
+/** Deadline source for the registered scheduler. This includes not-yet-due
+ * periods but never a second unpaid period for the same lease. It grants no
+ * publication authority and does not resolve insufficient-funds payments. */
+export function deriveBeneficialHousingRentNextUnpaidPeriods(input: {
   readonly receipt: BeneficialHousingReclassificationReceipt;
   readonly state: BeneficialHousingRentState;
   readonly financialBefore: FinancialLedgerState;
-  readonly simTime: SimTime;
 }): readonly BeneficialHousingRentDuePeriod[] {
-  const { receipt, state, financialBefore, simTime } = input;
+  const { receipt, state, financialBefore } = input;
   if (
     !receipts.has(receipt) ||
     !states.has(state) ||
     state.genesisReceiptFingerprint !== receipt.fingerprint ||
-    state.worldVersion !== financialBefore.worldVersion ||
-    !isSimTime(simTime)
+    state.worldVersion !== financialBefore.worldVersion
   )
     invalid('genuine current rights/financial state required');
   aggregateBeneficialHousingLiquidClaim(financialBefore, receipt);
-  if (simTime.ticks === 0n) return Object.freeze([]);
   // Keep the original receipt order and check each lease's complete history
   // below, without scanning every other lease's payments for each one.
   const byLease = new Map<string, BeneficialRentPaidReceipt[]>();
@@ -1072,7 +1072,7 @@ export function deriveBeneficialHousingRentDuePeriods(input: {
       invalid('rent period already paid or skipped');
     const index = BigInt(paid.length);
     const at = uint(lease.startTick) + (index + 1n) * uint(lease.periodTicks);
-    if (at > uint(lease.endTick) || at > simTime.ticks) continue;
+    if (at > uint(lease.endTick)) continue;
     due.push(
       Object.freeze({
         leaseId: lease.leaseId,
@@ -1097,6 +1097,22 @@ export function deriveBeneficialHousingRentDuePeriods(input: {
               ? 1
               : 0;
     }),
+  );
+}
+
+export function deriveBeneficialHousingRentDuePeriods(input: {
+  readonly receipt: BeneficialHousingReclassificationReceipt;
+  readonly state: BeneficialHousingRentState;
+  readonly financialBefore: FinancialLedgerState;
+  readonly simTime: SimTime;
+}): readonly BeneficialHousingRentDuePeriod[] {
+  if (!isSimTime(input.simTime))
+    invalid('genuine current rights/financial state required');
+  const periods = deriveBeneficialHousingRentNextUnpaidPeriods(input);
+  return Object.freeze(
+    input.simTime.ticks === 0n
+      ? []
+      : periods.filter((p) => BigInt(p.dueSimTime) <= input.simTime.ticks),
   );
 }
 

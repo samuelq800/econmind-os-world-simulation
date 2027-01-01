@@ -101,6 +101,8 @@ export function assertContinuousRentDueOriginal(
     endTick: string;
     periodTicks: string;
     coreDue: BeneficialHousingRentDuePeriod | undefined;
+    /** Explicit null proves a completed finite lease; omitted keeps the legacy caller. */
+    coreNextUnpaid?: BeneficialHousingRentDuePeriod | null;
     sql: unknown;
   }>,
 ): void {
@@ -125,15 +127,21 @@ export function assertContinuousRentDueOriginal(
       : due > BigInt(input.simTime)
         ? 'NOT_DUE'
         : 'DUE';
+  const matches = (d: BeneficialHousingRentDuePeriod) =>
+    d.countryId === input.countryId &&
+    d.leaseId === input.leaseId &&
+    d.periodIndex === input.nextPeriodIndex &&
+    d.dueSimTime === due.toString() &&
+    d.genesisReceiptFingerprint === input.genesisReceiptFingerprint;
   const d = input.coreDue;
+  if ((status === 'DUE') !== Boolean(d) || (d && !matches(d))) invalid();
+  // The deadline path must agree with the same independently read SQL
+  // original even when today has no due period.
+  const next = input.coreNextUnpaid;
   if (
-    (status === 'DUE') !== Boolean(d) ||
-    (d &&
-      (d.countryId !== input.countryId ||
-        d.leaseId !== input.leaseId ||
-        d.periodIndex !== input.nextPeriodIndex ||
-        d.dueSimTime !== due.toString() ||
-        d.genesisReceiptFingerprint !== input.genesisReceiptFingerprint))
+    next !== undefined &&
+    ((status !== 'COMPLETE') !== Boolean(next) ||
+      (next && !matches(next)))
   )
     invalid();
   const expected = {

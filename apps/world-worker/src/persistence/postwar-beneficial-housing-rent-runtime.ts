@@ -31,7 +31,7 @@ import {
   createBeneficialHousingRentState,
   synchronizeBeneficialHousingRentState,
   prepareBeneficialHousingRent,
-  deriveBeneficialHousingRentDuePeriods,
+  deriveBeneficialHousingRentNextUnpaidPeriods,
   settleBeneficialHousingRent,
   parseAuthoritativeEvent,
   createAuthoritativeTransition,
@@ -232,6 +232,12 @@ export interface ContinuousBeneficialRentDueData {
   readonly simTime: string;
   readonly periods: readonly BeneficialHousingRentDuePeriod[];
 }
+/** Same locked registered source/clock as the existing due-only read, with
+ * the first unpaid deadline even if it is strictly after the current tick. */
+export interface ContinuousBeneficialRentDeadlineData
+  extends ContinuousBeneficialRentDueData {
+  readonly earliestUnpaidPeriod: BeneficialHousingRentDuePeriod | null;
+}
 export interface PostwarBeneficialHousingRentRuntime {
   readonly candidateFactory: AtomicTransitionCandidateFactory;
   readonly sourceCommitProtectionPort: BeneficialHousingRentSourceCommitProtectionPort;
@@ -256,6 +262,10 @@ export interface PostwarBeneficialHousingRentRuntime {
   discoverContinuousDueData(
     countryId: string,
   ): Promise<Readonly<ContinuousBeneficialRentDueData>>;
+  /** Read one finite earliest unpaid deadline, never issue or pay it. */
+  discoverContinuousRentDeadlineData(
+    countryId: string,
+  ): Promise<Readonly<ContinuousBeneficialRentDeadlineData>>;
   publishRegisteredDue(
     selector: RegisteredRentDueSelector,
   ): Promise<Readonly<RegisteredRentQueueResult>>;
@@ -1264,9 +1274,26 @@ function constructRentRuntime(
         });
       });
     },
-    discoverContinuousDueData(
+    async discoverContinuousDueData(
       countryId: string,
     ): Promise<Readonly<ContinuousBeneficialRentDueData>> {
+      const data = await runtime.discoverContinuousRentDeadlineData(countryId);
+      // Preserve the existing due-only public shape for callers such as #400.
+      return freeze({
+        classification: data.classification,
+        head: data.head,
+        seedFingerprint: data.seedFingerprint,
+        registrationRef: data.registrationRef,
+        startReceiptId: data.startReceiptId,
+        clockRevision: data.clockRevision,
+        clockFactSha256: data.clockFactSha256,
+        simTime: data.simTime,
+        periods: data.periods,
+      });
+    },
+    discoverContinuousRentDeadlineData(
+      countryId: string,
+    ): Promise<Readonly<ContinuousBeneficialRentDeadlineData>> {
       return run(() =>
         config.database.transaction(async (tx) => {
           if (
@@ -1324,16 +1351,19 @@ function constructRentRuntime(
             current.financial.worldVersion !== prefix.head.worldVersion
           )
             invalid('GENUINE_CURRENT_RENT_DUE_LINEAGE_REQUIRED');
-          const periods = deriveBeneficialHousingRentDuePeriods({
+          const unpaid = deriveBeneficialHousingRentNextUnpaidPeriods({
             receipt: rights,
             state,
             financialBefore: current.financial,
-            simTime: SimTime.fromTicks(registered.simTime),
           });
+          const observed = SimTime.fromTicks(registered.simTime).ticks;
+          const periods = Object.freeze(
+            unpaid.filter((period) => BigInt(period.dueSimTime) <= observed),
+          );
           const lookup = indexContinuousRentPeriods(
             rights.leases,
             state.paid,
-            periods,
+            unpaid,
           );
           // Independently read every genuine lease at the same registered
           // tick/head in one reader statement, reducing network round trips
@@ -1356,7 +1386,7 @@ function constructRentRuntime(
               const original = result.rows[index]!;
               if (original.lease_id !== lease.leaseId)
                 invalid('CONTINUOUS_SQL_RENT_DUE_ORIGINAL_REQUIRED');
-              const { due, nextPeriodIndex } = lookup(lease.leaseId);
+              const { due: next, nextPeriodIndex } = lookup(lease.leaseId);
               assertContinuousRentDueOriginal({
                 worldId: world,
                 countryId,
@@ -1371,7 +1401,9 @@ function constructRentRuntime(
                 startTick: lease.startTick,
                 endTick: lease.endTick,
                 periodTicks: lease.periodTicks,
-                coreDue: due,
+                coreDue:
+                  next && BigInt(next.dueSimTime) <= observed ? next : undefined,
+                coreNextUnpaid: next ?? null,
                 sql: original.scope,
               });
             }
@@ -1379,7 +1411,7 @@ function constructRentRuntime(
           // Never return data read across an expired session or a changed
           // registered checkpoint, even if the due list is empty.
           await assertContinuousRentCheckpoint(tx, registered);
-          return freeze<Readonly<ContinuousBeneficialRentDueData>>({
+          return freeze<Readonly<ContinuousBeneficialRentDeadlineData>>({
             classification:
               'CORE_REPLAYED_RENT_DUE_DATA_NOT_EXECUTION_AUTHORITY',
             head: { worldId: world, ...prefix.head },
@@ -1390,6 +1422,7 @@ function constructRentRuntime(
             clockFactSha256: registered.clockFactSha256,
             simTime: registered.simTime,
             periods,
+            earliestUnpaidPeriod: unpaid[0] ?? null,
           });
         }),
       );

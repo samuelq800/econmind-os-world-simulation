@@ -15,6 +15,7 @@ import {
   synchronizeBeneficialHousingRentStates,
   prepareBeneficialHousingRent,
   deriveBeneficialHousingRentDuePeriods,
+  deriveBeneficialHousingRentNextUnpaidPeriods,
   settleBeneficialHousingRent,
   replayBeneficialHousingRent,
   BENEFICIAL_HOUSING_RENT_COMMAND,
@@ -267,6 +268,14 @@ describe('beneficial housing rights on real Core seed/ledger accounts', () => {
         financialBefore: f,
         simTime: C.SimTime.fromTicks(at.toString()),
       });
+    const deadlines = (s = state, f = financialBefore) =>
+      deriveBeneficialHousingRentNextUnpaidPeriods({
+        receipt: result.receipt,
+        state: s,
+        financialBefore: f,
+      });
+    expect(deadlines()).toEqual(get(1n + YEAR));
+    expect(Object.isFrozen(deadlines())).toBe(true);
     expect(get(0n)).toEqual([]);
     expect(get(YEAR)).toEqual([]);
     expect(get(1n + YEAR)).toEqual([
@@ -289,6 +298,26 @@ describe('beneficial housing rights on real Core seed/ledger accounts', () => {
     expect(
       get(1n + 2n * YEAR, paid.state, paid.financial)[0]?.periodIndex,
     ).toBe('1');
+    expect(deadlines(paid.state, paid.financial)).toEqual(
+      get(1n + 2n * YEAR, paid.state, paid.financial),
+    );
+    expect(deadlines(paid.state, paid.financial)[0]?.dueSimTime).toBe(
+      (1n + 2n * YEAR).toString(),
+    );
+    const second = settleBeneficialHousingRent(
+      {
+        receipt: result.receipt,
+        state: paid.state,
+        financialBefore: paid.financial,
+        ...transition(result.receipt, paid.state, paid.financial, '1', 'B'),
+      },
+      sha,
+    );
+    expect(deadlines(second.state, second.financial)).toEqual([]);
+    expect(() => deadlines({ ...state }, financialBefore)).toThrow(
+      'genuine current',
+    );
+    expect(() => deadlines(state, paid.financial)).toThrow('genuine current');
     expect(() => get(1n + YEAR, { ...state } as typeof state)).toThrow(
       'genuine current',
     );
