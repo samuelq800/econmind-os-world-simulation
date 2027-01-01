@@ -105,7 +105,7 @@ export function prepareDailyStockReconciliationPhase(input: {
     throw Error('DAILY_STOCK_FRONTIER_REQUIRED');
   if (typeof input.country !== 'string')
     throw Error('DAILY_STOCK_EXACT_SCOPE_REQUIRED');
-  const scope = Object.freeze({
+  const scope: Scope = Object.freeze({
     worldId: frontier.worldId,
     startReceiptId: frontier.startReceiptId,
     countryId: countryId(input.country),
