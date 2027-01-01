@@ -16,6 +16,8 @@ import {
   canonicalSerialize,
   canonicalSha256,
   Money,
+  prepareV08FinancialLineageCheck,
+  readBeneficialRentStatement,
   rebuildV08LedgersFromLineage,
   sameBeneficialRentJournalHeads,
   SimTime,
@@ -25,9 +27,22 @@ import {
   type OpeningSeed,
   type V08AuthoritativeLedgerTransition,
 } from '@econmind/core';
+import {
+  FINANCE_SOCIAL_REPLAY_PAGE_LIMITS,
+  readFinanceSocialReplayContinuation,
+  readFinanceSocialReplayContinuationView,
+  type FinanceSocialReplayContinuation,
+} from '@econmind/core/finance-social-replay-continuation';
+import {
+  advancePostwarPagedCurrentProof,
+  createPostwarPagedCurrentProof,
+  readPostwarPagedCurrentProof,
+  retirePostwarPagedCurrentProof,
+} from './postwar-paged-current-proof.js';
 import type { BoundedPostwarCanonicalFrame } from './bounded-postwar-fx-postings.js';
 import {
   consumeBeneficialHousingRentSource,
+  type BeneficialHousingRentSourceData,
   type PreparedBeneficialHousingRentSource,
 } from './postwar-beneficial-housing-rent-source.js';
 
@@ -144,6 +159,184 @@ export function reviewContinuousRentReadback(input: RentReadbackInput) {
   // A no-cash event leaves identical public positions and posting arrays.
   if (!sameBeneficialRentJournalHeads(rebuilt.financial, financial))
     invalid('RENT_JOURNAL_HEAD_MISMATCH');
+  const review = beginReview(source, rights, now, true);
+  for (const frame of frames) review.append(frame);
+  return review.finish(
+    head,
+    actual,
+    input.coreStatement,
+    input.observedSimTime,
+  );
+}
+
+// Review resource budget only. Four full page equivalents, independent of
+// page splits. Never truncate a prefix or use this as a contractual horizon.
+const reviewCount = BigInt(4 * FINANCE_SOCIAL_REPLAY_PAGE_LIMITS.events);
+const reviewBytes = 4 * FINANCE_SOCIAL_REPLAY_PAGE_LIMITS.bytes;
+
+/** Pure size accounting. Start with the two brackets of an empty H0.
+ * Each nonempty page contributes its contents and, after the first, one
+ * comma. No full-history string or array is ever constructed. */
+export function createRentReadbackByteCounter() {
+  let bytes = 2;
+  return (frames: readonly RentReadbackFrame[]) => {
+    checkReviewPacket(frames);
+    if (frames.length) {
+      const size = Buffer.byteLength(canonicalSerialize(frames));
+      bytes += size - (bytes === 2 ? 2 : 1);
+    }
+    if (bytes > reviewBytes) invalid('PAGED_REVIEW_BUDGET_EXCEEDED_HOLD');
+    return bytes;
+  };
+}
+
+/** Borrow the owner's live H0 continuation, then each successful append in
+ * order. Never retain pages, take custody of the cursor or return a partial
+ * review. A failed check requires restarting from a genuine H0. */
+export function preparePagedContinuousRentReadback(
+  input: Pick<
+    RentReadbackInput,
+    'preparation' | 'seed' | 'countryId' | 'head' | 'observedSimTime'
+  > & {
+    readonly opening: FinanceSocialReplayContinuation;
+  },
+) {
+  const { preparation, seed, countryId, opening } = input;
+  const source = consumeBeneficialHousingRentSource(preparation);
+  const rights = source.receipts.find((r) => r.countryId === countryId);
+  const { worldId, worldVersion, eventSequence } = input.head;
+  const expectedHead = { worldVersion, eventSequence };
+  const simTime = SimTime.fromTicks(input.observedSimTime);
+  const initial = readFinanceSocialReplayContinuationView(
+    readFinanceSocialReplayContinuation(opening),
+    sha,
+  );
+  const seedFingerprint = source.seedFingerprint;
+  if (
+    !rights ||
+    source.worldId !== worldId ||
+    initial.worldId !== worldId ||
+    initial.seedFingerprint !== seedFingerprint ||
+    seed.fingerprint !== seedFingerprint ||
+    seed.seedId !== source.seedId ||
+    initial.chainFingerprint !==
+      canonicalSha256(
+        canonicalHashInput({
+          schemaVersion: 'finance-social-replay-origin-v1',
+          worldId,
+          seedFingerprint,
+          expectedHead,
+        }),
+        sha,
+      )
+  )
+    invalid('EXACT_PAGED_OPENING_REQUIRED');
+  same(initial.expectedHead, expectedHead, 'EXACT_HELD_HEAD_REQUIRED');
+  if (BigInt(worldVersion) > reviewCount || BigInt(eventSequence) > reviewCount)
+    invalid('PAGED_REVIEW_BUDGET_EXCEEDED_HOLD');
+  const countBytes = createRentReadbackByteCounter();
+  const initialOrigins = initial.result.beneficialHousingRentOrigins;
+  const initialFinancial = initial.result.financialState;
+  if (!initialFinancial || initialOrigins?.length !== source.receipts.length)
+    invalid('EXACT_RENT_ORIGINS_REQUIRED');
+  // The mixed continuation carries the same genuine country receipt objects
+  // throughout. Bind all of them at H0, including countries with no payments.
+  const receipts = new Map(initialOrigins.map((o) => [o.countryId, o.receipt]));
+  for (const r of source.receipts) {
+    const original = receipts.get(r.countryId);
+    if (!original) invalid('EXACT_RENT_ORIGINS_REQUIRED');
+    same(original, r, 'EXACT_RENT_ORIGINS_REQUIRED');
+  }
+  const ledger = prepareV08FinancialLineageCheck({ seed, sha256Hex: sha });
+  same(
+    initialFinancial,
+    source.openingFinancial,
+    'EXACT_RENT_OPENING_LEDGER_REQUIRED',
+  );
+  if (
+    !sameBeneficialRentJournalHeads(initialFinancial, source.openingFinancial)
+  )
+    invalid('EXACT_RENT_OPENING_LEDGER_REQUIRED');
+  ledger.check(initialFinancial);
+  const review = beginReview(source, rights, simTime.ticks, false);
+  let proof = createPostwarPagedCurrentProof(opening);
+  let active = true;
+  return Object.freeze({
+    append(continuation: FinanceSocialReplayContinuation) {
+      if (!active) invalid('FRESH_PAGED_REVIEW_REQUIRED');
+      active = false;
+      try {
+        if (consumeBeneficialHousingRentSource(preparation) !== source)
+          invalid('SAME_LIVE_PREPARATION_REQUIRED');
+        const view = readFinanceSocialReplayContinuationView(
+          readFinanceSocialReplayContinuation(continuation),
+          sha,
+        );
+        proof = advancePostwarPagedCurrentProof({ proof, continuation });
+        const financial = view.result.financialState;
+        const origins = view.result.beneficialHousingRentOrigins;
+        const origin = origins?.find((o) => o.countryId === countryId);
+        if (
+          !financial ||
+          !origin ||
+          origins?.length !== receipts.size ||
+          origins.some((o) => receipts.get(o.countryId) !== o.receipt)
+        )
+          invalid('EXACT_RENT_ORIGINS_REQUIRED');
+        // Mixed frames expose unknown posting arrays. Only borrow them after
+        // Core checked the complete page. V08 checks every binding again.
+        const frames = view.lastPage.frames as readonly RentReadbackFrame[];
+        countBytes(frames);
+        for (const frame of frames) {
+          ledger.append(frame);
+          review.append(frame);
+        }
+        ledger.check(financial);
+        if (!view.complete) {
+          active = true;
+          return null;
+        }
+        const { coverage } = readPostwarPagedCurrentProof(proof);
+        const statement = readBeneficialRentStatement(
+          {
+            receipt: origin.receipt,
+            state: origin.state,
+            financialBefore: financial,
+            simTime,
+          },
+          sha,
+        );
+        const result = review.finish(
+          { worldId, worldVersion, eventSequence },
+          aggregateBeneficialHousingLiquidClaim(financial, rights),
+          statement,
+          String(simTime.ticks),
+        );
+        // No unlimited journal or per-command data crosses the page boundary.
+        return Object.freeze({
+          classification: 'PAGED_RENT_READBACK_REVIEW_ONLY' as const,
+          head: result.head,
+          seedFingerprint,
+          statement: result.statement,
+          oldestUnpaid: result.oldestUnpaid,
+          nextUnrecorded: result.nextUnrecorded,
+          pageCount: coverage.pageProof.pageCount,
+          frameCount: coverage.pageProof.frameCount,
+          prefixFingerprint: coverage.prefixFingerprint,
+        });
+      } finally {
+        if (!active) retirePostwarPagedCurrentProof(proof);
+      }
+    },
+  });
+}
+
+function beginReview(
+  source: BeneficialHousingRentSourceData,
+  rights: BeneficialHousingRentSourceData['receipts'][number],
+  now: bigint,
+  keepJournal: boolean,
+) {
   const genesisReceiptFingerprint = rights.fingerprint,
     currency = rights.originalAccount.currency;
   const zero = Money.from('0', currency);
@@ -330,22 +523,23 @@ export function reviewContinuousRentReadback(input: RentReadbackInput) {
       }
     }
     if (newCharge) row.recorded++;
-    journal.push(
-      Object.freeze({
-        obligationId,
-        leaseId,
-        periodIndex,
-        dueSimTime,
-        commandId: command.commandId,
-        eventId: event.eventId,
-        principalAdded: newCharge ? canonicalDecimal(principal.amount) : '0',
-        paid: amount,
-        batchId,
-        outstanding,
-      }),
-    );
+    if (keepJournal)
+      journal.push(
+        Object.freeze({
+          obligationId,
+          leaseId,
+          periodIndex,
+          dueSimTime,
+          commandId: command.commandId,
+          eventId: event.eventId,
+          principalAdded: newCharge ? canonicalDecimal(principal.amount) : '0',
+          paid: amount,
+          batchId,
+          outstanding,
+        }),
+      );
   }
-  for (const frame of frames) {
+  function append(frame: RentReadbackFrame) {
     const { command, transition, receipt, events } = frame;
     validateFinalReceiptForCommand({ command, transition, receipt });
     if (
@@ -408,98 +602,106 @@ export function reviewContinuousRentReadback(input: RentReadbackInput) {
           invalid('OVERDRAWN_HOUSEHOLD');
     }
   }
-  for (const a of actual.subaccounts)
-    if (
-      a.availableAmount !==
-      canonicalDecimal(balances.get(a.account.accountId)!.amount)
-    )
-      invalid('BALANCE_MISMATCH');
-  const statement = Object.freeze({
-    worldId: head.worldId,
-    countryId: rights.countryId,
-    genesisReceiptFingerprint,
-    worldVersion: head.worldVersion,
-    observedSimTime: input.observedSimTime,
-    leases: Object.freeze(
-      [...leases.values()].map((row) => {
-        const {
-          lease,
-          closed,
-          recorded,
-          paid,
-          partial,
-          principal,
-          start,
-          end,
-        } = row;
-        const matured = row.matured(now);
-        const due = Money.from(
-          canonicalDecimal(principal.amount.times(String(matured))),
-          currency,
-        );
-        return Object.freeze({
-          leaseId: lease.leaseId,
-          tenantGroupId: lease.tenantGroupId,
-          landlordGroupId: lease.landlordGroupId,
-          genesisRightsRef: lease.genesisRightsRef,
-          contractState:
-            now < start ? 'NOT_STARTED' : now >= end ? 'EXPIRED' : 'ACTIVE',
-          currency,
-          principal: canonicalDecimal(principal.amount),
-          maturedPeriods: String(matured),
-          closedPeriods: String(closed),
-          recordedPeriods: String(recorded),
-          totalDue: canonicalDecimal(due.amount),
-          totalPaid: canonicalDecimal(paid.amount),
-          outstanding: canonicalDecimal(due.subtract(paid).amount),
-          paidOnOldest: canonicalDecimal(partial.amount),
-          oldestDueSimTime: closed < matured ? String(row.due(closed)) : null,
-          nextUnrecordedSimTime:
-            recorded < matured ? String(row.due(recorded)) : null,
-        });
-      }),
-    ),
-  });
-  same(input.coreStatement, statement, 'CORE_STATEMENT_MISMATCH');
-  // Explicit due-period indices distinguish an old debt from the next new
-  // charge. The final-day lease legitimately restarts its index at zero.
-  function first(when: 'oldestDueSimTime' | 'nextUnrecordedSimTime') {
-    let result: Readonly<{
-      leaseId: string;
-      periodIndex: string;
-      dueSimTime: string;
-    }> | null = null;
-    for (const row of statement.leases) {
-      const tick = row[when];
+  return { append, finish };
+  function finish(
+    head: RentReadbackInput['head'],
+    actual: ReturnType<typeof aggregateBeneficialHousingLiquidClaim>,
+    coreStatement: unknown,
+    observedSimTime: string,
+  ) {
+    for (const a of actual.subaccounts)
       if (
-        tick !== null &&
-        (!result ||
-          BigInt(tick) < BigInt(result.dueSimTime) ||
-          (tick === result.dueSimTime && row.leaseId < result.leaseId))
-      ) {
-        result = Object.freeze({
-          leaseId: row.leaseId,
-          periodIndex:
-            when === 'oldestDueSimTime'
-              ? row.closedPeriods
-              : row.recordedPeriods,
-          dueSimTime: tick,
-        });
-      }
-    }
-    return result;
-  }
-  return Object.freeze({
-    classification: 'RENT_READBACK_REVIEW_ONLY' as const,
-    head: Object.freeze({
+        a.availableAmount !==
+        canonicalDecimal(balances.get(a.account.accountId)!.amount)
+      )
+        invalid('BALANCE_MISMATCH');
+    const statement = Object.freeze({
       worldId: head.worldId,
+      countryId: rights.countryId,
+      genesisReceiptFingerprint,
       worldVersion: head.worldVersion,
-      eventSequence: head.eventSequence,
-    }),
-    seedFingerprint: source.seedFingerprint,
-    statement,
-    oldestUnpaid: first('oldestDueSimTime'),
-    nextUnrecorded: first('nextUnrecordedSimTime'),
-    journal: Object.freeze(journal),
-  });
+      observedSimTime,
+      leases: Object.freeze(
+        [...leases.values()].map((row) => {
+          const {
+            lease,
+            closed,
+            recorded,
+            paid,
+            partial,
+            principal,
+            start,
+            end,
+          } = row;
+          const matured = row.matured(now);
+          const due = Money.from(
+            canonicalDecimal(principal.amount.times(String(matured))),
+            currency,
+          );
+          return Object.freeze({
+            leaseId: lease.leaseId,
+            tenantGroupId: lease.tenantGroupId,
+            landlordGroupId: lease.landlordGroupId,
+            genesisRightsRef: lease.genesisRightsRef,
+            contractState:
+              now < start ? 'NOT_STARTED' : now >= end ? 'EXPIRED' : 'ACTIVE',
+            currency,
+            principal: canonicalDecimal(principal.amount),
+            maturedPeriods: String(matured),
+            closedPeriods: String(closed),
+            recordedPeriods: String(recorded),
+            totalDue: canonicalDecimal(due.amount),
+            totalPaid: canonicalDecimal(paid.amount),
+            outstanding: canonicalDecimal(due.subtract(paid).amount),
+            paidOnOldest: canonicalDecimal(partial.amount),
+            oldestDueSimTime: closed < matured ? String(row.due(closed)) : null,
+            nextUnrecordedSimTime:
+              recorded < matured ? String(row.due(recorded)) : null,
+          });
+        }),
+      ),
+    });
+    same(coreStatement, statement, 'CORE_STATEMENT_MISMATCH');
+    // Explicit due-period indices distinguish an old debt from the next new
+    // charge. The final-day lease legitimately restarts its index at zero.
+    function first(when: 'oldestDueSimTime' | 'nextUnrecordedSimTime') {
+      let result: Readonly<{
+        leaseId: string;
+        periodIndex: string;
+        dueSimTime: string;
+      }> | null = null;
+      for (const row of statement.leases) {
+        const tick = row[when];
+        if (
+          tick !== null &&
+          (!result ||
+            BigInt(tick) < BigInt(result.dueSimTime) ||
+            (tick === result.dueSimTime && row.leaseId < result.leaseId))
+        ) {
+          result = Object.freeze({
+            leaseId: row.leaseId,
+            periodIndex:
+              when === 'oldestDueSimTime'
+                ? row.closedPeriods
+                : row.recordedPeriods,
+            dueSimTime: tick,
+          });
+        }
+      }
+      return result;
+    }
+    return Object.freeze({
+      classification: 'RENT_READBACK_REVIEW_ONLY' as const,
+      head: Object.freeze({
+        worldId: head.worldId,
+        worldVersion: head.worldVersion,
+        eventSequence: head.eventSequence,
+      }),
+      seedFingerprint: source.seedFingerprint,
+      statement,
+      oldestUnpaid: first('oldestDueSimTime'),
+      nextUnrecorded: first('nextUnrecordedSimTime'),
+      journal: Object.freeze(journal),
+    });
+  }
 }

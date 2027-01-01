@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
-import '../support/continuous-rent-v2-readback-review.js';
-import { reviewContinuousRentReadback } from '../../apps/world-worker/src/persistence/continuous-rent-v2-readback-review.js';
+import { rentPages } from '../support/continuous-rent-v2-readback-review.js';
+import {
+  createRentReadbackByteCounter,
+  reviewContinuousRentReadback,
+} from '../../apps/world-worker/src/persistence/continuous-rent-v2-readback-review.js';
 import { describe, expect, it } from 'vitest';
 import * as C from '@econmind/core';
 import { createBeneficialHousingRentChildCoreFixture } from '../support/beneficial-housing-rent-child-test-only.js';
@@ -1159,4 +1162,24 @@ describe('V2 contractual rent accrual and actual cash collection', () => {
       statement({ ...a.scope, financialBefore: s.financialBefore }, '21'),
     ).toThrow('current rent head');
   });
+});
+
+it('charges the same canonical rent bytes for one or several pages, including the empty H0', () => {
+  const a = rentPages(4),
+    b = rentPages(4);
+  const count = createRentReadbackByteCounter();
+  expect(createRentReadbackByteCounter()([])).toBe(2);
+  const size = createRentReadbackByteCounter()(a.frames);
+  const whole = a.check.append(a.advance(4))!;
+  let bytes = 0;
+  for (const index of [0, 1, 2, 3]) {
+    bytes = count([b.frames[index]!]);
+    const page = b.check.append(b.advance(index + 1));
+    if (index < 3) expect(page).toBeNull();
+    else expect(page?.statement).toEqual(whole.statement);
+  }
+  expect(bytes).toBe(size);
+  expect(size).toBe(Buffer.byteLength(C.canonicalSerialize(a.frames)));
+  a.close();
+  b.close();
 });
