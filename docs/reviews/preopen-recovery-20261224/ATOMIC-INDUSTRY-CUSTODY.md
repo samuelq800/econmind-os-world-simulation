@@ -19,3 +19,5 @@ result: work, scope, wage and family rows all 0, no SQL error. Blank lines in
 dollar-quoted bodies were normalized solely for the single-user input delimiter.
 The Unix-socket server was not available in the sandbox; this is not a live
 multi-session publisher, revocation-lock, or production proof.
+
+PG17 native fixture also explicitly switched the restricted session to the disposable authenticated role (fixture-only SET membership). The actual function call refused EXECUTE with insufficient_privilege; session_user=postgres, current_user=authenticated, has_function_privilege=false.

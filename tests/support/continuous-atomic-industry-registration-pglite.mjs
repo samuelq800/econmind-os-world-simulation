@@ -128,7 +128,18 @@ try {
   // Actual denied function ACL, not just a role-shaped boolean. Fixture-only
   // schema USAGE lets the unprivileged role reach the EXECUTE ACL check.
   await db.exec('grant usage on schema private to authenticated');
+  // PG17 CREATEROLE creates roles with ADMIN-only membership by default.
+  // Native fixture grants only the disposable role SET capability to test
+  // the actual EXECUTE ACL, without granting any production capability.
+  if (native)
+    await db.exec(
+      'grant authenticated to postgres with admin false, inherit false, set true granted by postgres',
+    );
   await db.exec('set role authenticated');
+  assert.equal(
+    (await db.query('select current_user as role')).rows[0].role,
+    'authenticated',
+  );
   try {
     await assert.rejects(
       db.query(
