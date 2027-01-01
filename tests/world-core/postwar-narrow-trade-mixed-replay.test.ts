@@ -1,5 +1,10 @@
 /** Full ordered TEST_ONLY Core economic frames, never a DB/source approval. */
 import { describe, it, expect } from 'vitest';
+import { readPostwarPagedTradeSourceEvidence } from '../../apps/world-worker/src/persistence/postwar-trade-source-evidence.js';
+import {
+  tradeTestOriginals,
+  type TradeTestPage,
+} from '../support/postwar-trade-source-evidence-fixture.js';
 import * as C from '../../packages/core/src/index.js';
 import { tradeReceiptBalances } from '../../packages/core/src/transfers/postwar-trade-obligations.js';
 import {
@@ -1018,6 +1023,7 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
         typeof finishPostwarPagedReplay
       >[0]['goodsFrontier'],
       finalFrameCount = 5,
+      inspect?: (page: TradeTestPage) => void,
     ) => {
       const anchor = {
         worldId: world,
@@ -1069,6 +1075,16 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
         expect(
           readPostwarPagedCurrentProof(proof).coverage.pageProof.frameCount,
         ).toBe(String(finalFrameCount));
+        inspect?.({
+          ...result,
+          currentProof: proof,
+          seedPins: {
+            worldId: world,
+            seedId: f.f.seed.seedId,
+            seedFingerprint: anchor.seedFingerprint,
+            admissionRef: 'TEST_TRADE_ADMISSION',
+          },
+        });
         return result;
       } finally {
         retirePostwarPagedCurrentProof(proof);
@@ -1162,6 +1178,247 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
       fingerprint,
     };
   }
+
+  it('binds active signatures to a live paged prefix and never promotes a reservation to delivery', async () => {
+    const { finish, deal } = await tradeFixture(3);
+    let stale: (() => unknown) | undefined;
+    finish([2, 3], undefined, { observedSimTime: '3' }, 3, (replay) => {
+      const { originals, input, amend, bind, contract } = tradeTestOriginals(
+        replay,
+        deal,
+        'contract',
+        '3',
+      );
+      const read = () => readPostwarPagedTradeSourceEvidence(input);
+      expect(read()).toMatchObject({
+        kind: 'TRADE_SOURCE_DATA_ONLY',
+        trade: {
+          dealCount: '1',
+          rows: [
+            {
+              source: deal.basis,
+              deliveries: [],
+              payments: [],
+              undelivered: deal.quantity,
+            },
+          ],
+        },
+      });
+      stale = read;
+      const replace = (changed: typeof contract) =>
+        readPostwarPagedTradeSourceEvidence(
+          bind({
+            ...originals,
+            contracts: amend(originals.contracts, { records: [changed] }),
+          }),
+        );
+      for (const patch of [
+        { snapshot: { ...contract.snapshot, status: 'SIGNED' as const } },
+        {
+          snapshot: {
+            ...contract.snapshot,
+            status: 'APPROVED' as const,
+            activeSignedVersionRef: null,
+          },
+        },
+        { snapshot: { ...contract.snapshot, approvals: [] } },
+        { snapshot: { ...contract.snapshot, stateRef: 'TEST_OTHER_STATE' } },
+        { signatures: contract.signatures.slice(1) },
+        {
+          signatures: [
+            contract.signatures[0]!,
+            { ...contract.signatures[1]!, versionRef: 'V2' },
+          ],
+        },
+        {
+          signatures: [
+            contract.signatures[0]!,
+            { ...contract.signatures[1]!, signatureRef: 'TEST_DECISION' },
+          ],
+        },
+        {
+          signatures: [
+            contract.signatures[0]!,
+            { ...contract.signatures[1]!, termsFactRef: 'OTHER_TERMS' },
+          ],
+        },
+        { status: 'DELIVERED' },
+      ])
+        expect(() => replace({ ...contract, ...patch })).toThrow();
+      expect(() =>
+        readPostwarPagedTradeSourceEvidence({
+          ...input,
+          expected: {
+            ...input.expected,
+            contractsFingerprint: input.expected.fillsFingerprint,
+          },
+        }),
+      ).toThrow('INDEPENDENT_SOURCE_PIN');
+      expect(() =>
+        readPostwarPagedTradeSourceEvidence({
+          ...input,
+          replay: {
+            ...replay,
+            seedPins: { ...replay.seedPins, admissionRef: 'TEST_OTHER' },
+          },
+        }),
+      ).toThrow('EXACT_COMPLETE_BOOK');
+      expect(() =>
+        readPostwarPagedTradeSourceEvidence({
+          ...input,
+          replay: { ...replay, view: { ...replay.view } },
+        }),
+      ).toThrow('genuine issued replay view');
+    });
+    expect(() => stale!()).toThrow('GENUINE_LIVE_DATA_PROOF_REQUIRED');
+  });
+
+  it('binds matched orders to an independent execution price and real Goods and Finance evidence', async () => {
+    const { finish, deal } = await tradeFixture(5);
+    finish([2, 4, 5], undefined, undefined, 5, (replay) => {
+      expect(replay.goodsFrontier).toBeUndefined();
+      const { originals, input, order, amend, bind } = tradeTestOriginals(
+        replay,
+        deal,
+        'fill',
+        '3',
+      );
+      expect(() =>
+        readPostwarPagedTradeSourceEvidence({
+          ...input,
+          expected: {
+            ...input.expected,
+            trace: {
+              ...input.expected.trace,
+              snapshotAt: { amount: '4', unit: 'sim_millisecond' },
+            },
+          },
+        }),
+      ).toThrow('snapshot tick');
+      const result = readPostwarPagedTradeSourceEvidence(input);
+      expect(result).toMatchObject({
+        kind: 'TRADE_SOURCE_DATA_ONLY',
+        trade: {
+          dealCount: '1',
+          rows: [
+            {
+              source: { kind: 'EXECUTED_ORDER', fillRef: 'TEST_FILL' },
+              price: deal.price,
+              delivered: deal.quantity,
+              deliveries: [
+                {
+                  importCountryId: deal.buyerCountryId,
+                  exportCountryId: deal.sellerCountryId,
+                },
+              ],
+              payments: [{ settlement: { amount: '6', currency: 'GCU' } }],
+            },
+          ],
+        },
+      });
+      for (const patch of [
+        { execution: null },
+        { fill: { ...order.fill, status: 'RESERVED' } },
+        {
+          execution: {
+            ...order.execution,
+            factRef: order.fill.sellerReservationRef,
+          },
+        },
+        { execution: amend(order.execution, { fillRef: 'OTHER_FILL' }) },
+        {
+          execution: amend(order.execution, {
+            price: { ...deal.price, amount: '5' },
+          }),
+        },
+        { fill: { ...order.fill, askLimit: { ...deal.price, amount: '4' } } },
+        {
+          fill: { ...order.fill, bidLimit: { ...deal.price, currency: 'USD' } },
+        },
+        {
+          fill: {
+            ...order.fill,
+            deliveryStartAt: { amount: '4', unit: 'sim_millisecond' },
+          },
+        },
+      ])
+        expect(() =>
+          readPostwarPagedTradeSourceEvidence(
+            bind({
+              ...originals,
+              fills: amend(originals.fills, {
+                records: [{ ...order, ...patch } as typeof order],
+              }),
+            }),
+          ),
+        ).toThrow();
+    });
+  });
+
+  it('requires both independently pinned zero receipts at the exact H0 cutoff, even when the Goods page is empty', async () => {
+    const { finish, deal } = await tradeFixture(0);
+    finish([0], undefined, { observedSimTime: '0' }, 0, (replay) => {
+      const { input, originals, amend, bind } = tradeTestOriginals(
+        replay,
+        deal,
+        'zero',
+        '0',
+      );
+      expect(readPostwarPagedTradeSourceEvidence(input)).toMatchObject({
+        kind: 'TRADE_SOURCE_DATA_ONLY',
+        trade: { dealCount: '0', rows: [] },
+      });
+      for (const incomplete of [
+        { replay },
+        { replay, originals },
+        { ...input, originals: { contracts: originals.contracts } },
+        { ...input, originals: { fills: originals.fills } },
+      ])
+        expect(readPostwarPagedTradeSourceEvidence(incomplete)).toEqual({
+          kind: 'MISSING_TRADE_ORIGINALS',
+        });
+      for (const patch of [
+        { zeroConfirmation: null },
+        {
+          zeroConfirmation: amend(originals.fills.payload.zeroConfirmation!, {
+            sourceRef: 'TEST_UNRELATED',
+          }),
+        },
+        {
+          zeroConfirmation: amend(originals.fills.payload.zeroConfirmation!, {
+            scope: {
+              ...originals.fills.payload.scope,
+              admissionRef: 'TEST_STALE',
+            },
+          }),
+        },
+        { count: 'UNKNOWN' },
+        {
+          scope: {
+            ...originals.fills.payload.scope,
+            prefixFingerprint: 'sha256:' + '5'.repeat(64),
+          },
+        },
+      ])
+        expect(() =>
+          readPostwarPagedTradeSourceEvidence(
+            bind({ ...originals, fills: amend(originals.fills, patch) }),
+          ),
+        ).toThrow();
+      expect(() =>
+        readPostwarPagedTradeSourceEvidence({
+          ...input,
+          expected: {
+            ...input.expected,
+            trace: {
+              ...input.expected.trace,
+              snapshotAt: { amount: '1', unit: 'sim_millisecond' },
+            },
+          },
+        }),
+      ).toThrow('SAME_COMPLETE_PAGED_OBSERVATION');
+    });
+  });
 
   it('reconciles optional originals on the actual Worker frontier and retires the cursor on rejection', async () => {
     const { read, register, finish, fingerprint } = await tradeFixture(4);
