@@ -33,6 +33,10 @@ import {
   bindOpeningProductionDepositInstruments,
   inheritProductionDepositInstruments,
 } from '../finance/production-deposit-funding.js';
+import {
+  advanceRentHead,
+  BENEFICIAL_RENT_COLLECTION_COMMAND,
+} from '../finance/beneficial-rent-lineage.js';
 import { isMoney, Money } from '../numeric/money.js';
 import { isQuantity, Quantity } from '../numeric/quantity.js';
 import {
@@ -940,6 +944,13 @@ export function rebuildV08LedgersFromLineage(input: {
         transition.worldVersionAfter,
       );
     }
+    if (value.command.commandType === BENEFICIAL_RENT_COLLECTION_COMMAND)
+      advanceRentHead(
+        candidateFinancial,
+        value.command.countryId,
+        canonicalSha256(canonicalHashInput(transitionBinding), input.sha256Hex),
+        input.sha256Hex,
+      );
     settledFinancialBatches.push(...value.financialPostingBatches);
     let candidateInventory = inventory;
     for (const posting of value.inventoryPostings) {

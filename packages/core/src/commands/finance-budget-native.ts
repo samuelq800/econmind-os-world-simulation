@@ -88,6 +88,7 @@ import {
 } from '../opening/ledger-authority.js';
 import {
   BENEFICIAL_HOUSING_RENT_COMMAND,
+  BENEFICIAL_RENT_COLLECTION_COMMAND,
   type BeneficialHousingReclassificationReceipt,
 } from '../finance/beneficial-housing-rent.js';
 import {
@@ -1799,7 +1800,8 @@ function foldFinanceNativeBudgetMixedPrefix(
               inventory &&
               industryWorkState) ||
             (inventory && command.commandType === 'CORE_GOODS_DELIVERY_V1') ||
-            (command.commandType === BENEFICIAL_HOUSING_RENT_COMMAND &&
+            ((command.commandType === BENEFICIAL_HOUSING_RENT_COMMAND ||
+              command.commandType === BENEFICIAL_RENT_COLLECTION_COMMAND) &&
               rentOrigins !== undefined))
         ))
     )
@@ -2171,7 +2173,10 @@ function foldFinanceNativeBudgetMixedPrefix(
         worldVersion: transition.worldVersionAfter,
         eventSequence: event.sequence,
       });
-    } else if (command.commandType === BENEFICIAL_HOUSING_RENT_COMMAND) {
+    } else if (
+      command.commandType === BENEFICIAL_HOUSING_RENT_COMMAND ||
+      command.commandType === BENEFICIAL_RENT_COLLECTION_COMMAND
+    ) {
       if (!financialReplay || !financial || rentOrigins === undefined)
         invalid('RENT_REQUIRES_GENUINE_PREPARED_FINANCIAL_AND_RIGHTS_ORIGINS');
       const reduced = replayBeneficialHousingRentMixedFrame({

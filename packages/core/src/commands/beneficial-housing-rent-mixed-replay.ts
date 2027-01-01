@@ -10,11 +10,13 @@ import {
 } from './receipt.js';
 import {
   BENEFICIAL_HOUSING_RENT_COMMAND,
+  BENEFICIAL_RENT_COLLECTION_COMMAND,
   aggregateBeneficialHousingLiquidClaims,
   createBeneficialHousingRentState,
   synchronizeBeneficialHousingRentState,
   synchronizeBeneficialHousingRentStates,
   settleBeneficialHousingRent,
+  settleBeneficialRentCollection,
   type BeneficialHousingReclassificationReceipt,
   type BeneficialHousingRentState,
 } from '../finance/beneficial-housing-rent.js';
@@ -115,13 +117,16 @@ export function replayBeneficialHousingRentMixedFrame(input: {
   check(input.origins, input.financial);
   const frame = input.frame,
     command = validateCanonicalCommand(frame.command, input.sha256Hex);
+  const collection = command.commandType === BENEFICIAL_RENT_COLLECTION_COMMAND;
   if (
-    command.commandType !== BENEFICIAL_HOUSING_RENT_COMMAND ||
+    (!collection && command.commandType !== BENEFICIAL_HOUSING_RENT_COMMAND) ||
     command.officeId !== null ||
     command.worldId !== input.financial.worldId ||
     command.expectedWorldVersion !== input.financial.worldVersion ||
     frame.inventoryPostings.length !== 0 ||
-    frame.financialPostingBatches.length !== 1
+    (collection
+      ? frame.financialPostingBatches.length > 1
+      : frame.financialPostingBatches.length !== 1)
   )
     invalid('EXACT_AUTOMATIC_RENT_FRAME_REQUIRED');
   const selected = input.origins.find((o) => o.countryId === command.countryId);
@@ -163,22 +168,28 @@ export function replayBeneficialHousingRentMixedFrame(input: {
     },
     input.sha256Hex,
   );
-  const reduced = settleBeneficialHousingRent(
-    {
-      receipt: selected.receipt,
-      state: current,
-      financialBefore: input.financial,
-      command,
-      transition,
-      leaseId: p.leaseId,
-      periodIndex: p.periodIndex,
-    },
-    input.sha256Hex,
-  );
+  const source = {
+    receipt: selected.receipt,
+    state: current,
+    financialBefore: input.financial,
+    command,
+    transition,
+  };
+  const reduced = collection
+    ? settleBeneficialRentCollection(source, input.sha256Hex)
+    : settleBeneficialHousingRent(
+        { ...source, leaseId: p.leaseId, periodIndex: p.periodIndex },
+        input.sha256Hex,
+      );
+  // A zero-cash V2 accrual has an exact event and no posting. Compare the
+  // complete rederived set, including the empty case, before advancing.
   if (
     reduced.outcome !== 'APPLIED' ||
-    !reduced.posting ||
-    !same([reduced.posting], frame.financialPostingBatches)
+    (!collection && !reduced.posting) ||
+    !same(
+      reduced.posting ? [reduced.posting] : [],
+      frame.financialPostingBatches,
+    )
   )
     invalid('EXACT_CORE_RENT_POSTING_REQUIRED');
   const next = Object.freeze(

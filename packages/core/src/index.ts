@@ -183,6 +183,11 @@ export type { InventoryLedgerPosting } from './inventory/inventory-ledger.js';
 export {
   BENEFICIAL_HOUSING_RENT_COMMAND,
   BENEFICIAL_HOUSING_RENT_EVENT,
+  BENEFICIAL_RENT_COLLECTION_COMMAND,
+  BENEFICIAL_RENT_COLLECTION_EVENT,
+  readBeneficialRentStatement,
+  prepareBeneficialRentCollection,
+  settleBeneficialRentCollection,
   reclassifyBeneficialHousingSeed,
   reclassifyBeneficialHousingSeedFamily,
   verifyBeneficialHousingReclassification,
@@ -203,10 +208,15 @@ export {
   type BeneficialHousingReclassificationInput,
   type BeneficialHousingReclassificationReceipt,
   type BeneficialRentPaidReceipt,
+  type BeneficialRentCollectionDraft,
   type BeneficialHousingRentState,
   type BeneficialHousingRentDraft,
   type BeneficialHousingRentDuePeriod,
 } from './finance/beneficial-housing-rent.js';
+export type {
+  BeneficialRentCharge,
+  BeneficialRentEntry,
+} from './finance/beneficial-rent-accrual.js';
 export {
   SOCIAL_POSITION_OFFER_CREATE_COMMAND,
   SOCIAL_POSITION_OFFER_CREATED_EVENT,
