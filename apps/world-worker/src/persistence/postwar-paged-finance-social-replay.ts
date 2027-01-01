@@ -13,8 +13,10 @@ import {
   canonicalSha256,
   canonicalSerialize,
   parseSocialEmploymentServiceCommand,
+  readPostwarTradeObligations,
   SimTime,
   type SocialEmploymentReadFacts,
+  type TradeOriginalRegister,
 } from '@econmind/core';
 import {
   readPostwarNarrowGoodsLifecycleFrontier,
@@ -82,11 +84,30 @@ function captureGoodsHistory(request?: GoodsHistoryRequest) {
         observedSimTime: request.observedSimTime,
       };
 }
-type GoodsFrontierRequest = Readonly<{ observedSimTime: string }>;
+type GoodsFrontierRequest = Readonly<{
+  observedSimTime: string;
+  /** Optional evidence under the same held source cutoff. An absent register
+   * leaves commercial obligations unknown, even when no Goods are in flight. */
+  tradeOriginals?: Readonly<{
+    register: TradeOriginalRegister;
+    expectedRegisterFingerprint: string;
+  }>;
+}>;
 function captureGoodsFrontier(request?: GoodsFrontierRequest) {
-  return request === undefined
-    ? undefined
-    : { observedSimTime: request.observedSimTime };
+  if (request === undefined) return undefined;
+  const { observedSimTime, tradeOriginals } = request;
+  return {
+    observedSimTime,
+    ...(tradeOriginals === undefined
+      ? {}
+      : {
+          tradeOriginals: {
+            register: tradeOriginals.register,
+            expectedRegisterFingerprint:
+              tradeOriginals.expectedRegisterFingerprint,
+          },
+        }),
+  };
 }
 export interface PostwarPagedGoodsFrontier {
   readonly classification: 'COMPLETE_PAGED_GOODS_OBLIGATION_DATA_NOT_EXECUTION_AUTHORITY';
@@ -95,6 +116,7 @@ export interface PostwarPagedGoodsFrontier {
   readonly head: FinanceSocialReplayHead;
   readonly observedSimTime: string;
   readonly obligations: readonly Readonly<PostwarNarrowGoodsLifecycleFrontier>[];
+  readonly trade?: ReturnType<typeof readPostwarTradeObligations>;
 }
 export interface PostwarPagedFinanceSocialReplay {
   /** Whole narrow Goods frontier, not a schedule or an admission. */
@@ -240,8 +262,8 @@ export function finishPostwarPagedReplay(input: {
     expectedHead,
     goodsHistory,
   } = input;
-  const goodsFrontier = captureGoodsFrontier(input.goodsFrontier);
   try {
+    const goodsFrontier = captureGoodsFrontier(input.goodsFrontier);
     const view = readFinanceSocialReplayContinuation(continuation);
     if (
       !view.complete ||
@@ -280,6 +302,16 @@ export function finishPostwarPagedReplay(input: {
           frames: view.lastPage.frames,
           sha256Hex: sha,
         }),
+        ...(goodsFrontier.tradeOriginals === undefined
+          ? {}
+          : {
+              trade: readPostwarTradeObligations({
+                ...goodsFrontier.tradeOriginals,
+                view,
+                observedSimTime: observed.toCanonicalValue(),
+                sha256Hex: sha,
+              }),
+            }),
       });
     }
     return Object.freeze({

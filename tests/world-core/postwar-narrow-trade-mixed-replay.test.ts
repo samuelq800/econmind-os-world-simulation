@@ -1,10 +1,12 @@
 /** Full ordered TEST_ONLY Core economic frames, never a DB/source approval. */
 import { describe, it, expect } from 'vitest';
 import * as C from '../../packages/core/src/index.js';
+import { tradeReceiptBalances } from '../../packages/core/src/transfers/postwar-trade-obligations.js';
 import {
   prepareFinanceSocialReplayContinuation,
   appendFinanceSocialReplayPage,
   readPostwarNarrowGoodsReceiptHistory,
+  readFinanceSocialReplayContinuation,
   retireFinanceSocialReplayContinuation,
 } from '../../packages/core/src/commands/finance-social-replay-continuation.js';
 import {
@@ -280,13 +282,14 @@ function goodsFrame(
   frames: readonly FinanceNativeBudgetCanonicalFrame[],
   kind: 'RESERVE' | 'SHIP' | 'DELIVER',
   transfer?: C.CanonicalCommand,
+  lot = '',
 ): FinanceNativeBudgetCanonicalFrame {
   const current = f.replay(frames),
     version = current.budgetState.worldVersion,
     after = String(BigInt(version) + 1n),
     source = f.f.source,
     trade = f.f.trade,
-    id = 'COMMAND_GOODS_' + kind;
+    id = 'COMMAND_GOODS_' + kind + lot;
   const payload =
     kind === 'RESERVE'
       ? {
@@ -316,7 +319,7 @@ function goodsFrame(
             kind === 'SHIP'
               ? 'core-goods-shipment-v1'
               : 'core-goods-delivery-v1',
-          shipmentId: 'SHIPMENT_GOODS_TEST_ONLY',
+          shipmentId: 'SHIPMENT_GOODS_TEST_ONLY' + lot,
           transferCommandId: transfer!.commandId,
           transferFingerprint: transfer!.fingerprint,
           ...(kind === 'DELIVER'
@@ -392,7 +395,7 @@ function goodsFrame(
                 kind === 'SHIP'
                   ? 'narrow-treasury-gcu-shipment-event-v1'
                   : 'narrow-treasury-gcu-delivery-event-v1',
-              shipmentId: 'SHIPMENT_GOODS_TEST_ONLY',
+              shipmentId: 'SHIPMENT_GOODS_TEST_ONLY' + lot,
               transferCommandId: transfer!.commandId,
               transferFingerprint: transfer!.fingerprint,
             },
@@ -433,7 +436,7 @@ function goodsFrame(
           ...source,
           bucket: 'RESERVED',
           reservationId: C.inventoryReservationId(
-            'RESERVATION_GOODS_TEST_ONLY',
+            'RESERVATION_GOODS_TEST_ONLY' + lot,
           ),
         }),
       },
@@ -475,9 +478,9 @@ function goodsFrame(
     inventoryState: inventory,
     financialState: current.financial,
     inventoryPostingId: C.inventoryPostingId('POSTING_' + id),
-    financialBatchId: C.financialPostingBatchId('BATCH_GOODS_DELIVERY'),
-    buyerTreasuryLegId: C.financialPostingLegId('LEG_GOODS_BUYER'),
-    sellerSettlementLegId: C.financialPostingLegId('LEG_GOODS_SELLER'),
+    financialBatchId: C.financialPostingBatchId('BATCH_GOODS_DELIVERY' + lot),
+    buyerTreasuryLegId: C.financialPostingLegId('LEG_GOODS_BUYER' + lot),
+    sellerSettlementLegId: C.financialPostingLegId('LEG_GOODS_SELLER' + lot),
     buyerTreasury: current.financial.accounts.find(
       (a) =>
         a.accountId ===
@@ -1011,7 +1014,9 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
     const finish = (
       ends: number[],
       goodsHistory?: typeof order,
-      goodsFrontier?: { observedSimTime: string },
+      goodsFrontier?: Parameters<
+        typeof finishPostwarPagedReplay
+      >[0]['goodsFrontier'],
       finalFrameCount = 5,
     ) => {
       const anchor = {
@@ -1084,6 +1089,459 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
       buyer: f.f.trade.countries.buyer,
     };
   }
+
+  async function tradeFixture(n: number) {
+    const { finish, reserve, delivery } = await historyFixture();
+    const D = await import('@econmind/core');
+    const view = finish([n], undefined, undefined, n).view;
+    const terms = D.parseNarrowTreasuryGcuTransferTerms(reserve.command);
+    const destination = D.parseNarrowTreasuryGcuDeliveryTerms({
+      deliveryCommand: delivery.command,
+      transferCommand: reserve.command,
+      sha256Hex: sha,
+    }).destination;
+    const deal = {
+      basis: {
+        kind: 'ACTIVE_SIGNED_CONTRACT',
+        contractRef: 'TEST_CONTRACT',
+        versionRef: 'V1',
+        activeSignedVersionRef: 'V1',
+        sellerSignatureRef: 'TEST_SELLER_SIGNED',
+        buyerSignatureRef: 'TEST_BUYER_SIGNED',
+      },
+      sellerCountryId: terms.sellerCountryId,
+      buyerCountryId: terms.buyerCountryId,
+      commodityId: terms.commodityId,
+      quantity: terms.quantity.toCanonicalValue(),
+      price: terms.price.toCanonicalValue(),
+      effectiveSimTime: '1',
+      deliveryDueSimTime: '2',
+      deliveryLocationId: destination.physicalLocationId,
+      transfers:
+        n < 3
+          ? []
+          : [
+              {
+                commandId: reserve.command.commandId,
+                fingerprint: reserve.command.fingerprint,
+              },
+            ],
+    } as const satisfies C.TradeDealOriginal;
+    const register = {
+      schemaVersion: 'complete-trade-originals-v1',
+      worldId: view.worldId,
+      seedFingerprint: view.seedFingerprint,
+      head: view.head,
+      observedSimTime: '3',
+      contracts: { sourceRef: 'TEST_CONTRACT_REGISTER', count: '1' },
+      fills: { sourceRef: 'TEST_FILL_REGISTER', count: '0' },
+      deals: [deal],
+    } as const satisfies C.TradeOriginalRegister;
+    const fingerprint = (r: C.TradeOriginalRegister) =>
+      D.canonicalSha256(D.canonicalHashInput(r), sha);
+    const read = (
+      r: C.TradeOriginalRegister = register,
+      replay = view,
+      expected = fingerprint(r),
+    ) =>
+      D.readPostwarTradeObligations({
+        view: replay,
+        observedSimTime: '3',
+        register: r,
+        expectedRegisterFingerprint: expected,
+        sha256Hex: sha,
+      });
+    return {
+      view,
+      finish,
+      delivery,
+      destination,
+      deal,
+      register,
+      read,
+      fingerprint,
+    };
+  }
+
+  it('reconciles optional originals on the actual Worker frontier and retires the cursor on rejection', async () => {
+    const { read, register, finish, fingerprint } = await tradeFixture(4);
+    const observe = (digest: string) =>
+      finish(
+        [2, 3, 4],
+        undefined,
+        {
+          observedSimTime: '3',
+          tradeOriginals: { register, expectedRegisterFingerprint: digest },
+        },
+        4,
+      ).goodsFrontier!;
+    const result = observe(fingerprint(register));
+    expect(result.trade).toEqual(read());
+    expect(result.obligations[0]!.transferCommandId).toBe(
+      result.trade!.rows[0]!.transferCommandIds[0],
+    );
+    expect(() => observe('sha256:' + 'f'.repeat(64))).toThrow('exact complete');
+    expect(
+      finish([4], undefined, { observedSimTime: '3' }, 4).goodsFrontier,
+    ).not.toHaveProperty('trade');
+  });
+
+  it('retains unreserved, reserved and in-transit commitments without inventing stock, payment or a late fee', async () => {
+    for (const n of [2, 3, 4]) {
+      const { read, view, register, deal } = await tradeFixture(n);
+      const before = distSerialize(view.result);
+      const row = read().rows[0]!;
+      expect(row).toMatchObject({
+        deliveries: [],
+        payments: [],
+        deliveredUnpaid: { amount: '0' },
+        undelivered: { amount: '2', unit: 'tonne' },
+        unsettledContractValue: { amount: '6', currency: 'GCU' },
+        overdueDelivery: true,
+        deliveryLocationId: deal.deliveryLocationId,
+      });
+      expect(row).not.toHaveProperty('penalty');
+      const order = {
+        ...deal,
+        basis: {
+          kind: 'EXECUTED_ORDER',
+          fillRef: 'TEST_FILL',
+          buyOrderRef: 'BUY',
+          sellOrderRef: 'SELL',
+        },
+      } as const;
+      expect(
+        read({
+          ...register,
+          contracts: { ...register.contracts, count: '0' },
+          fills: { ...register.fills, count: '1' },
+          deals: [order],
+        }).rows[0],
+      ).toMatchObject({ ...row, source: order.basis });
+      expect(distSerialize(view.result)).toBe(before);
+    }
+  });
+
+  it('joins the actual delivery to its independently applied GCU batch once across Worker pages', async () => {
+    const { read, register, finish, view, delivery, destination } =
+      await tradeFixture(5);
+    const before = distSerialize(view.result);
+    const result = read();
+    expect(result).toEqual(read(register, finish([2, 3, 4, 5]).view));
+    expect(result.rows).toHaveLength(1);
+    const batch = delivery
+      .financialPostingBatches[0] as C.FinancialPostingBatch;
+    expect(result.rows[0]).toMatchObject({
+      deliveries: [
+        {
+          inventoryPostingId: (
+            delivery.inventoryPostings[0] as C.InventoryPosting
+          ).postingId,
+          simTime: '1',
+          titleHolderId: destination.titleHolderId,
+          riskBearerId: destination.riskBearerId,
+          economicRecognitionId: destination.economicRecognitionId,
+          exportCountryId: register.deals[0].sellerCountryId,
+          importCountryId: register.deals[0].buyerCountryId,
+          quantity: { amount: '2', unit: 'tonne' },
+        },
+      ],
+      payments: [
+        {
+          financialBatchId: batch.batchId,
+          financialBatchFingerprint: batch.fingerprint,
+          settlement: { amount: '6', currency: 'GCU' },
+        },
+      ],
+      delivered: { amount: '2' },
+      paid: { amount: '6' },
+      undelivered: { amount: '0' },
+      deliveredUnpaid: { amount: '0' },
+      unsettledContractValue: { amount: '0' },
+      overdueDelivery: false,
+    });
+    expect(distSerialize(view.result)).toBe(before);
+  });
+
+  it('accepts zero only with explicit pinned empty contract and fill registers and no replayed transfer', async () => {
+    const { read, register, view, fingerprint, finish } = await tradeFixture(2);
+    const empty = {
+      ...register,
+      contracts: { ...register.contracts, count: '0' },
+      deals: [],
+    };
+    expect(read(empty)).toMatchObject({ dealCount: '0', rows: [] });
+    const h0 = finish([0], undefined, undefined, 0).view;
+    const initial = { ...empty, head: h0.head, observedSimTime: '0' };
+    expect(
+      finish(
+        [0],
+        undefined,
+        {
+          observedSimTime: '0',
+          tradeOriginals: {
+            register: initial,
+            expectedRegisterFingerprint: fingerprint(initial),
+          },
+        },
+        0,
+      ).goodsFrontier?.trade,
+    ).toMatchObject({ dealCount: '0', rows: [] });
+    expect(() => read({ ...empty, contracts: null as never })).toThrow(
+      'exact complete',
+    );
+    expect(() => read({ ...empty, observedSimTime: '2' })).toThrow(
+      'exact complete',
+    );
+    expect(() =>
+      read({ ...empty, seedFingerprint: 'sha256:' + 'b'.repeat(64) }),
+    ).toThrow('exact complete');
+    expect(() => read(empty, view, fingerprint(register))).toThrow(
+      'exact complete',
+    );
+    expect(() => read({ ...register, deals: [] })).toThrow('complete coverage');
+    expect(() =>
+      read({ ...empty, fills: { ...empty.fills, count: 'UNKNOWN' } }),
+    ).toThrow('complete coverage');
+    expect(() => read(empty, { ...view })).toThrow(
+      'genuine issued replay view',
+    );
+    expect(() =>
+      read({ ...empty, head: { worldVersion: '0', eventSequence: '0' } }),
+    ).toThrow('exact complete');
+    const posted = await tradeFixture(3);
+    expect(() => posted.read({ ...empty, head: posted.view.head })).toThrow(
+      'complete coverage',
+    );
+  });
+
+  it('rejects unsigned plans, stale versions, changed price, parties, location, tick, duplicate or spliced evidence', async () => {
+    const { read, register, deal, view, fingerprint } = await tradeFixture(5);
+    for (const changed of [
+      { basis: { kind: 'UNSIGNED_PLAN' } },
+      { basis: { ...deal.basis, activeSignedVersionRef: 'V2' } },
+      {
+        basis: {
+          ...deal.basis,
+          sellerSignatureRef: deal.basis.buyerSignatureRef,
+        },
+      },
+      {
+        basis: {
+          kind: 'EXECUTED_ORDER',
+          buyOrderRef: 'ORDER',
+          sellOrderRef: 'ORDER',
+          fillRef: 'FILL',
+        },
+      },
+      { buyerCountryId: deal.sellerCountryId },
+      { quantity: { ...deal.quantity, amount: '1' } },
+      { price: { ...deal.price, amount: '1' } },
+      { price: { ...deal.price, currency: 'USD' } },
+      { deliveryDueSimTime: '0' },
+      { effectiveSimTime: '2' },
+      { deliveryLocationId: 'OTHER_PORT' },
+      {
+        transfers: [
+          { ...deal.transfers[0], fingerprint: 'sha256:' + 'd'.repeat(64) },
+        ],
+      },
+      { transfers: null },
+      { transfers: [] },
+      { transfers: [...deal.transfers, ...deal.transfers] },
+      { penalty: '4' },
+    ])
+      expect(() =>
+        read({
+          ...register,
+          deals: [{ ...deal, ...changed } as C.TradeDealOriginal],
+        }),
+      ).toThrow();
+    expect(() => read({ ...register, deals: [deal, deal] })).toThrow(
+      'duplicate',
+    );
+    expect(() =>
+      read({
+        ...register,
+        contracts: { ...register.contracts, count: '2' },
+        deals: [
+          deal,
+          { ...deal, basis: { ...deal.basis, contractRef: 'OTHER_CONTRACT' } },
+        ],
+      }),
+    ).toThrow('unique committed Goods transfer');
+    expect(() =>
+      read(
+        { ...register, deals: [{ ...deal, deliveryDueSimTime: '5' }] },
+        view,
+        fingerprint(register),
+      ),
+    ).toThrow('exact complete');
+  });
+
+  it('recognizes only the delivered lot for a partly fulfilled order, never the agreed total', async () => {
+    const { deal, register, read } = await tradeFixture(5);
+    const order = {
+      ...deal,
+      basis: {
+        kind: 'EXECUTED_ORDER',
+        fillRef: 'TEST_FILL',
+        buyOrderRef: 'BUY',
+        sellOrderRef: 'SELL',
+      },
+      quantity: { amount: '2.5', unit: 'tonne' },
+    } as const;
+    const result = read({
+      ...register,
+      contracts: { ...register.contracts, count: '0' },
+      fills: { ...register.fills, count: '1' },
+      deals: [order],
+    });
+    expect(result.rows[0]).toMatchObject({
+      quantity: { amount: '2.5' },
+      delivered: { amount: '2' },
+      paid: { amount: '6' },
+      undelivered: { amount: '0.5' },
+      unsettledContractValue: { amount: '1.5' },
+      deliveredUnpaid: { amount: '0' },
+      prepaid: { amount: '0' },
+      overdueDelivery: true,
+    });
+    expect(result.rows[0]!.deliveries[0]!.quantity.amount).toBe('2');
+  });
+
+  it('allocates two distinct committed lots to one signed contract without releasing the second in-transit balance', async () => {
+    const { f, frames, reserve } = await chain();
+    const second = goodsFrame(f, frames, 'RESERVE', undefined, '_SECOND');
+    frames.push(second);
+    frames.push(goodsFrame(f, frames, 'SHIP', second.command, '_SECOND'));
+    const expectedHead = { worldVersion: '7', eventSequence: '7' };
+    const opening = prepareFinanceSocialReplayContinuation(
+      {
+        opening: f.f.ledgers,
+        socialCountries: [f.social],
+        fxOriginals: f.fxOriginals,
+        openingEncumbrances: f.openingEncumbrances,
+        expectedHead,
+      },
+      sha,
+    );
+    const continuation = appendFinanceSocialReplayPage({
+      continuation: opening,
+      sha256Hex: sha,
+      page: {
+        schemaVersion: 'finance-social-replay-page-v1',
+        worldId: world,
+        seedFingerprint: f.f.seed.fingerprint,
+        fromHead: { worldVersion: '0', eventSequence: '0' },
+        throughHead: expectedHead,
+        expectedHead,
+        frames,
+        framesSha256: C.canonicalSha256(C.canonicalHashInput(frames), sha),
+      },
+    });
+    try {
+      const view = readFinanceSocialReplayContinuation(continuation);
+      const { deal, register } = await tradeFixture(5);
+      const full = {
+        ...register,
+        head: expectedHead,
+        deals: [
+          {
+            ...deal,
+            quantity: { amount: '4', unit: 'tonne' },
+            transfers: [reserve, second].map(({ command }) => ({
+              commandId: command.commandId,
+              fingerprint: command.fingerprint,
+            })),
+          },
+        ],
+      };
+      const observe = (r: C.TradeOriginalRegister) =>
+        C.readPostwarTradeObligations({
+          view,
+          observedSimTime: '3',
+          register: r,
+          expectedRegisterFingerprint: C.canonicalSha256(
+            C.canonicalHashInput(r),
+            sha,
+          ),
+          sha256Hex: sha,
+        });
+      expect(observe(full).rows[0]).toMatchObject({
+        transferCommandIds: [
+          reserve.command.commandId,
+          second.command.commandId,
+        ],
+        delivered: { amount: '2' },
+        undelivered: { amount: '2' },
+        paid: { amount: '6' },
+        deliveredUnpaid: { amount: '0' },
+        unsettledContractValue: { amount: '6' },
+      });
+      expect(() =>
+        observe({
+          ...full,
+          deals: [
+            { ...full.deals[0]!, quantity: { amount: '3', unit: 'tonne' } },
+          ],
+        }),
+      ).toThrow('original terms');
+    } finally {
+      retireFinanceSocialReplayContinuation(continuation);
+    }
+  });
+
+  it('distinguishes delivered-unpaid, paid-undelivered and partial receipts and rejects repeats', () => {
+    // Independent accounting examples only. A V10 replay cannot be stripped
+    // of its actual settlement, which remains atomic in the live reducer.
+    const shipment = (id: string, amount: string) => ({
+      inventoryPostingId: id,
+      quantity: { amount, unit: 'tonne' },
+    });
+    const payment = (id: string, amount: string) => ({
+      financialBatchId: id,
+      settlement: { amount, currency: 'GCU' },
+    });
+    const amounts = (
+      goods: ReturnType<typeof shipment>[],
+      cash: ReturnType<typeof payment>[],
+    ) =>
+      tradeReceiptBalances(
+        C.Quantity.from('2.5', 'tonne'),
+        C.Price.from('3.2', 'GCU', 'tonne'),
+        goods,
+        cash,
+      );
+    expect(amounts([shipment('D1', '2.5')], [])).toMatchObject({
+      undelivered: { amount: '0' },
+      deliveredUnpaid: { amount: '8' },
+      prepaid: { amount: '0' },
+    });
+    expect(amounts([], [payment('P1', '8')])).toMatchObject({
+      undelivered: { amount: '2.5' },
+      deliveredUnpaid: { amount: '0' },
+      prepaid: { amount: '8' },
+    });
+    expect(
+      amounts(
+        [shipment('D1', '0.25'), shipment('D2', '0.75')],
+        [payment('P1', '0.1')],
+      ),
+    ).toMatchObject({
+      undelivered: { amount: '1.5' },
+      deliveredUnpaid: { amount: '3.1' },
+      unsettledContractValue: { amount: '7.9' },
+    });
+    expect(() =>
+      amounts([shipment('D1', '1'), shipment('D1', '1')], []),
+    ).toThrow('unique positive delivery');
+    expect(() => amounts([], [payment('P1', '1'), payment('P1', '2')])).toThrow(
+      'unique positive payment',
+    );
+    expect(() => amounts([shipment('D1', '2.6')], [])).toThrow();
+    expect(() => amounts([], [payment('P1', '9')])).toThrow();
+  });
 
   it('discovers each genuine unfinished Goods operation from a complete bounded Worker replay', async () => {
     const { finish, reserve, shipment } = await historyFixture();
