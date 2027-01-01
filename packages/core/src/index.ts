@@ -102,6 +102,12 @@ export * from './serialization/canonical.js';
 export * from './time/simulation-clock.js';
 export * from './time/deterministic-order.js';
 export * from './time/simulation-scheduler.js';
+export {
+  prepareDailySettlementEvidence,
+  type DailyBusinessOriginal,
+  type DailySettlementEvidence,
+  type DailyStageOriginal,
+} from './time/daily-settlement-evidence.js';
 export * from './transfers/narrow-treasury-gcu-delivery.js';
 export * from './transfers/narrow-treasury-gcu-transfer.js';
 export * from './versions.js';
