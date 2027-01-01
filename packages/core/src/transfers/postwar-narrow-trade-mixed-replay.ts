@@ -52,6 +52,11 @@ function movement(
   });
 }
 type Movement = ReturnType<typeof movement>;
+type Payment = Readonly<{
+  financialBatchId: string;
+  financialBatchFingerprint: string;
+  settlement: Readonly<{ amount: string; currency: string }>;
+}>;
 export interface PostwarNarrowGoodsReplayEntry {
   readonly transfer: CanonicalCommand;
   readonly reservation: InventoryAccount;
@@ -59,13 +64,13 @@ export interface PostwarNarrowGoodsReplayEntry {
   readonly delivered: boolean;
   readonly reservationEvidence: Movement;
   readonly shipmentEvidence: Movement | null;
-  readonly deliveryEvidence: Readonly<
-    Movement & {
-      financialBatchId: string;
-      financialBatchFingerprint: string;
-      settlement: Readonly<{ amount: string; currency: string }>;
-    }
-  > | null;
+  /** Retain the actual destination through page retirement. A planned
+   * destination or a later stock balance cannot establish delivery. */
+  readonly deliveredTo?: ReturnType<
+    typeof parseNarrowTreasuryGcuDeliveryTerms
+  >['destination'];
+  readonly paymentEvidence?: Payment;
+  readonly deliveryEvidence: Readonly<Movement & Payment> | null;
 }
 function invalid(reason: string): never {
   throw new DomainError(
@@ -302,19 +307,24 @@ export function replayPostwarNarrowGoodsFrame(input: {
       expected = reduced.posting;
       inventory = reduced.inventory.state;
       financial = reduced.financial.state;
+      // Both validated legs record the same payment, independently of stock.
+      const payment = Object.freeze({
+        financialBatchId: reduced.settlement.batchId,
+        financialBatchFingerprint: reduced.settlement.fingerprint,
+        settlement: Object.freeze(
+          reduced.settlement.legs[0]!.amount.toCanonicalValue(),
+        ),
+      });
       entries.set(
         entry.transfer.commandId,
         Object.freeze({
           ...entry,
           delivered: true,
+          deliveredTo: terms.destination,
+          paymentEvidence: payment,
           deliveryEvidence: Object.freeze({
             ...movement(frame, expected),
-            financialBatchId: reduced.settlement.batchId,
-            financialBatchFingerprint: reduced.settlement.fingerprint,
-            // Both legs represent the same payment. Count it only once.
-            settlement: Object.freeze(
-              reduced.settlement.legs[0]!.amount.toCanonicalValue(),
-            ),
+            ...payment,
           }),
         }),
       );
