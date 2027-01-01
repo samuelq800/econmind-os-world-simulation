@@ -1,6 +1,9 @@
 import { industryWageHeadHandoffCases } from '../support/industry-wage-head-handoff-cases.js';
 import { readNewIndustryWageCutoffFrom } from '../../apps/world-worker/src/persistence/postwar-industry-wage-publication-cutoff.js';
 import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { createAuthenticatedCurrentSeatService } from '../../apps/world-api/src/integration/authenticated-current-seat-service.js';
+import { readConfig } from '../support/G-executor-slices-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import { AUTHENTICATED_OFFICE_COMMAND_PATH } from '@econmind/core/authenticated-office-command-contract';
 import { createBoundedAuthenticatedOfficeCommandService } from '../../apps/world-api/src/integration/bounded-authenticated-office-command-service.js';
@@ -12,6 +15,9 @@ import { createRegisteredManualQueueCheck } from '../../apps/world-api/src/runti
 import { createRegisteredResident } from '../../apps/world-api/src/runtime/registered-resident-consumer.js';
 import {
   advanceClockInput,
+  AUTHENTICATED_CURRENT_SEAT_SCHEMA,
+  CANONICAL_OFFICE_IDS,
+  OFFICE_DEFINITIONS,
   advanceRunningSimulationScheduler,
   createSimulationScheduler,
   scheduleEventInput,
@@ -27,6 +33,7 @@ import {
 } from '@econmind/core';
 import {
   createManualOfficeIntakeRuntime,
+  manualOfficeCommandCapability,
   type ManualOfficeIntakeRuntime,
 } from '../../apps/world-worker/dist/intake/postgres-office-command-intake.js';
 import { createAuthenticatedOfficeCommandService } from '../../apps/world-api/src/integration/authenticated-office-command-service.js';
@@ -316,6 +323,218 @@ describe('SHARED1 conditional positive manual intake: real server composition + 
     });
     await f.runtime.consumer.stop();
   });
+  it('binds six distinct teammates to their own seats and settles one Captain decision exactly once', async () => {
+    // Six independently signed TEST_ONLY identities share one team. PGlite has
+    // one session, so these are sequential requests at the same World version.
+    const f = await positiveFixture();
+    const { worldId, countryId, commandId, idempotencyKey } = f.request;
+    const team = (
+      [
+        ['CAPTAIN', 'CAPTAIN_POLITICAL_CAPITAL_ALLOCATE_V1', 'CAPTAIN_CABINET'],
+        [
+          'CENTRAL_BANK',
+          'CORE_CENTRAL_BANK_OMO_V1',
+          'CENTRAL_BANK_MONETARY_POLICY',
+        ],
+        ['FINANCE', 'CORE_FINANCE_BUDGET_APPROPRIATION_V1', 'FINANCE_BUDGET'],
+        ['INDUSTRY', 'CORE_INDUSTRY_RUN_SCHEDULE_V1', 'INDUSTRY_PRODUCTION'],
+        ['SOCIAL', 'CORE_SOCIAL_EMPLOYMENT_SERVICE_PLAN_V1', 'SOCIAL_LABOUR'],
+        ['TRADE', 'CORE_GOODS_TRANSFER_V1', 'TRADE_CONTRACTS'],
+      ] as const
+    ).map(([officeId, commandType, capability]) => ({
+      officeId,
+      commandType,
+      capability,
+      subject: officeId === 'CAPTAIN' ? SUBJECT : randomUUID(),
+      actor: 'ACTOR_TEST_ONLY_' + officeId,
+    }));
+    expect(team.map((m) => m.officeId).sort()).toEqual(
+      [...CANONICAL_OFFICE_IDS].sort(),
+    );
+    const actors = new Map<string, string>(
+      team.map((m) => [m.subject, m.actor]),
+    );
+    expect(actors.size).toBe(6);
+    for (const { subject, officeId, commandType, capability } of team) {
+      expect(manualOfficeCommandCapability({ officeId, commandType })).toBe(
+        capability,
+      );
+      expect(OFFICE_DEFINITIONS[officeId].capabilities).toContain(capability);
+      if (officeId !== 'CAPTAIN')
+        await f.addTeamSeat(
+          subject,
+          officeId,
+          capability,
+          'SEAT_TEST_ONLY_' + officeId,
+        );
+    }
+    expect(
+      (
+        await f.admin(
+          `select team_id, count(distinct auth_subject)::int as members
+       from world_v2.runtime_read_seat where world_id=$1 and country_id=$2 group by team_id`,
+          [worldId, countryId],
+        )
+      ).rows,
+    ).toEqual([{ team_id: 'TEAM_TEST_ONLY', members: 6 }]);
+
+    const seats = createAuthenticatedCurrentSeatService(readConfig(f.config));
+    const commands = createAuthenticatedOfficeCommandService({
+      ...f.config,
+      runtime: f.runtime,
+      resolveActorId: async (subject) => actors.get(subject) ?? null,
+    });
+    const submit = (subject: string, request = f.request) =>
+      commands.handle({
+        authorization: 'Bearer ' + f.token(subject),
+        request: f.envelope(request),
+      });
+    const receipt = (subject: string) =>
+      readAuthenticatedPostgresFinalCommandReceipt({
+        executor: { query: ({ text, values }) => f.admin(text, [...values]) },
+        identity: { worldId, commandId, idempotencyKey },
+        authSubject: parseSupabaseAuthSubject(subject),
+      });
+    try {
+      for (const { subject, officeId } of team) {
+        expect(
+          await seats.handle({
+            authorization: 'Bearer ' + f.token(subject),
+            request: {
+              schemaVersion: AUTHENTICATED_CURRENT_SEAT_SCHEMA,
+              requestId: randomUUID(),
+            },
+          }),
+        ).toMatchObject({
+          httpStatus: 200,
+          body: {
+            ok: true,
+            session: { authSubjectId: subject },
+            bindings: [
+              {
+                identity: {
+                  authSubjectId: subject,
+                  worldId,
+                  countryId,
+                  officeId,
+                },
+              },
+            ],
+          },
+        });
+        if (officeId === 'CAPTAIN') {
+          expect(await submit(subject)).toMatchObject({
+            httpStatus: 202,
+            body: { ok: true, state: { status: 'QUEUED', source: 'NEW' } },
+          });
+        } else {
+          expect(await submit(subject)).toMatchObject({
+            httpStatus: 403,
+            body: {
+              ok: false,
+              error: { code: 'CURRENT_SEAT_OR_ADMISSION_REQUIRED' },
+            },
+          });
+        }
+      }
+      expect(await submit(SUBJECT)).toMatchObject({
+        httpStatus: 200,
+        body: {
+          state: { status: 'QUEUED', source: 'EXISTING', submitted: false },
+        },
+      });
+      expect(
+        await submit(SUBJECT, {
+          ...f.request,
+          commandId: 'COMMAND_OTHER_DECISION',
+          idempotencyKey: 'KEY_OTHER_DECISION',
+          payload: {
+            ...(f.request.payload as object),
+            amount: { amount: '1.25', unit: 'political_capital' },
+          },
+        }),
+      ).toMatchObject({
+        httpStatus: 409,
+        body: { error: { code: 'OFFICE_QUEUE_BUSY', retryable: false } },
+      });
+      expect(await receipt(SUBJECT)).toBeNull();
+      f.runtime.consumer.startPreparation();
+      expect(await f.runtime.consumer.consumeOnce()).toMatchObject({
+        status: 'PROCESSED',
+        receipt: { outcome: 'COMMITTED' },
+      });
+      expect(await submit(SUBJECT)).toMatchObject({
+        httpStatus: 200,
+        body: {
+          state: { status: 'FINALIZED', source: 'EXISTING', submitted: false },
+        },
+      });
+      expect(await f.runtime.consumer.consumeOnce()).toEqual({
+        status: 'IDLE',
+      });
+      const final = await receipt(SUBJECT);
+      expect(final?.eventIds).toHaveLength(1);
+      expect(final).toMatchObject({
+        worldId,
+        commandId,
+        idempotencyKey,
+        outcome: 'COMMITTED',
+        worldVersionBefore: '0',
+        worldVersionAfter: '1',
+      });
+      for (const member of team)
+        if (member.officeId !== 'CAPTAIN')
+          expect(await receipt(member.subject)).toBeNull();
+      const balance = (amount: string) => ({
+        amount,
+        unit: 'political_capital',
+      });
+      expect(
+        (
+          await f.admin(
+            `select s.auth_subject::text,s.actor_id,s.office_id,s.command_fingerprint,
+                q.queue_state,q.attempt_count::int,e.event_id,e.event_type,
+                e.canonical_payload::jsonb->'capitalAfter' as capital
+           from world_v2.command_submission s join world_v2.command_queue q using(world_id,command_id)
+           join world_v2.authoritative_event e on e.world_id=s.world_id and e.causation_command_id=s.command_id
+          where s.world_id=$1 and s.command_id=$2`,
+            [worldId, commandId],
+          )
+        ).rows,
+      ).toEqual([
+        {
+          auth_subject: SUBJECT,
+          actor_id: 'ACTOR_TEST_ONLY_CAPTAIN',
+          office_id: 'CAPTAIN',
+          command_fingerprint: final?.commandFingerprint,
+          queue_state: 'FINALIZED',
+          attempt_count: 1,
+          event_id: final?.eventIds[0],
+          event_type: 'CAPTAIN_POLITICAL_CAPITAL_ALLOCATED_V1',
+          capital: expect.objectContaining({
+            countryRef: countryId,
+            total: balance('42'),
+            // One transfer of 2.75 from 11.5 to 6.25, even after retry.
+            buckets: expect.arrayContaining([
+              { bucket: 'FISCAL_REFORM', balance: balance('8.75') },
+              { bucket: 'INDUSTRIAL_STRATEGY', balance: balance('9') },
+            ]),
+          }),
+        },
+      ]);
+      expect(await f.counts()).toEqual({
+        command_submission: 1,
+        command_queue: 1,
+        command_receipt: 1,
+        authoritative_event: 1,
+        financial_posting_batch: 0,
+        inventory_posting: 0,
+      });
+    } finally {
+      await f.runtime.consumer.stop();
+    }
+  });
+
   const nativePilot = process.env.WORLD_RHEA_PILOT_NATIVE === '1';
   it(`recovers one Rhea Captain decision and reconciles its durable allocation after retry / ${nativePilot ? 'native PostgreSQL 17' : 'PGlite'}`, async () => {
     // Synthetic seat, TEST_ONLY source and disposable local database. No release

@@ -165,24 +165,32 @@ export async function fixture(
       fingerprint,
     ],
   );
-  for (const capability of ['READ', cap])
+  async function addTeamSeat(
+    subject: string,
+    officeId: ManualOfficeCommandRequestDto['officeId'],
+    capability: string,
+    seatRef: string,
+  ) {
+    for (const grant of ['READ', capability])
+      await db.query(
+        "insert into world_v2.current_commit_authorization values($1,$2,$3,$4,$5,'TEAM_TEST_ONLY','REV_1',true,now())",
+        [runtimeWorld, subject, country, officeId, grant],
+      );
     await db.query(
-      "insert into world_v2.current_commit_authorization values($1,$2,$3,$4,$5,'TEAM_TEST_ONLY','REV_1',true,now())",
-      [runtimeWorld, SUBJECT, country, office, capability],
+      "insert into world_v2.runtime_read_seat(seat_ref,world_id,auth_subject,country_id,office_id,team_id,authorization_revision) values($1,$2,$3,$4,$5,'TEAM_TEST_ONLY','REV_1')",
+      [seatRef, runtimeWorld, subject, country, officeId],
     );
-  await db.query(
-    "insert into world_v2.runtime_read_seat(seat_ref,world_id,auth_subject,country_id,office_id,team_id,authorization_revision) values('SEAT_TEST_ONLY_MANUAL',$1,$2,$3,$4,'TEAM_TEST_ONLY','REV_1')",
-    [runtimeWorld, SUBJECT, country, office],
-  );
-  const scope = `OFFICE_${Buffer.from(country).toString('hex').toUpperCase()}_${Buffer.from(office).toString('hex').toUpperCase()}`;
-  await db.query(
-    "insert into world_v2.projection_entitlement values($1,$2,'OFFICE_PRIVATE',$3,'REV_1',true,now(),null)",
-    [runtimeWorld, SUBJECT, scope],
-  );
-  await db.query(
-    "insert into world_v2.read_projection values($1,'OFFICE_PRIVATE',$2,'world-projection-read-v1',0,0,'{}',now())",
-    [runtimeWorld, scope],
-  );
+    const scope = `OFFICE_${Buffer.from(country).toString('hex').toUpperCase()}_${Buffer.from(officeId).toString('hex').toUpperCase()}`;
+    await db.query(
+      "insert into world_v2.projection_entitlement values($1,$2,'OFFICE_PRIVATE',$3,'REV_1',true,now(),null)",
+      [runtimeWorld, subject, scope],
+    );
+    await db.query(
+      "insert into world_v2.read_projection values($1,'OFFICE_PRIVATE',$2,'world-projection-read-v1',0,0,'{}',now())",
+      [runtimeWorld, scope],
+    );
+  }
+  await addTeamSeat(SUBJECT, office, cap, 'SEAT_TEST_ONLY_MANUAL');
   if (admitted) {
     await db.exec(
       'alter table world_v2.runtime_opening_admission disable trigger runtime_opening_admission_requires_real_publication',
@@ -369,6 +377,7 @@ export async function fixture(
   };
   return {
     db,
+    addTeamSeat,
     config,
     service,
     server,
