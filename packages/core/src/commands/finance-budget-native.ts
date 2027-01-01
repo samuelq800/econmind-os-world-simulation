@@ -750,6 +750,7 @@ interface MixedPrefixFoldState {
   readonly keys: ReadonlySet<string>;
   readonly eventIds: ReadonlySet<string>;
   readonly lastSimTime: bigint;
+  readonly remainingOpening: readonly FinanceSocialFxOpeningEncumbrance[];
   readonly originalReferences: ReadonlyMap<string, string>;
 }
 export function prepareFinanceNativeBudgetFinancialReplay(
@@ -1766,6 +1767,8 @@ function foldFinanceNativeBudgetMixedPrefix(
     keys = new Set<string>(prior?.keys),
     eventIds = new Set<string>(prior?.eventIds);
   let lastSimTime = prior?.lastSimTime ?? 0n;
+  let remainingOpening =
+    prior?.remainingOpening ?? financialReplay?.openingEncumbrances ?? [];
   for (const frame of input.frames) {
     const command = validateCanonicalCommand(frame.command, sha);
     if (
@@ -2652,7 +2655,8 @@ function foldFinanceNativeBudgetMixedPrefix(
           (amounts.get(id) ?? Money.from('0', currency)).add(value),
         );
       };
-      for (const r of currentOpeningEncumbrances())
+      remainingOpening = currentOpeningEncumbrances();
+      for (const r of remainingOpening)
         reserve(r.reference, r.accountId, r.currency, r.amount);
       for (const r of caps.values())
         reserve(
@@ -2788,6 +2792,7 @@ function foldFinanceNativeBudgetMixedPrefix(
       keys,
       eventIds,
       lastSimTime,
+      remainingOpening,
       originalReferences,
     },
     result,
@@ -3135,5 +3140,65 @@ export async function prepareFinanceNativeBudgetTransition(input: {
     inventoryPostings: [],
     interpretation:
       'APPROVED_BUDGET_AUTHORITY_NOT_RESERVED_COMMITTED_OR_PAID' as const,
+  });
+}
+
+/** Read the current public funding ceiling from the same complete mixed fold.
+ * Only the original TGA account identities are used, never a day-one FX rate.
+ * The opening hold already reflects replayed releases. No funds are reserved. */
+export function readPublicServiceTreasury(
+  evidence: FinanceNativeBudgetMixedPrefixEvidence,
+  countryId: string,
+) {
+  const fold = mixedPrefixes.get(evidence)?.foldState;
+  const original = [
+    ...(fold?.financialReplay?.fxOriginals.values() ?? []),
+  ].filter((o) => o.quote.countryId === countryId);
+  if (
+    !fold?.financial ||
+    !fold.financialReplay?.inventory ||
+    original.length !== 1
+  )
+    invalid('PUBLIC_SERVICE_PAIRED_TREASURY_ORIGINAL_REQUIRED');
+  const { quote, treasuryAsset: a, treasuryLiability: l } = original[0]!;
+  if (
+    quote.seedFingerprint !== fold.financialReplay.seedFingerprint ||
+    a.accountClass !== 'ASSET' ||
+    l.accountClass !== 'LIABILITY' ||
+    a.ownerId !== quote.governmentEntityId ||
+    l.ownerId !== quote.centralBankEntityId ||
+    a.counterpartyEntityId !== l.ownerId ||
+    l.counterpartyEntityId !== a.ownerId ||
+    !a.claimId ||
+    a.claimId !== l.claimId ||
+    a.currency !== quote.localCurrency ||
+    l.currency !== a.currency
+  )
+    invalid('PUBLIC_SERVICE_TREASURY_MIRROR_REQUIRED');
+  const zero = Money.from('0', a.currency);
+  const balance = (id: string) =>
+    fold.financial!.positions.find((p) => p.account.accountId === id)
+      ?.netDebitBalance ?? zero;
+  const cash = balance(a.accountId);
+  if (
+    !cash.add(balance(l.accountId)).amount.isZero() ||
+    cash.amount.isNegative()
+  )
+    invalid('PUBLIC_SERVICE_TREASURY_MIRROR_REQUIRED');
+  let available = cash;
+  for (const r of [
+    ...fold.remainingOpening,
+    ...fold.caps.values(),
+    ...[...fold.countries.values()].flatMap((c) => c.lifecycle.reservations),
+  ])
+    if (r.accountId === a.accountId)
+      available = available.subtract(Money.from(r.amount, r.currency));
+  if (available.amount.isNegative())
+    invalid('PUBLIC_SERVICE_TREASURY_OVERCOMMITTED');
+  return Object.freeze({
+    accountId: a.accountId,
+    governmentId: a.ownerId,
+    available,
+    lastSimTime: fold.lastSimTime,
   });
 }
