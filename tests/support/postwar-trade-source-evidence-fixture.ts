@@ -123,7 +123,7 @@ export function tradeTestOriginals(
         commodityId: deal.commodityId,
         quantity: deal.quantity,
         matchedAt: tick(deal.effectiveSimTime),
-        deliveryStartAt: tick(deal.effectiveSimTime),
+        deliveryStartAt: tick(deal.deliveryStartAt),
         deliveryEndAt: tick(deal.deliveryDueSimTime),
         askLimit: { ...deal.price, amount: '2' },
         bidLimit: { ...deal.price, amount: '4' },

@@ -288,6 +288,7 @@ function goodsFrame(
   kind: 'RESERVE' | 'SHIP' | 'DELIVER',
   transfer?: C.CanonicalCommand,
   lot = '',
+  simTime = '1',
 ): FinanceNativeBudgetCanonicalFrame {
   const current = f.replay(frames),
     version = current.budgetState.worldVersion,
@@ -364,7 +365,7 @@ function goodsFrame(
             : 'CORE_GOODS_DELIVERY_V1',
       expectedWorldVersion: version,
       idempotencyKey: 'KEY_' + id,
-      simTime: '1',
+      simTime,
       submittedAtReal: at,
       correlationId: 'CORRELATION_' + id,
       payload,
@@ -386,7 +387,7 @@ function goodsFrame(
       correlationId: command.correlationId,
       worldVersion: after,
       sequence: String(BigInt(current.budgetState.eventSequence) + 1n),
-      simTime: '1',
+      simTime,
       recordedAtReal: at,
       correctsEventId: null,
       payload:
@@ -513,7 +514,7 @@ function goodsFrame(
     financialPostingBatches: [result.settlement],
   };
 }
-async function chain() {
+async function chain(deliveredAt = '1') {
   const f = setup(),
     frames: FinanceNativeBudgetCanonicalFrame[] = [];
   frames.push(await f.budgetFrame('SET_ENVELOPE', frames, 'SET', '100'));
@@ -528,7 +529,14 @@ async function chain() {
   frames.push(reserve);
   const shipment = goodsFrame(f, frames, 'SHIP', reserve.command);
   frames.push(shipment);
-  const delivery = goodsFrame(f, frames, 'DELIVER', reserve.command);
+  const delivery = goodsFrame(
+    f,
+    frames,
+    'DELIVER',
+    reserve.command,
+    '',
+    deliveredAt,
+  );
   frames.push(delivery);
   return { f, frames, reserve, shipment, delivery };
 }
@@ -870,8 +878,8 @@ describe('complete Budget/FX/Goods current ledger replay (TEST_ONLY economic ori
 });
 
 describe('actual full Goods journal protocol reconstruction, no source capability', () => {
-  async function goodsJournal() {
-    const { f, frames } = await chain();
+  async function goodsJournal(deliveredAt = '1') {
+    const { f, frames } = await chain(deliveredAt);
     const { decodeBoundedPostwarJournal } =
       await import('../../apps/world-worker/src/persistence/bounded-postwar-fx-postings.js');
     const { decodeBoundedPostwarCanonicalPrefix } =
@@ -1106,8 +1114,10 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
     };
   }
 
-  async function tradeFixture(n: number) {
-    const { finish, reserve, delivery } = await historyFixture();
+  async function tradeFixture(n: number, deliveredAt = '1') {
+    const { finish, reserve, delivery } = await historyFixture(
+      await goodsJournal(deliveredAt),
+    );
     const D = await import('@econmind/core');
     const view = finish([n], undefined, undefined, n).view;
     const terms = D.parseNarrowTreasuryGcuTransferTerms(reserve.command);
@@ -1131,6 +1141,7 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
       quantity: terms.quantity.toCanonicalValue(),
       price: terms.price.toCanonicalValue(),
       effectiveSimTime: '1',
+      deliveryStartAt: '1',
       deliveryDueSimTime: '2',
       deliveryLocationId: destination.physicalLocationId,
       transfers:
@@ -1275,8 +1286,7 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
 
   it('binds matched orders to an independent execution price and real Goods and Finance evidence', async () => {
     const { finish, deal } = await tradeFixture(5);
-    finish([2, 4, 5], undefined, undefined, 5, (replay) => {
-      expect(replay.goodsFrontier).toBeUndefined();
+    finish([2, 4, 5], undefined, { observedSimTime: '3' }, 5, (replay) => {
       const { originals, input, order, amend, bind } = tradeTestOriginals(
         replay,
         deal,
@@ -1294,7 +1304,7 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
             },
           },
         }),
-      ).toThrow('snapshot tick');
+      ).toThrow('SAME_COMPLETE_PAGED_OBSERVATION');
       const result = readPostwarPagedTradeSourceEvidence(input);
       expect(result).toMatchObject({
         kind: 'TRADE_SOURCE_DATA_ONLY',
@@ -1338,6 +1348,12 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
         {
           fill: {
             ...order.fill,
+            deliveryStartAt: { amount: '0', unit: 'sim_millisecond' },
+          },
+        },
+        {
+          fill: {
+            ...order.fill,
             deliveryStartAt: { amount: '4', unit: 'sim_millisecond' },
           },
         },
@@ -1352,6 +1368,53 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
             }),
           ),
         ).toThrow();
+    });
+  });
+
+  it('withholds both fills and explicit zero when the live prefix has no separate observation tick', async () => {
+    for (const count of [0, 5] as const) {
+      const { finish, deal } = await tradeFixture(count);
+      finish([count], undefined, undefined, count, (replay) => {
+        expect(replay.goodsFrontier).toBeUndefined();
+        const { input } = tradeTestOriginals(
+          replay,
+          deal,
+          count ? 'fill' : 'zero',
+          '12',
+        );
+        expect(readPostwarPagedTradeSourceEvidence(input)).toEqual({
+          kind: 'UNVERIFIED_TRADE_CUTOFF',
+        });
+      });
+    }
+  });
+
+  it('preserves a later agreed start on both basis types and never represents an early transfer as in-window', async () => {
+    const { finish, deal } = await tradeFixture(5);
+    finish([2, 5], undefined, { observedSimTime: '3' }, 5, (replay) => {
+      for (const basis of ['fill', 'contract'] as const) {
+        const { input } = tradeTestOriginals(
+          replay,
+          { ...deal, deliveryStartAt: '4', deliveryDueSimTime: '5' },
+          basis,
+          '3',
+        );
+        expect(readPostwarPagedTradeSourceEvidence(input)).toMatchObject({
+          kind: 'TRADE_SOURCE_DATA_ONLY',
+          cutoff: 'PAGED_GOODS_FRONTIER_DATA_ONLY',
+          trade: {
+            rows: [
+              {
+                delivered: deal.quantity,
+                deliveryStartAt: '4',
+                deliveryWindowStatus: 'HOLD',
+                deliveryPendingReview: deal.quantity,
+                deliveries: [{ timing: 'EARLY' }],
+              },
+            ],
+          },
+        });
+      }
     });
   });
 
@@ -1486,8 +1549,7 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
     const result = read();
     expect(result).toEqual(read(register, finish([2, 3, 4, 5]).view));
     expect(result.rows).toHaveLength(1);
-    const batch = delivery
-      .financialPostingBatches[0] as C.FinancialPostingBatch;
+    const batch = delivery.financialPostingBatches[0]!;
     expect(result.rows[0]).toMatchObject({
       deliveries: [
         {
@@ -1518,6 +1580,121 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
       overdueDelivery: false,
     });
     expect(distSerialize(view.result)).toBe(before);
+  });
+
+  it('requires an explicit ordered delivery window even before reservation, without inferring a missing start as zero', async () => {
+    const { deal, register, read, view, fingerprint } = await tradeFixture(2);
+    const missing = { ...deal, effectiveSimTime: '0' };
+    expect(Reflect.deleteProperty(missing, 'deliveryStartAt')).toBe(true);
+    expect(() => read({ ...register, deals: [missing] })).toThrow(
+      'missing or unsupported fields',
+    );
+    const at = (start: string) => ({
+      ...register,
+      deals: [{ ...deal, deliveryStartAt: start }],
+    });
+    expect(() => read(at('0'))).toThrow('ordered delivery window');
+    expect(() => read(at('3'))).toThrow('ordered delivery window');
+    expect(() => read(at('01'))).toThrow();
+    expect(() => read(at('2'), view, fingerprint(register))).toThrow(
+      'exact complete',
+    );
+    expect(
+      read({
+        ...register,
+        deals: [{ ...deal, effectiveSimTime: '0', deliveryStartAt: '0' }],
+      }).rows[0],
+    ).toMatchObject({
+      deliveryStartAt: '0',
+      deliveryWindowStatus: 'OPEN',
+      deliveredInWindow: { amount: '0' },
+      deliveryPendingReview: { amount: '0' },
+    });
+  });
+
+  it('holds an early executed order across paged reads, preserving actual ADR-05 transfers and separate payment', async () => {
+    const { deal, register, read, view, finish, fingerprint, destination } =
+      await tradeFixture(5, '3');
+    const before = distSerialize(view.result);
+    const order = {
+      ...deal,
+      basis: {
+        kind: 'EXECUTED_ORDER',
+        fillRef: 'TEST_WINDOW_FILL',
+        buyOrderRef: 'TEST_WINDOW_BUY',
+        sellOrderRef: 'TEST_WINDOW_SELL',
+      },
+      deliveryStartAt: '4',
+      deliveryDueSimTime: '5',
+    } as const;
+    const book = {
+      ...register,
+      contracts: { ...register.contracts, count: '0' },
+      fills: { ...register.fills, count: '1' },
+      deals: [order],
+    };
+    expect(() =>
+      read({ ...book, deals: [{ ...order, deliveryStartAt: '0' }] }),
+    ).toThrow('ordered delivery window');
+    const early = read(book).rows[0]!;
+    expect(early).toMatchObject({
+      deliveryStartAt: '4',
+      deliveryWindowStatus: 'HOLD',
+      deliveries: [
+        {
+          timing: 'EARLY',
+          simTime: '3',
+          titleHolderId: destination.titleHolderId,
+          riskBearerId: destination.riskBearerId,
+          exportCountryId: deal.sellerCountryId,
+          importCountryId: deal.buyerCountryId,
+        },
+      ],
+      deliveredInWindow: { amount: '0', unit: 'tonne' },
+      deliveryPendingReview: deal.quantity,
+      delivered: deal.quantity,
+      undelivered: { amount: '0' },
+      paid: { amount: '6', currency: 'GCU' },
+      payments: [{ settlement: { amount: '6', currency: 'GCU' } }],
+    });
+    const later = { ...book, observedSimTime: '5' };
+    expect(
+      finish([2, 4, 5], undefined, {
+        observedSimTime: '5',
+        tradeOriginals: {
+          register: later,
+          expectedRegisterFingerprint: fingerprint(later),
+        },
+      }).goodsFrontier!.trade!.rows[0],
+    ).toEqual(early);
+    expect(distSerialize(view.result)).toBe(before);
+  });
+
+  it('compares the actual delivery tick to both inclusive endpoints and keeps late receipts distinct', async () => {
+    const { deal, read, register } = await tradeFixture(5, '3');
+    const row = (start: string, end: string) =>
+      read({
+        ...register,
+        deals: [{ ...deal, deliveryStartAt: start, deliveryDueSimTime: end }],
+      }).rows[0]!;
+    for (const [start, end] of [
+      ['3', '4'],
+      ['2', '3'],
+      ['3', '3'],
+    ] as const)
+      expect(row(start, end)).toMatchObject({
+        deliveryWindowStatus: 'FULFILLED',
+        deliveries: [{ timing: 'IN_WINDOW' }],
+        deliveredInWindow: deal.quantity,
+        deliveryPendingReview: { amount: '0' },
+      });
+    expect(row('1', '2')).toMatchObject({
+      deliveryWindowStatus: 'HOLD',
+      deliveries: [{ timing: 'LATE' }],
+      deliveredInWindow: { amount: '0' },
+      deliveryPendingReview: deal.quantity,
+      paid: { amount: '6' },
+    });
   });
 
   it('accepts zero only with explicit pinned empty contract and fill registers and no replayed transfer', async () => {

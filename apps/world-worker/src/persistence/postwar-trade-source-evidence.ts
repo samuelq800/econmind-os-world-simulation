@@ -94,7 +94,7 @@ function contractDeal(
   const terms = foundationFactPayload(trace, row.terms, 'trade contract terms');
   fields(
     terms,
-    'buyerCountryId commodityId deliveryDueSimTime deliveryLocationId effectiveSimTime price quantity sellerCountryId',
+    'buyerCountryId commodityId deliveryDueSimTime deliveryLocationId deliveryStartAt effectiveSimTime price quantity sellerCountryId',
   );
   if (
     c.status !== 'ACTIVE' ||
@@ -156,6 +156,7 @@ function fillDeal(
     return value;
   };
   const amount = Price.from(price.amount, price.currency, price.perUnit).amount;
+  const matched = SimTime.fromTicks(f.matchedAt.amount);
   const start = SimTime.fromTicks(f.deliveryStartAt.amount);
   const end = SimTime.fromTicks(f.deliveryEndAt.amount);
   // TRADE-U0228. A reservation or a bid/ask pair is not a cash execution price.
@@ -170,6 +171,7 @@ function fillDeal(
     [f.matchedAt, f.deliveryStartAt, f.deliveryEndAt].some(
       (t) => t.unit !== 'sim_millisecond',
     ) ||
+    matched.ticks > start.ticks ||
     start.ticks > end.ticks ||
     amount.lessThan(limit(f.askLimit)) ||
     amount.greaterThan(limit(f.bidLimit))
@@ -188,6 +190,7 @@ function fillDeal(
     quantity: f.quantity,
     price,
     effectiveSimTime: f.matchedAt.amount,
+    deliveryStartAt: f.deliveryStartAt.amount,
     deliveryDueSimTime: f.deliveryEndAt.amount,
     deliveryLocationId: e.deliveryLocationId,
     transfers: row.transfers,
@@ -207,16 +210,15 @@ export function readPostwarPagedTradeSourceEvidence(input: {
   const { view, currentProof, seedPins, goodsFrontier } = replay;
   const { coverage } = readPostwarPagedCurrentProof(currentProof);
   const { trace } = expected;
-  // The current Trade reader holds this proof without requesting a Goods
-  // frontier. Both independently pinned books carry the observation tick.
-  // A frontier, if already requested, must agree with that same cutoff.
+  // A page-chain proof binds the prefix, not the current clock. Never use
+  // a book's self-declared cutoff alone, even to report a zero register.
+  if (goodsFrontier === undefined)
+    return Object.freeze({ kind: 'UNVERIFIED_TRADE_CUTOFF' as const });
   if (
-    (goodsFrontier !== undefined &&
-      (goodsFrontier.worldId !== view.worldId ||
-        goodsFrontier.seedFingerprint !== view.seedFingerprint ||
-        canonicalSerialize(goodsFrontier.head) !==
-          canonicalSerialize(view.head) ||
-        trace.snapshotAt.amount !== goodsFrontier.observedSimTime)) ||
+    goodsFrontier.worldId !== view.worldId ||
+    goodsFrontier.seedFingerprint !== view.seedFingerprint ||
+    canonicalSerialize(goodsFrontier.head) !== canonicalSerialize(view.head) ||
+    trace.snapshotAt.amount !== goodsFrontier.observedSimTime ||
     view.worldId !== seedPins.worldId ||
     view.seedFingerprint !== seedPins.seedFingerprint ||
     !seedPins.seedId ||
@@ -303,6 +305,7 @@ export function readPostwarPagedTradeSourceEvidence(input: {
   };
   return Object.freeze({
     kind: 'TRADE_SOURCE_DATA_ONLY' as const,
+    cutoff: 'PAGED_GOODS_FRONTIER_DATA_ONLY' as const,
     trade: readPostwarTradeObligations({
       view,
       observedSimTime: register.observedSimTime,
