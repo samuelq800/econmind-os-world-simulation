@@ -92,7 +92,9 @@ const continuations = new WeakMap<
 >();
 // Immutable replay DATA may be borrowed after its cursor is retired. This is
 // not source currentness or commit authority, and copies cannot mint it.
-const issuedViews = new WeakSet<object>();
+// Only keep the preceding digest, never the earlier pages or their ledgers.
+// A daily reader can then check that its streamed pages are one actual fold.
+const issuedViews = new WeakMap<object, string | null>();
 export const FINANCE_SOCIAL_REPLAY_PAGE_LIMITS = Object.freeze({
   events: 256,
   bytes: 1048576,
@@ -147,8 +149,9 @@ function exactOriginalSeed(
 function issue(
   value: Readonly<FinanceSocialReplayContinuationView>,
   origin: ContinuationOrigin,
+  previousFingerprint: string | null = null,
 ): FinanceSocialReplayContinuation {
-  issuedViews.add(value);
+  issuedViews.set(value, previousFingerprint);
   const token = Object.freeze({}) as FinanceSocialReplayContinuation;
   continuations.set(token, {
     view: Object.freeze(value),
@@ -160,8 +163,14 @@ function issue(
 export function readFinanceSocialReplayContinuationView(
   view: FinanceSocialReplayContinuationView,
   sha256Hex: Sha256Hex,
+  expectedPreviousFingerprint?: string | null,
 ): Readonly<FinanceSocialReplayContinuationView> {
   if (!issuedViews.has(view)) invalid('genuine issued replay view required');
+  if (
+    expectedPreviousFingerprint !== undefined &&
+    issuedViews.get(view) !== expectedPreviousFingerprint
+  )
+    invalid('consecutive replay pages required');
   if (
     readFinanceNativeBudgetMixedPrefix(
       view.lastPage.evidence,
@@ -478,6 +487,7 @@ export function appendFinanceSocialReplayPage(input: {
       }),
     },
     origin,
+    prior.chainFingerprint,
   );
   continuations.delete(input.continuation);
   return next;

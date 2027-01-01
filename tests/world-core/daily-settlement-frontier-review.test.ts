@@ -323,3 +323,5 @@ describe('daily E01 work from a restored scheduler checkpoint', () => {
       expect(planDailyScheduledDrain(checkpoint([], status), base)).toBeNull();
   });
 });
+
+import '../support/daily-settlement-evidence-cases.js';
