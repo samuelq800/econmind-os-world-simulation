@@ -140,8 +140,7 @@ export function assertContinuousRentDueOriginal(
   const next = input.coreNextUnpaid;
   if (
     next !== undefined &&
-    ((status !== 'COMPLETE') !== Boolean(next) ||
-      (next && !matches(next)))
+    ((status !== 'COMPLETE') !== Boolean(next) || (next && !matches(next)))
   )
     invalid();
   const expected = {

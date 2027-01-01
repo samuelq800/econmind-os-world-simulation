@@ -234,8 +234,7 @@ export interface ContinuousBeneficialRentDueData {
 }
 /** Same locked registered source/clock as the existing due-only read, with
  * the first unpaid deadline even if it is strictly after the current tick. */
-export interface ContinuousBeneficialRentDeadlineData
-  extends ContinuousBeneficialRentDueData {
+export interface ContinuousBeneficialRentDeadlineData extends ContinuousBeneficialRentDueData {
   readonly earliestUnpaidPeriod: BeneficialHousingRentDuePeriod | null;
 }
 export interface PostwarBeneficialHousingRentRuntime {
@@ -1402,7 +1401,9 @@ function constructRentRuntime(
                 endTick: lease.endTick,
                 periodTicks: lease.periodTicks,
                 coreDue:
-                  next && BigInt(next.dueSimTime) <= observed ? next : undefined,
+                  next && BigInt(next.dueSimTime) <= observed
+                    ? next
+                    : undefined,
                 coreNextUnpaid: next ?? null,
                 sql: original.scope,
               });
