@@ -1,3 +1,4 @@
+import '../support/daily-public-services-phase.js';
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import { SimTime } from '../../packages/core/src/numeric/sim-time.js';
