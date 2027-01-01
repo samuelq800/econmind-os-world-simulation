@@ -3,6 +3,8 @@
  * replays every complete frame; callers still hold their real source guards. */
 import { createHash } from 'node:crypto';
 import {
+  BENEFICIAL_RENT_COLLECTION_COMMAND,
+  BENEFICIAL_RENT_COLLECTION_EVENT,
   canonicalSerialize,
   canonicalHashInput,
   canonicalSha256,
@@ -12,7 +14,10 @@ import {
   validateFinalReceiptForCommand,
 } from '@econmind/core';
 import type { FinanceNativeBudgetCanonicalFrame } from '@econmind/core/finance-budget-native';
-import { decodeDurableCanonicalCommandRow } from './durable-v08-ledger-lineage-reader.js';
+import {
+  decodeDurableCanonicalCommandRow,
+  decodeDurableFinancialPostingBatch,
+} from './durable-v08-ledger-lineage-reader.js';
 import { decodeDurableFinalReceiptRow } from './atomic-transition-repository.js';
 import {
   decodeBoundedPostwarFinancialPostings,
@@ -102,6 +107,38 @@ function postings(
       });
     }),
   );
+}
+// V2 may accrue rent without moving money. Bind the stored batch set to the
+// event here. Core independently rederives the charge, cash and exact posting.
+function decodePageFinancialPostings(
+  input: Parameters<typeof decodeBoundedPostwarFinancialPostings>[0],
+) {
+  const { command, transition, rows } = input;
+  if (command.commandType !== BENEFICIAL_RENT_COLLECTION_COMMAND)
+    return decodeBoundedPostwarFinancialPostings(input);
+  const [event] = transition.events;
+  if (
+    !event ||
+    transition.events.length !== 1 ||
+    event.eventType !== BENEFICIAL_RENT_COLLECTION_EVENT ||
+    command.officeId !== null
+  )
+    invalid('EXACT_RENT_COLLECTION_EVENT_REQUIRED');
+  const { payment } = record(JSON.parse(event.canonicalPayload));
+  if (payment === null) {
+    if (rows.length) invalid('CASHLESS_RENT_COLLECTION_HAS_POSTING');
+    return Object.freeze([]);
+  }
+  if (rows.length !== 1) invalid('EXACT_RENT_COLLECTION_BATCH_REQUIRED');
+  const batch = decodeDurableFinancialPostingBatch({
+    command,
+    transition,
+    row: rows[0]!,
+    sha256Hex: sha,
+  });
+  if (batch.batchId !== record(payment).batchId)
+    invalid('RENT_COLLECTION_BATCH_ID_MISMATCH');
+  return Object.freeze([batch]);
 }
 function decodeFrame(
   raw: unknown,
@@ -220,7 +257,7 @@ function decodeFrame(
   });
   if (!same(expectedReceipt, r) || !same(receipt, r))
     invalid('EXACT_FULL_RECEIPT_REQUIRED');
-  const financialPostingBatches = decodeBoundedPostwarFinancialPostings({
+  const financialPostingBatches = decodePageFinancialPostings({
       command,
       transition,
       rows: postings(f.financialPostingBatches, command.commandId),
