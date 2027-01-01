@@ -256,6 +256,9 @@ describe('DAILY verified business and separate outstanding items', () => {
     const result = review(input);
     expect(result.frontier.boundaryIndex).toBe('1');
     expect(result.stages[10]?.commands[0]?.financialBatchIds).toHaveLength(2);
+    expect(result.stages[10]?.kind).toBe('PENDING');
+    expect(result.stages[1]?.populationFactIds).toEqual([birth.factId]);
+    expect(result.stages[1]?.kind).toBe('PENDING');
     expect(result.stages[11]?.commands[0]).toMatchObject({
       financialBatchIds: [],
       inventoryPostingIds: [],
@@ -347,7 +350,9 @@ describe('DAILY verified business and separate outstanding items', () => {
     expect(zero.observedLabourMatches).toMatchObject([
       { matched: '0', labourFactId: null },
     ]);
-    expect(zero.stages[5]?.kind).toBe('OBSERVED');
+    // A verified zero match is a real result, but the stage still lacks its receipt.
+    expect(zero.stages[5]?.kind).toBe('PENDING');
+    expect(zero.stages[5]?.commands.length).toBeGreaterThan(0);
     expect(zero.pending.labourPlans).toEqual([]);
   });
   it('requires a complete issued fold, independent ledger snapshots, and exact day attribution', async () => {
@@ -428,6 +433,30 @@ describe('DAILY verified business and separate outstanding items', () => {
       review(actual.withPrefix(10, 'PENDING')).stages[10]?.commands,
     ).toEqual(fx.stages[10]?.commands);
   });
+  it('preserves explicit zeros only behind receipts and accepts future stages as pending', () => {
+    const day = emptyDay();
+    for (let count = 0; count < SETTLEMENT_STAGE_ENTRIES.length; count++) {
+      const partial = day.withPrefix(count, 'PENDING');
+      const stages = partial.stages.map((item, index) =>
+        index > count ? day.stage(index + 1, { kind: 'PENDING' }) : item,
+      );
+      const output = review({ ...partial, stages });
+      expect(
+        output.stages
+          .slice(0, count)
+          .every((row) => row.kind === 'ZERO_EVENTS'),
+      ).toBe(true);
+      expect(
+        output.stages.slice(count).every((row) => row.kind === 'PENDING'),
+      ).toBe(true);
+      expect(output.stages.map((row) => row.kind)).toEqual(
+        review(partial).stages.map((row) => row.kind),
+      );
+      expect(output.missingPhaseReceipts).toEqual(
+        output.stages.slice(count).map((row) => row.stageId),
+      );
+    }
+  });
   it('withholds prior closure even when a replaced opening and its recomputed checksum agree', () => {
     const first = emptyDay();
     const prior = review(first.input);
@@ -473,7 +502,7 @@ describe('DAILY verified business and separate outstanding items', () => {
     const result = review(next.input);
     expect(result.stages[0]?.kind).toBe('PENDING');
     expect(result.stages.every((s) => !s.commands.length)).toBe(true);
-    expect(result.stages.slice(1).every((s) => s.kind === 'ZERO_EVENTS')).toBe(
+    expect(result.stages.slice(1).every((s) => s.kind === 'PENDING')).toBe(
       true,
     );
     expect(result.pending.budgetHolds).toEqual(old.pending.budgetHolds);

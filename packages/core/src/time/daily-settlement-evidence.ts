@@ -457,8 +457,8 @@ function reconcileDay(
         ),
     ),
   );
-  // The current phase has no receipt yet. A generic empty row does not
-  // establish a zero-match operation or prove a service book was checked.
+  // The current and later phases have no receipts yet. A generic empty row
+  // cannot establish a zero match or a complete service book.
   const labourPending =
     labourPlans.length > 0 ||
     (frontier.nextPhase?.stageId === 'LABOUR_MARKET' &&
@@ -470,9 +470,8 @@ function reconcileDay(
     (publicServices === null &&
       frontier.state === 'NEXT_PHASE_REQUIRED' &&
       frontier.nextPhase.stageId === 'PUBLIC_SERVICES');
-  // A phase without its own verified receipt may already have real commands.
-  // Retain those commands and their original binding, without turning an
-  // empty page, a source row or a partial observation into phase completion.
+  // Preserve the first actionable phase separately from the remaining work.
+  // Each row retains its attributed events whether or not it has a receipt.
   const currentPhase =
     frontier.nextPhase &&
     Object.freeze({
@@ -488,8 +487,9 @@ function reconcileDay(
     const requiresPendingOriginal =
       (stage.id === 'LABOUR_MARKET' && labourPending) ||
       (stage.id === 'PUBLIC_SERVICES' && servicePending);
-    const pending =
-      requiresPendingOriginal || currentPhase?.stageId === stage.id;
+    // Receipts form a verified ordered prefix. Neither an empty source row nor
+    // a real command can complete the current phase or a later one on its own.
+    const pending = requiresPendingOriginal || index >= frontier.phaseCount;
     if (
       facts.has(binding.factRef) ||
       !binding.predecessorFactRefs.includes(original.factRef) ||

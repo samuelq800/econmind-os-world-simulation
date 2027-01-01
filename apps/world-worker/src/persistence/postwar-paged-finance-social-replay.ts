@@ -146,7 +146,8 @@ export function readPostwarPagedDailyDomains(
     coverage.pageProof.frameCount !== replay.view.frameCount ||
     coverage.pageProof.pageCount !== replay.view.pageCount ||
     (replay.goodsFrontier !== undefined &&
-      (replay.goodsFrontier.observedSimTime !== day.frontier.boundarySimTime ||
+      (replay.goodsFrontier.obligations !== day.pending.goods ||
+        replay.goodsFrontier.observedSimTime !== day.frontier.boundarySimTime ||
         replay.goodsFrontier.worldId !== replay.view.worldId ||
         replay.goodsFrontier.seedFingerprint !== replay.view.seedFingerprint ||
         canonicalSerialize(replay.goodsFrontier.head) !==

@@ -367,6 +367,21 @@ it('uses the Worker package fold for daily preparation and an undelivered trade 
     expect(summary.dayStatus).toBe('NOT_CLOSED');
     const { goodsFrontier, ...withoutCutoff } = page;
     expect(goodsFrontier?.observedSimTime).toBe(day.frontier.boundarySimTime);
+    // The held daily fold supplies this exact obligations array. A second array
+    // with matching public fields must not be spliced into the same observation.
+    expect(() =>
+      readPostwarPagedDailyDomains(
+        day,
+        {
+          ...page,
+          goodsFrontier: {
+            ...goodsFrontier!,
+            obligations: Object.freeze([...goodsFrontier!.obligations]),
+          },
+        },
+        { originals, expected },
+      ),
+    ).toThrow('same complete daily');
     expect(
       readPostwarPagedDailyDomains(day, withoutCutoff, { originals, expected }),
     ).toMatchObject({
