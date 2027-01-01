@@ -69,6 +69,10 @@ import {
 } from './postwar-paged-finance-social-replay.js';
 import { readPostwarNarrowTradeHistoryOriginalsFrom } from './postwar-narrow-trade-history-originals.js';
 import type { DurableConsumptionClock } from '../preparation/durable-command-consumption.js';
+import {
+  readRegisteredWorldExecutionFrom,
+  registeredWorldExecutionClockScope,
+} from '../time/registered-world-execution-state.js';
 import type { SqlExecutor } from './sql-database.js';
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const hash = (v: unknown) => canonicalSha256(canonicalHashInput(v), sha);
@@ -532,6 +536,9 @@ export interface PostwarNarrowTradeAutomaticReadBinding {
   readonly admissionRef: string;
   readonly prefixFingerprint: string;
   readonly transferFingerprint: string;
+  /** Exact actual registered execution state, never a new authority. Legacy
+   * isolated clock bindings omit it. */
+  readonly registeredExecutionFingerprint?: string;
   readonly inventoryFingerprint: string;
   readonly financialFingerprint: string;
 }
@@ -1101,9 +1108,6 @@ function constructPostwarNarrowTradeCurrentSource(
         clock =
           shared?.clock ??
           ('clock' in configuration ? configuration.clock : undefined);
-      const nowSim = clock
-        ? SimTime.fromTicks(await clock.simTime(world))
-        : undefined;
       if (
         !holder ||
         !clock ||
@@ -1114,14 +1118,34 @@ function constructPostwarNarrowTradeCurrentSource(
           c.commandType,
         ) ||
         c.expectedWorldVersion === null ||
-        new Date(at).toISOString() !== at ||
-        !nowSim ||
-        c.simTime.ticks > nowSim.ticks
+        new Date(at).toISOString() !== at
       )
         invalid(
           'fixed automatic Goods worker, due Command and server time required',
         );
       const identity = await session(tx);
+      // A registered clock's public simTime() opens a separate transaction.
+      // Read the genuine registration on this owning claim/commit transaction
+      // before lease/source reads; no second connection, role or authority.
+      const registered = registeredWorldExecutionClockScope(clock)
+        ? await readRegisteredWorldExecutionFrom(tx, clock)
+        : null;
+      if (
+        registered &&
+        (registered.worldId !== world ||
+          registered.workerId !== holder ||
+          registered.consumerRole !== role ||
+          registered.validFromReal > at ||
+          registered.validUntilReal <= at)
+      )
+        invalid('actual registered automatic Goods worker and cutoff required');
+      const nowSim = SimTime.fromTicks(
+        registered?.simTime ?? (await clock.simTime(world)),
+      );
+      if (c.simTime.ticks > nowSim.ticks)
+        invalid(
+          'fixed automatic Goods worker, due Command and server time required',
+        );
       const leaseRow = await tx.query<Row>(
         'select world_id,holder_id,fencing_token::text,acquired_at_real,renewed_at_real,lease_expires_at_real from world_v2.world_writer_lease where world_id=$1 for share',
         [world],
@@ -1142,14 +1166,16 @@ function constructPostwarNarrowTradeCurrentSource(
       if (
         lease.holderId !== holder ||
         lease.renewedAtReal > at ||
-        lease.expiresAtReal <= at
+        lease.expiresAtReal <= at ||
+        (registered?.controlMode === 'CONTINUOUS' &&
+          registered.fencingToken !== lease.fencingToken)
       )
         invalid('actual current automatic lease differs');
       const response = await tx.query<Row>(
         paged
           ? POSTWAR_NARROW_TRADE_AUTOMATIC_PAGED_SCOPE_QUERY
           : POSTWAR_NARROW_TRADE_AUTOMATIC_SOURCE_QUERY,
-        [world, c.commandId, holder, at, nowSim!.toCanonicalValue()],
+        [world, c.commandId, holder, at, nowSim.toCanonicalValue()],
       );
       if (response.rows.length !== 1)
         invalid('one complete fixed automatic source required');
@@ -1168,7 +1194,11 @@ function constructPostwarNarrowTradeCurrentSource(
           (baseline?.pins.contentHash ?? opening?.seedFingerprint) ||
         r.admission_ref !==
           (baseline?.pins.admissionRef ?? opening?.admissionRef) ||
-        (opening && r.canonical_seed_sha256 !== opening.canonicalSeedSha256)
+        (opening && r.canonical_seed_sha256 !== opening.canonicalSeedSha256) ||
+        (registered &&
+          (r.seed_id !== registered.seedId ||
+            r.seed_fingerprint !== registered.seedFingerprint ||
+            r.admission_ref !== registered.admissionRef))
       )
         invalid('automatic actual admitted opening differs');
       const replayed = baseline
@@ -1287,6 +1317,14 @@ function constructPostwarNarrowTradeCurrentSource(
       }
       if ((await session(tx)) !== identity)
         invalid('automatic source transaction lifetime changed');
+      // The shared reader role has unwound. Re-read the exact same registered
+      // checkpoint while the owning transaction and real source guards remain
+      // held. A failed/missing/changed registration may not fall back to time.
+      if (
+        registered &&
+        !same(await readRegisteredWorldExecutionFrom(tx, clock), registered)
+      )
+        invalid('registered automatic Goods checkpoint changed');
       return freeze({
         transferCommand: entry.transfer,
         source,
@@ -1313,6 +1351,9 @@ function constructPostwarNarrowTradeCurrentSource(
               ? prefix.pageChainFingerprint
               : hash(prefix.frames),
           transferFingerprint: entry.transfer.fingerprint,
+          ...(registered === null
+            ? {}
+            : { registeredExecutionFingerprint: hash(registered) }),
           inventoryFingerprint: hash(inventory),
           financialFingerprint: hash(financial),
         },
