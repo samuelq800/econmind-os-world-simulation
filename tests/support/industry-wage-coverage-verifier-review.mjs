@@ -305,9 +305,7 @@ try {
       'season1_continuous_control',
       'season1_continuous_domain_family',
     ]) {
-      await db.query('INSERT INTO private.' + table + ' VALUES ($1)', [
-        world,
-      ]);
+      await db.query('INSERT INTO private.' + table + ' VALUES ($1)', [world]);
       await rejectedAttach(/WAGE_ATTACHMENT_UNRELEASED_LIVE_TICKET_REQUIRED/);
       await db.exec('DELETE FROM private.' + table);
     }
