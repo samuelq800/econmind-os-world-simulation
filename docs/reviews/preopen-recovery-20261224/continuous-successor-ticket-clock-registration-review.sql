@@ -7,6 +7,7 @@ SET LOCAL search_path=pg_catalog,pg_temp;
 DO $base$ BEGIN
  IF session_user<>'postgres' OR current_user<>session_user OR current_setting('role')<>'none'
  OR to_regprocedure('world_v2.inspect_continuous_enrollment_source_revision(text,bigint,boolean)') IS NULL
+ OR NOT pg_has_role('postgres','world_v2_revocation_fence_owner','SET')
  OR to_regprocedure('private.continuous_rr_revocation_catalog_sha256()') IS NULL
  OR to_regprocedure('private.register_continuous_industry_and_families(text,text,text,oid,integer,timestamptz,jsonb,integer,text,text,text,jsonb,text,jsonb)') IS NULL
  OR EXISTS(SELECT FROM private.season1_continuous_ticket)
@@ -19,6 +20,9 @@ DO $base$ BEGIN
 END $base$;
 
 -- A single immutable transaction binding of independently approved pins.
+-- nativeManifest is an OUTER protected native-release binding, not a signature
+-- verifier in this SQL. The protected installer must validate the exact signed
+-- manifest, own the transaction and issue no arbitrary DDL/business SQL afterward.
 -- The xid prevents completing custody in a different transaction.
 CREATE TABLE private.season1_continuous_successor_enrollment (
  world_id text PRIMARY KEY REFERENCES private.season1_continuous_ticket,
@@ -29,6 +33,90 @@ ALTER TABLE private.season1_continuous_successor_enrollment ENABLE ROW LEVEL SEC
 REVOKE ALL ON private.season1_continuous_successor_enrollment FROM PUBLIC,anon,authenticated,service_role;
 CREATE TRIGGER continuous_successor_enrollment_immutable BEFORE UPDATE OR DELETE OR TRUNCATE
  ON private.season1_continuous_successor_enrollment FOR EACH STATEMENT EXECUTE FUNCTION world_v2.reject_authoritative_history_mutation();
+
+-- An early SET CONSTRAINTS cannot turn a successful check into permission
+-- to publish a host/start or mutate the source/custody later in this xid.
+CREATE TABLE private.season1_continuous_successor_enrollment_seal (
+ world_id text PRIMARY KEY REFERENCES private.season1_continuous_successor_enrollment,
+ created_in xid8 NOT NULL DEFAULT pg_current_xact_id()
+);
+ALTER TABLE private.season1_continuous_successor_enrollment_seal ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON private.season1_continuous_successor_enrollment_seal FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER continuous_successor_enrollment_seal_immutable BEFORE UPDATE OR DELETE OR TRUNCATE
+ ON private.season1_continuous_successor_enrollment_seal FOR EACH STATEMENT EXECUTE FUNCTION world_v2.reject_authoritative_history_mutation();
+
+CREATE FUNCTION private.block_continuous_successor_enrollment_late_write()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
+DECLARE w text;
+BEGIN
+ IF TG_OP<>'INSERT' OR TG_NARGS<>1 OR TG_ARGV[0] NOT IN ('publication','custody')
+ THEN RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_EXACT_LATE_WRITE_TRIGGER_REQUIRED'; END IF;
+ w:=NEW.world_id;
+ IF TG_ARGV[0]='publication' AND TG_RELID IN ('private.season1_continuous_host_release'::regclass,
+   'private.season1_continuous_control'::regclass,'private.season1_runtime_clock_start'::regclass)
+ THEN
+  IF EXISTS(SELECT FROM private.season1_continuous_successor_enrollment e
+   WHERE e.world_id=w AND e.created_in=pg_current_xact_id_if_assigned())
+  THEN RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_SAME_TRANSACTION_PUBLICATION_DENIED'; END IF;
+ ELSIF TG_ARGV[0]='custody' AND TG_RELID IN ('private.season1_continuous_domain_family'::regclass,
+   'private.season1_continuous_industry_work_custody'::regclass,'private.season1_continuous_industry_work_scope'::regclass)
+ THEN
+  IF EXISTS(SELECT FROM private.season1_continuous_successor_enrollment_seal e
+   WHERE e.world_id=w AND e.created_in=pg_current_xact_id_if_assigned())
+  THEN RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_SAME_TRANSACTION_SEALED_CUSTODY_DENIED'; END IF;
+ ELSE RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_EXACT_LATE_WRITE_TRIGGER_REQUIRED'; END IF;
+ RETURN NEW;
+END $fn$;
+REVOKE ALL ON FUNCTION private.block_continuous_successor_enrollment_late_write() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER continuous_successor_no_same_xid_host_release BEFORE INSERT ON private.season1_continuous_host_release
+ FOR EACH ROW EXECUTE FUNCTION private.block_continuous_successor_enrollment_late_write('publication');
+CREATE TRIGGER continuous_successor_no_same_xid_control BEFORE INSERT ON private.season1_continuous_control
+ FOR EACH ROW EXECUTE FUNCTION private.block_continuous_successor_enrollment_late_write('publication');
+CREATE TRIGGER continuous_successor_no_same_xid_start BEFORE INSERT ON private.season1_runtime_clock_start
+ FOR EACH ROW EXECUTE FUNCTION private.block_continuous_successor_enrollment_late_write('publication');
+CREATE TRIGGER continuous_successor_no_sealed_family BEFORE INSERT ON private.season1_continuous_domain_family
+ FOR EACH ROW EXECUTE FUNCTION private.block_continuous_successor_enrollment_late_write('custody');
+CREATE TRIGGER continuous_successor_no_sealed_worker BEFORE INSERT ON private.season1_continuous_industry_work_custody
+ FOR EACH ROW EXECUTE FUNCTION private.block_continuous_successor_enrollment_late_write('custody');
+CREATE TRIGGER continuous_successor_no_sealed_scope BEFORE INSERT ON private.season1_continuous_industry_work_scope
+ FOR EACH ROW EXECUTE FUNCTION private.block_continuous_successor_enrollment_late_write('custody');
+
+-- The original source-fence role has no raw private ACL. A restricted
+-- postgres-owned trigger is attached under its already-reviewed temporary SET
+-- authority as part of first installation. Its temporary EXECUTE is removed
+-- immediately; the existing publication/revocation owner and RR ACL stay intact.
+CREATE FUNCTION world_v2.block_continuous_successor_enrollment_source_change()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
+DECLARE w text;
+BEGIN
+ IF TG_RELID<>'world_v2.postwar_source_revocation_fence'::regclass OR TG_NARGS<>0
+ OR TG_OP NOT IN ('INSERT','UPDATE','DELETE','TRUNCATE') THEN
+  RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_EXACT_SOURCE_TRIGGER_REQUIRED'; END IF;
+ IF TG_OP='TRUNCATE' THEN
+  IF EXISTS(SELECT FROM private.season1_continuous_successor_enrollment e
+     WHERE e.created_in=pg_current_xact_id_if_assigned()) THEN
+   RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_SAME_TRANSACTION_SOURCE_CHANGE_DENIED'; END IF;
+  RETURN NULL;
+ END IF;
+ w:=CASE WHEN TG_OP='DELETE' THEN OLD.world_id ELSE NEW.world_id END;
+ IF EXISTS(SELECT FROM private.season1_continuous_successor_enrollment e
+  WHERE (e.world_id=w OR (TG_OP='UPDATE' AND e.world_id=OLD.world_id))
+   AND e.created_in=pg_current_xact_id_if_assigned()) THEN
+  RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_SAME_TRANSACTION_SOURCE_CHANGE_DENIED'; END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END $fn$;
+REVOKE ALL ON FUNCTION world_v2.block_continuous_successor_enrollment_source_change() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION world_v2.block_continuous_successor_enrollment_source_change() TO world_v2_revocation_fence_owner;
+SET LOCAL ROLE world_v2_revocation_fence_owner;
+CREATE TRIGGER continuous_successor_no_same_xid_source_change
+ BEFORE INSERT OR UPDATE OR DELETE ON world_v2.postwar_source_revocation_fence
+ FOR EACH ROW EXECUTE FUNCTION world_v2.block_continuous_successor_enrollment_source_change();
+CREATE TRIGGER continuous_successor_no_same_xid_source_truncate
+ BEFORE TRUNCATE ON world_v2.postwar_source_revocation_fence
+ FOR EACH STATEMENT EXECUTE FUNCTION world_v2.block_continuous_successor_enrollment_source_change();
+RESET ROLE;
+REVOKE ALL ON FUNCTION world_v2.block_continuous_successor_enrollment_source_change() FROM world_v2_revocation_fence_owner;
 
 CREATE FUNCTION private.continuous_successor_exact_proc(p_signature text,p_owner text,p_result regtype,p_sha text)
 RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $fn$
@@ -42,11 +130,35 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,
 $fn$;
 REVOKE ALL ON FUNCTION private.continuous_successor_exact_proc(text,text,regtype,text) FROM PUBLIC,anon,authenticated,service_role;
 
+CREATE FUNCTION private.assert_continuous_successor_trigger_set()
+RETURNS void LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $fn$
+BEGIN
+ -- Active, unconditional, exact trigger predicates are checked both at
+ -- preparation and deferred validation. No release owner may disable them.
+ IF EXISTS(SELECT FROM (VALUES
+  ('private.season1_continuous_host_release','continuous_successor_no_same_xid_host_release','private.block_continuous_successor_enrollment_late_write()',7,1,'7075626c69636174696f6e00',false),
+  ('private.season1_continuous_control','continuous_successor_no_same_xid_control','private.block_continuous_successor_enrollment_late_write()',7,1,'7075626c69636174696f6e00',false),
+  ('private.season1_runtime_clock_start','continuous_successor_no_same_xid_start','private.block_continuous_successor_enrollment_late_write()',7,1,'7075626c69636174696f6e00',false),
+  ('private.season1_continuous_domain_family','continuous_successor_no_sealed_family','private.block_continuous_successor_enrollment_late_write()',7,1,'637573746f647900',false),
+  ('private.season1_continuous_industry_work_custody','continuous_successor_no_sealed_worker','private.block_continuous_successor_enrollment_late_write()',7,1,'637573746f647900',false),
+  ('private.season1_continuous_industry_work_scope','continuous_successor_no_sealed_scope','private.block_continuous_successor_enrollment_late_write()',7,1,'637573746f647900',false),
+  ('world_v2.postwar_source_revocation_fence','continuous_successor_no_same_xid_source_change','world_v2.block_continuous_successor_enrollment_source_change()',31,0,'',false),
+  ('world_v2.postwar_source_revocation_fence','continuous_successor_no_same_xid_source_truncate','world_v2.block_continuous_successor_enrollment_source_change()',34,0,'',false),
+  ('private.season1_continuous_ticket','continuous_successor_enrollment_complete','private.assert_continuous_successor_enrollment_complete()',5,0,'',true)
+ ) v(rel,name,proc,kind,nargs,args,deferred) WHERE NOT EXISTS(SELECT FROM pg_trigger g
+  WHERE g.tgrelid=to_regclass(v.rel) AND g.tgname=v.name AND g.tgfoid=to_regprocedure(v.proc)
+   AND g.tgtype=v.kind AND g.tgnargs=v.nargs AND encode(g.tgargs,'hex')=v.args
+   AND NOT g.tgisinternal AND g.tgenabled='O' AND g.tgqual IS NULL
+   AND g.tgdeferrable=v.deferred AND g.tginitdeferred=v.deferred AND (g.tgconstraint<>0)=v.deferred))
+ THEN RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_EXACT_ATOMIC_TRIGGER_SET_REQUIRED'; END IF;
+END $fn$;
+REVOKE ALL ON FUNCTION private.assert_continuous_successor_trigger_set() FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION private.assert_continuous_successor_enrollment_pins(t private.season1_continuous_ticket,b private.season1_runtime_clock_binding,p jsonb)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET timezone='UTC' SET datestyle='ISO, YMD' AS $fn$
 DECLARE pred jsonb;family text;source_revision bigint;
  families constant text[]:=ARRAY['DAILY_SETTLEMENT','INDUSTRY_WORK','INDUSTRY_WAGE','SOCIAL_MATCH','BENEFICIAL_RENT','TRADE_DELIVERY'];
- hash_keys constant text[]:=ARRAY['nativeManifest','target','ticket','clock','catalog','catalogHelper','sourceFenceHelper','predecessor','liveSessions','stage','familyGate','industryScope'];
+ hash_keys constant text[]:=ARRAY['nativeManifest','target','ticket','clock','catalog','catalogHelper','sourceFenceHelper','predecessor','liveSessions','stage','familyGate','industryScope','industryWrapper','lateWriteGuard','sourceChangeGuard'];
  all_keys constant text[]:=hash_keys||ARRAY['sourceRevision','familyVerifiers','industryCount'];
 BEGIN
  IF session_user<>'postgres' OR current_user<>session_user OR current_setting('role')<>'none'
@@ -82,7 +194,15 @@ BEGIN
  OR NOT private.continuous_successor_exact_proc('world_v2.inspect_continuous_enrollment_source_revision(text,bigint,boolean)','world_v2_revocation_fence_owner','bigint'::regtype,p->>'sourceFenceHelper')
  OR NOT private.continuous_successor_exact_proc('world_v2.assert_continuous_due_consumer_ownership(text,text,text,boolean)','postgres','boolean'::regtype,p->>'familyGate')
  OR NOT private.continuous_successor_exact_proc('world_v2.stage_continuous_due_intent(text,text,text,jsonb,text)','postgres','jsonb'::regtype,p->>'stage')
+ OR NOT private.continuous_successor_exact_proc('private.block_continuous_successor_enrollment_late_write()','postgres','trigger'::regtype,p->>'lateWriteGuard')
+ OR NOT private.continuous_successor_exact_proc('world_v2.block_continuous_successor_enrollment_source_change()','postgres','trigger'::regtype,p->>'sourceChangeGuard')
+ OR NOT EXISTS(SELECT FROM pg_proc p0 WHERE p0.oid=to_regprocedure('private.register_continuous_industry_and_families(text,text,text,oid,integer,timestamptz,jsonb,integer,text,text,text,jsonb,text,jsonb)')
+  AND p0.proowner='postgres'::regrole AND p0.prokind='f' AND NOT p0.prosecdef
+  AND p0.prorettype='void'::regtype AND NOT p0.proretset
+  AND encode(sha256(convert_to(pg_get_functiondef(p0.oid),'UTF8')),'hex')=p->>'industryWrapper'
+  AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p0.proacl,acldefault('f',p0.proowner))) a WHERE a.grantee<>p0.proowner))
  THEN RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_REVIEWED_FUNCTION_REQUIRED'; END IF;
+ PERFORM private.assert_continuous_successor_trigger_set();
  FOREACH family IN ARRAY families LOOP
   IF NOT private.continuous_successor_exact_proc('world_v2.assert_continuous_'||lower(family COLLATE "C")||'_registration(text,text,text,boolean)','postgres','boolean'::regtype,p->'familyVerifiers'->>family)
   THEN RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_REAL_SIX_FAMILIES_REQUIRED'; END IF;
@@ -151,6 +271,7 @@ BEGIN
  OR world_v2.assert_continuous_due_consumer_ownership(t.world_id,t.registration_ref,t.due_adapter_sha256,true) IS NOT TRUE
  OR clock_timestamp()>=t.valid_until
  THEN RAISE EXCEPTION 'CONTINUOUS_SUCCESSOR_ALL_SIX_ATOMIC_CUSTODY_REQUIRED'; END IF;
+ INSERT INTO private.season1_continuous_successor_enrollment_seal(world_id) VALUES(t.world_id);
  RETURN NULL;
 END $fn$;
 REVOKE ALL ON FUNCTION private.assert_continuous_successor_enrollment_complete() FROM PUBLIC,anon,authenticated,service_role;

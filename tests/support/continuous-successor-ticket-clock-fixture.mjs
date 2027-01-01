@@ -111,6 +111,11 @@ create function world_v2.assert_continuous_due_consumer_ownership(text,text,text
   await assert.rejects(exec(route), /REVIEW_ONLY_UNBOUND/);
   await exec("rollback");
   await exec(strip(route));
+  await exec("select private.assert_continuous_successor_trigger_set()");
+  await exec("begin;alter table private.season1_continuous_ticket disable trigger continuous_successor_enrollment_complete");
+  await assert.rejects(exec("select private.assert_continuous_successor_trigger_set()"), /EXACT_ATOMIC_TRIGGER_SET_REQUIRED/);
+  await exec("rollback");
+  await exec("select private.assert_continuous_successor_trigger_set()");
   // Test actual deferred route/proof/rollback; external B/live session and complete
   // domain original predicates are fixtures only, NOT production evidence.
   await exec(`create or replace function private.assert_continuous_successor_enrollment_pins(t private.season1_continuous_ticket,b private.season1_runtime_clock_binding,p jsonb) returns void language plpgsql volatile security invoker set search_path=pg_catalog,pg_temp set timezone='UTC' set datestyle='ISO, YMD' as $fn$ begin
@@ -209,17 +214,70 @@ if t.world_id<>b.world_id or t.registration_ref<>b.registration_ref then raise e
     ),
     0,
   );
+  const populate = async () => {
+    for (const f of families)
+      await db.query(
+        "insert into private.season1_continuous_domain_family values($1,'REG',$2,$3,$4)",
+        [world, f, h("e"), h("a")],
+      );
+    await db.query(
+      "insert into private.season1_continuous_industry_work_custody values($1,'REG',1234,1234,now(),now(),$2,1,$3)",
+      [world, h("b"), h("a")],
+    );
+  };
+  const deniedWrites = [
+    [
+      "insert into private.season1_continuous_host_release values('" + world + "')",
+      /SAME_TRANSACTION_PUBLICATION_DENIED/,
+    ],
+    [
+      "insert into private.season1_continuous_control values('" + world + "')",
+      /SAME_TRANSACTION_PUBLICATION_DENIED/,
+    ],
+    [
+      "insert into private.season1_runtime_clock_start values('" + world + "')",
+      /SAME_TRANSACTION_PUBLICATION_DENIED/,
+    ],
+    [
+      "insert into private.season1_continuous_domain_family values('" + world + "','REG','DAILY_SETTLEMENT','" + h("e") + "','" + h("a") + "')",
+      /SAME_TRANSACTION_SEALED_CUSTODY_DENIED/,
+    ],
+    [
+      "insert into private.season1_continuous_industry_work_custody values('" + world + "','REG',1234,1234,now(),now(),'" + h("b") + "',1,'" + h("a") + "')",
+      /SAME_TRANSACTION_SEALED_CUSTODY_DENIED/,
+    ],
+    [
+      "insert into private.season1_continuous_industry_work_scope values('" + world + "','C','F','SRC','" + h("b") + "')",
+      /SAME_TRANSACTION_SEALED_CUSTODY_DENIED/,
+    ],
+    [
+      "set local role world_v2_revocation_fence_owner;select set_config('econmind.revocation_fence_world','" + world + "',true);update world_v2.postwar_source_revocation_fence set revision=revision+1 where world_id='" + world + "'",
+      /SAME_TRANSACTION_SOURCE_CHANGE_DENIED/,
+    ],
+    [
+      "set local role world_v2_revocation_fence_owner;truncate world_v2.postwar_source_revocation_fence",
+      /SAME_TRANSACTION_SOURCE_CHANGE_DENIED/,
+    ],
+  ];
+  assert.equal(
+    await scalar("select has_function_privilege('world_v2_revocation_fence_owner','world_v2.block_continuous_successor_enrollment_source_change()','execute')"),
+    false,
+  );
+  for (const [sql, expected] of deniedWrites) {
+    await exec("begin");
+    await prep();
+    await populate();
+    await exec("set constraints private.continuous_successor_enrollment_complete immediate");
+    assert.equal(await scalar("select count(*) from private.season1_continuous_successor_enrollment_seal"), 1);
+    await assert.rejects(exec(sql), expected);
+    await exec("commit");
+    assert.equal(await scalar("select count(*) from private.season1_continuous_ticket"), 0);
+    assert.equal(await scalar("select count(*) from private.season1_runtime_clock_binding"), 0);
+    assert.equal(await scalar("select count(*) from private.season1_continuous_successor_enrollment_seal"), 0);
+  }
   await exec("begin");
   await prep();
-  for (const f of families)
-    await db.query(
-      "insert into private.season1_continuous_domain_family values($1,'REG',$2,$3,$4)",
-      [world, f, h("e"), h("a")],
-    );
-  await db.query(
-    "insert into private.season1_continuous_industry_work_custody values($1,'REG',1234,1234,now(),now(),$2,1,$3)",
-    [world, h("b"), h("a")],
-  );
+  await populate();
   await exec("commit");
   assert.equal(
     await scalar("select count(*) from private.season1_continuous_ticket"),
@@ -239,6 +297,14 @@ if t.world_id<>b.world_id or t.registration_ref<>b.registration_ref then raise e
     await scalar("select count(*) from private.season1_runtime_clock_start"),
     0,
   );
+  assert.equal(await scalar("select count(*) from private.season1_continuous_successor_enrollment_seal"), 1);
+  // Ordinary later source-revision update remains allowed. Roll back all
+  // fixture changes, not the tested enrollment.
+  await exec("begin;set local role world_v2_revocation_fence_owner;select set_config('econmind.revocation_fence_world','" + world + "',true);update world_v2.postwar_source_revocation_fence set revision=revision+1 where world_id='" + world + "';reset role");
+  await exec("rollback");
+  await exec("begin read only");
+  assert.equal(await scalar("select world_v2.inspect_continuous_enrollment_source_revision($1,5,false)", [world]), 5);
+  await exec("rollback");
   await assert.rejects(prep(), /UNRELEASED_FIRST_TICKET_REQUIRED/);
   console.log("CONTINUOUS_SUCCESSOR_TICKET_CLOCK_SYNTHETIC_BOUNDARY_PASS");
 } finally {
