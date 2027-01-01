@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { renderContinuousCommandCutoffReview } from '../../database/proposals/helpers/render-continuous-command-cutoff-review.mjs';
+import { runContinuousHostRevocationFenceFixture } from './continuous-host-revocation-fence-pg17.mjs';
 const { Client } = pg;
 const port = Number(process.env.FIXTURE_PORT ?? 55483),
   password = 'fixture-only-password';
@@ -613,3 +614,5 @@ create function world_v2.preopen_capacity_scope(text,text,text,boolean) returns 
 } finally {
   await Promise.allSettled([admin.end(), w?.end(), k?.end(), reader?.end()]);
 }
+
+await runContinuousHostRevocationFenceFixture();
