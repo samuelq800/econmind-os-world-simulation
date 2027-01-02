@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import '../support/continuous-rent-v2-readback-review.js';
+import { reviewContinuousRentReadback } from '../../apps/world-worker/src/persistence/continuous-rent-v2-readback-review.js';
 import { describe, expect, it } from 'vitest';
 import * as C from '@econmind/core';
 import { createBeneficialHousingRentChildCoreFixture } from '../support/beneficial-housing-rent-child-test-only.js';
@@ -561,6 +563,142 @@ function postedTransfer(
   };
 }
 describe('V2 contractual rent accrual and actual cash collection', () => {
+  it('refuses both cross-pairings of genuine equal-balance journals at ticks 21 and 22', () => {
+    const f = fixture('20');
+    const first = collect(atStart(f), '11');
+    function heldAt(tick: string) {
+      const second = collect(first.scope, tick);
+      expect(second.result.posting).toBeNull();
+      const frames = [first.step, second.step].map(
+        ({ command, transition, posting }) => ({
+          command,
+          transition,
+          events: transition.events,
+          receipt: C.createFinalCommandReceipt({
+            command,
+            transition,
+            outcome: 'COMMITTED',
+            reasonCode: null,
+            simTime: command.simTime,
+            recordedAtReal: '2026-12-01T00:00:00.000Z',
+          }),
+          inventoryPostings: [],
+          financialPostingBatches: posting ? [posting] : [],
+        }),
+      );
+      return {
+        preparation: f.input.preparation,
+        seed: f.childSeed,
+        frames,
+        head: {
+          worldId: f.rights.worldId,
+          worldVersion: '2',
+          eventSequence: '2',
+        },
+        countryId: f.rights.countryId,
+        observedSimTime: '40',
+        financial: second.result.financial,
+        coreStatement: C.readBeneficialRentStatement(
+          { ...second.scope, simTime: C.SimTime.fromTicks('40') },
+          sha,
+        ),
+      };
+    }
+    const a = heldAt('21'),
+      b = heldAt('22');
+    expect(a.financial).toEqual(b.financial);
+    expect(a.coreStatement).toEqual(b.coreStatement);
+    expect(C.sameBeneficialRentJournalHeads(a.financial, a.financial)).toBe(
+      true,
+    );
+    expect(C.sameBeneficialRentJournalHeads(a.financial, b.financial)).toBe(
+      false,
+    );
+    expect(
+      C.sameBeneficialRentJournalHeads({ ...a.financial }, a.financial),
+    ).toBe(false);
+    expect(
+      C.sameBeneficialRentJournalHeads(f.input.financial, a.financial),
+    ).toBe(false);
+    expect(a.frames[1]!.command.fingerprint).not.toBe(
+      b.frames[1]!.command.fingerprint,
+    );
+    for (const [exact, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      expect(reviewContinuousRentReadback(exact).statement).toEqual(
+        exact.coreStatement,
+      );
+      expect(() =>
+        reviewContinuousRentReadback({ ...exact, financial: other.financial }),
+      ).toThrow('RENT_JOURNAL_HEAD_MISMATCH');
+    }
+  });
+  it('cross-checks actual mixed funding, V2 cash and zero-event output from the same Core source', () => {
+    const f = fixture('20'),
+      s = atStart(f);
+    const a = collect(s, '11'),
+      b = collect(a.scope, '21'),
+      x = postedTransfer(b.scope, '33', '9', f.childSeed, [a.step, b.step]),
+      c = collect(x.scope, '33'),
+      d = collect(c.scope, '33');
+    const frames = [a.step, b.step, x, c.step, d.step].map(
+      ({ command, transition, posting }) => ({
+        command,
+        transition,
+        events: transition.events,
+        receipt: C.createFinalCommandReceipt({
+          command,
+          transition,
+          outcome: 'COMMITTED',
+          reasonCode: null,
+          simTime: command.simTime,
+          recordedAtReal: '2026-12-01T00:00:00.000Z',
+        }),
+        inventoryPostings: [],
+        financialPostingBatches: posting ? [posting] : [],
+      }),
+    );
+    const time = '600';
+    const source = {
+      preparation: f.input.preparation,
+      seed: f.childSeed,
+      frames,
+      head: {
+        worldId: f.rights.worldId,
+        worldVersion: '5',
+        eventSequence: '5',
+      },
+      countryId: f.rights.countryId,
+      observedSimTime: time,
+      financial: d.scope.financialBefore,
+      coreStatement: C.readBeneficialRentStatement(
+        { ...d.scope, simTime: C.SimTime.fromTicks(time) },
+        sha,
+      ),
+    };
+    const audited = reviewContinuousRentReadback(source);
+    expect(audited.statement.leases).toEqual(source.coreStatement.leases);
+    expect(audited.oldestUnpaid).toMatchObject({
+      periodIndex: '1',
+      dueSimTime: '21',
+    });
+    expect(audited.nextUnrecorded).toMatchObject({
+      periodIndex: '2',
+      dueSimTime: '31',
+    });
+    expect(audited.journal).toHaveLength(4);
+    expect(() =>
+      reviewContinuousRentReadback({
+        ...source,
+        frames: Array.from({ length: 257 }, () => frames[0]!),
+      }),
+    ).toThrow('PAGED_REPLAY_REQUIRED');
+    expect(() =>
+      reviewContinuousRentReadback({ ...source, frames: frames.slice(1) }),
+    ).toThrow('EXACT_HELD_HEAD');
+  });
   it('posts only real money and keeps the oldest debt after expiry without extending rights', () => {
     const f = fixture('20'),
       s = atStart(f);
