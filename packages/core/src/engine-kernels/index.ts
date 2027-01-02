@@ -14,6 +14,7 @@ export * from './foundation-provenance.js';
 export * from './energy-production-foundation.js';
 export * from './technology-project-foundation.js';
 export * from './trade-logistics-foundation.js';
+export type { BookFill } from './global-order-book-foundation.js';
 export * from './bank-central-foundation.js';
 export * from './fx-international-foundation.js';
 export * from './international-contract-foundation.js';

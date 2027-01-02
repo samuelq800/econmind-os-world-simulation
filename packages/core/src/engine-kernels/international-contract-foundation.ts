@@ -755,6 +755,13 @@ function contractSnapshot(
   });
 }
 
+/** Validate an existing snapshot without proposing a lifecycle transition. */
+export function readInternationalContractFoundationSnapshot(
+  snapshot: InternationalContractFoundationSnapshot,
+): InternationalContractFoundationSnapshot {
+  return contractSnapshot(snapshot, 'contract');
+}
+
 function stateTrace(input: {
   readonly transitionRef: string;
   readonly inputRefs: readonly string[];
