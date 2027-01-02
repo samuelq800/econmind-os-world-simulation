@@ -3,7 +3,8 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { validatePostwarPhysicalServiceReceiptFromSeed } from '../../apps/world-worker/src/preparation/postwar-physical-service-receipt.js';
 import {
   canonicalSerialize,
   createOpeningSource,
@@ -760,6 +761,50 @@ describe('versioned postwar operating source adoption and canonical seed consume
     expect(() =>
       readPostwarOperatingGenesisFromSeed(nestedWrongDigestSeed),
     ).toThrow('CORE_SOURCE_HASH_BINDING_MISMATCH');
+  });
+  it('reuses only the issued frozen seed and still enforces physical receipt binding', () => {
+    const adoption = adopt();
+    const seed = adoption.seed!;
+    const operating = seed.sources.find(
+      (s) => s.sourceId === 'SOURCE_POSTWAR_TEST_ONLY',
+    )!;
+    expect(isPostwarOperatingGenesisAdoption(adoption)).toBe(true);
+    expect(
+      Object.isFrozen(seed.financialBatches[0]!.legs[0]!.amount.amount),
+    ).toBe(true);
+    const read = (candidate: unknown, proof?: typeof adoption) =>
+      validatePostwarPhysicalServiceReceiptFromSeed({
+        seed: candidate,
+        ...(proof ? { adoption: proof } : {}),
+        documentId: 'MISSING_TEST_ONLY_RECEIPT',
+        get context(): never {
+          throw Error('Missing physical receipt must fail before context use');
+        },
+      });
+    const parses = (candidate: unknown, proof?: typeof adoption) => {
+      const spy = vi.spyOn(JSON, 'parse');
+      try {
+        expect(() => read(candidate, proof)).toThrow(
+          'Receipt must be bound by the sole operating carrier',
+        );
+        return spy.mock.calls.filter(
+          ([bytes]) => bytes === operating.canonicalPayload,
+        ).length;
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const full = parses(seed);
+    expect(parses(seed, adoption)).toBe(full - 1);
+    expect(parses(seed, Object.freeze({ ...adoption }))).toBe(full);
+    expect(parses(Object.freeze(copy(seed)), adoption)).toBe(full);
+    const copied = copy(seed);
+    Object.assign(copied.sources[0]!, { canonicalPayload: '{}' });
+    expect(() => read(copied, adoption)).toThrow('Opening source hash');
+    const injected = createOpeningSeed({ ...seed }, () => '0'.repeat(64));
+    expect(() =>
+      read(injected, Object.freeze({ ...adoption, seed: injected })),
+    ).toThrow('Opening seed fingerprint');
   });
   it('reuses assembly seeds only after real outer/source SHA checks and fully parses detached DTOs', () => {
     const seed = fixture.baselineSeed;
