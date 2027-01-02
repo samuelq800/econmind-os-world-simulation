@@ -14,6 +14,10 @@ on:
       - 'apps/world-api/src/runtime/registered-continuous-*.ts'
       - 'apps/world-api/src/runtime/registered-node-service.ts'
       - 'apps/world-api/src/integration/season1-admin-launch-route.ts'
+      - 'apps/world-api/src/integration/season1-pilot-economic-witness*.ts'
+      - 'tests/support/rhea-pilot-disposable-review.sh'
+      - 'tests/support/rhea-pilot-native-test-database.ts'
+      - 'tests/world-api/positive-manual-office-command.test.ts'
       - 'apps/world-worker/src/time/registered-world-execution-state.ts'
       - 'tests/support/h0-standby-liveness.test.mjs'
       - 'tests/support/continuous-*-pg17.mjs'
@@ -47,6 +51,13 @@ jobs:
           pnpm --filter @econmind/world-worker build
           pnpm --filter @econmind/world-api typecheck
           pnpm --filter @econmind/world-api build
+      - name: Run Rhea pilot witness and retry tests (isolated PGlite)
+        run: |
+          test -s tests/world-api/season1-pilot-economic-witness.test.ts
+          test -s tests/world-api/season1-pilot-economic-witness-disposable.test.ts
+          node node_modules/vitest/vitest.mjs run --maxWorkers=1 --no-file-parallelism --reporter=verbose \
+            tests/world-api/season1-pilot-economic-witness.test.ts \
+            tests/world-api/season1-pilot-economic-witness-disposable.test.ts
       - name: Run targeted clock and admin-route tests
         run: |
           pnpm exec vitest run tests/world-api/season1-admin-launch-route.test.ts tests/world-api/season1-runtime-clock-start.test.ts
@@ -86,3 +97,5 @@ jobs:
             docker stop "$container" >/dev/null
             trap - EXIT
           done
+      - name: Rehearse Rhea witness, retries and six teammates on fresh PostgreSQL 17
+        run: bash tests/support/rhea-pilot-disposable-review.sh
