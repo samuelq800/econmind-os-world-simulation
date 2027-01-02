@@ -12,6 +12,13 @@ import {
   prepareContinuousRentGenesisObligation,
   prepareContinuousRentCollection,
 } from '../../apps/world-worker/src/persistence/continuous-beneficial-rent-obligation.js';
+import { decodePostwarBoundedReplayFrameData } from '../../apps/world-worker/src/persistence/postgres-postwar-bounded-prefix-pages.js';
+import {
+  appendFinanceSocialReplayPage,
+  prepareFinanceSocialReplayContinuation,
+  readFinanceSocialReplayContinuation,
+  retireFinanceSocialReplayContinuation,
+} from '@econmind/core/finance-social-replay-continuation';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 function fixture(
@@ -482,6 +489,44 @@ function collect(s: RentScope, tick: string, draft = proposal(s, tick)!) {
     },
   };
 }
+function decodeHeldStep(
+  {
+    command,
+    transition,
+    posting,
+  }: Pick<
+    ReturnType<typeof collect>['step'],
+    'command' | 'transition' | 'posting'
+  >,
+  financialPostingBatches = posting ? [posting] : [],
+) {
+  const events = transition.events;
+  const bytes = C.canonicalSerialize({
+    command,
+    transition,
+    events,
+    receipt: C.createFinalCommandReceipt({
+      command,
+      transition,
+      outcome: 'COMMITTED',
+      reasonCode: null,
+      simTime: command.simTime,
+      recordedAtReal: events[0]!.recordedAtReal,
+    }),
+    inventoryPostings: [],
+    financialPostingBatches,
+  });
+  const decoded = decodePostwarBoundedReplayFrameData({
+    worldId: command.worldId,
+    fromHead: {
+      worldVersion: transition.worldVersionBefore,
+      eventSequence: String(BigInt(events[0]!.sequence) - 1n),
+    },
+    frame: JSON.parse(bytes),
+  });
+  expect(C.canonicalSerialize(decoded)).toBe(bytes);
+  return decoded;
+}
 // A separate posted transfer of existing funds, never an opening balance edit,
 // allowance, rent rebate or part of the behavior under test.
 function postedTransfer(
@@ -845,6 +890,79 @@ describe('V2 contractual rent accrual and actual cash collection', () => {
     expect(retry.outcome).toBe('EXACT_DUPLICATE');
     expect(retry.entry.payment).toBeNull();
   });
+  it('round-trips a partial payment and a cashless charge through the held page decoder and Core replay', () => {
+    const f = fixture('20'),
+      paid = collect(atStart(f), '11'),
+      accrued = collect(paid.scope, '21'),
+      frames = [decodeHeldStep(paid.step), decodeHeldStep(accrued.step)];
+    const expectedHead = { worldVersion: '2', eventSequence: '2' };
+    const continuation = prepareFinanceSocialReplayContinuation(
+      {
+        opening: C.rebuildV08LedgersFromLineage({
+          seed: f.childSeed,
+          sha256Hex: sha,
+        }),
+        expectedHead,
+        socialCountries: [],
+        fxOriginals: [],
+        openingEncumbrances: [],
+        beneficialHousingRentReceipts: [f.rights],
+      },
+      sha,
+    );
+    const append = (frames: ReturnType<typeof decodeHeldStep>[]) =>
+      appendFinanceSocialReplayPage({
+        continuation,
+        sha256Hex: sha,
+        page: {
+          schemaVersion: 'finance-social-replay-page-v1',
+          worldId: f.childSeed.worldId,
+          seedFingerprint: f.childSeed.fingerprint,
+          fromHead: { worldVersion: '0', eventSequence: '0' },
+          throughHead: expectedHead,
+          expectedHead,
+          frames,
+          framesSha256: C.canonicalSha256(C.canonicalHashInput(frames), sha),
+        },
+      });
+    // A balanced, correctly bound batch can still misstate what was paid.
+    const batch = paid.result.posting!;
+    const altered = C.createFinancialPostingBatch(
+      {
+        ...batch,
+        command: paid.command,
+        transition: paid.transition,
+        legs: batch.legs.map((leg) => ({
+          ...leg,
+          amount: C.Money.from('1', leg.amount.currency),
+        })),
+      },
+      sha,
+    );
+    const other = decodeHeldStep(paid.step, [altered]);
+    expect(() => append([other, frames[1]!])).toThrow(
+      'EXACT_CORE_RENT_POSTING_REQUIRED',
+    );
+    const complete = append(frames);
+    const { result } = readFinanceSocialReplayContinuation(complete);
+    expect(result.financialState).toEqual(accrued.result.financial);
+    const { receipt, state } = result.beneficialHousingRentOrigins![0]!;
+    expect(state).toEqual(accrued.result.state);
+    expect(
+      statement(
+        { receipt, state, financialBefore: result.financialState! },
+        '21',
+      ),
+    ).toEqual(statement(accrued.scope, '21'));
+    retireFinanceSocialReplayContinuation(complete);
+    expect(() => decodeHeldStep(paid.step, [])).toThrow('RENT_COLLECTION');
+    expect(() => decodeHeldStep(paid.step, [batch, batch])).toThrow(
+      'RENT_COLLECTION',
+    );
+    expect(() => decodeHeldStep(accrued.step, [batch])).toThrow(
+      'RENT_COLLECTION',
+    );
+  });
   it('uses later actual funds against the oldest period first and never posts the charge twice', () => {
     const f = fixture('20'),
       s = atStart(f),
@@ -1106,6 +1224,13 @@ describe('V2 contractual rent accrual and actual cash collection', () => {
       partiallyPaid = collect(after(initial, v1), '21'),
       a = collect(partiallyPaid.scope, '31'),
       b = collect(partiallyPaid.scope, '32');
+    const legacy = { ...original, posting: v1.posting };
+    expect(decodeHeldStep(legacy).financialPostingBatches).toEqual([
+      v1.posting,
+    ]);
+    expect(() => decodeHeldStep(legacy, [])).toThrow(
+      'exact one beneficial rent batch required',
+    );
     expect(a.result.posting).toBeNull();
     expect(b.result.posting).toBeNull();
     expect(a.scope.state.worldVersion).toBe(b.scope.state.worldVersion);
