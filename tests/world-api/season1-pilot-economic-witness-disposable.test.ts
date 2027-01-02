@@ -4,15 +4,7 @@ import { expect, it } from 'vitest';
 import {
   createWorldWriterCommitAssertion,
   parseWorldWriterLease,
-  parseCanonicalCommand,
-  parseAuthoritativeEvent,
-  createAuthoritativeTransition,
-  createFinalCommandReceipt,
-  SimTime,
   canonicalSerialize,
-  countryId as parseCountry,
-  officeId as parseOffice,
-  type OfficeDecisionResult,
   type CaptainPoliticalCapitalSourceSnapshot,
 } from '@econmind/core';
 import { createManualOfficeIntakeRuntime } from '../../apps/world-worker/dist/intake/postgres-office-command-intake.js';
@@ -33,13 +25,19 @@ import {
   sha,
 } from '../support/g-manual-office-api-test-only-fixture.js';
 import { AuthoritativeActivityReadProjectionPublisher } from '../../apps/world-worker/src/projections/authoritative-activity-read-projection-publisher.js';
-import { officePrivateReadProjectionScopeKey } from '../../apps/world-worker/src/projections/current-authorization-entitlement-publisher.js';
 import { createSupabaseJwksSignatureVerifier } from '../../apps/world-api/src/integration/supabase-jwks-signature-verifier.js';
 import { parseSupabaseAuthSubject } from '../../apps/world-api/src/integration/identity.js';
 import {
   createSeason1PilotEconomicWitnessCandidate,
   verifyHeldSeason1PilotWitness,
+  type HeldPilot,
 } from '../../apps/world-api/src/integration/season1-pilot-economic-witness.js';
+
+import {
+  createIndependentSeason1PilotPostgresReader,
+  type CurrentSeason1PilotWitnessBinding,
+  type IndependentSeason1WitnessReadPool,
+} from '../../apps/world-api/src/integration/season1-pilot-economic-witness-postgres-read.js';
 
 async function positiveFixture(country = 'COUNTRY_01', nativePilot = false) {
   const cap = captainTestOnlyCommand({ countryId: country });
@@ -238,10 +236,6 @@ async function positiveFixture(country = 'COUNTRY_01', nativePilot = false) {
 it('TEST_ONLY committed Rhea event, actual posting counts, published projection and separate signed witness identity agree in read-only transaction', async () => {
   const f = await positiveFixture('COUNTRY_70', false);
   const { worldId, commandId } = f.request;
-  const scope = officePrivateReadProjectionScopeKey({
-    countryId: parseCountry('COUNTRY_70'),
-    officeId: parseOffice('CAPTAIN'),
-  });
   expect(await f.call()).toMatchObject({ httpStatus: 202 });
   const before = (
     await f.admin(
@@ -289,169 +283,108 @@ it('TEST_ONLY committed Rhea event, actual posting counts, published projection 
       financial_posting_batch: 0,
       inventory_posting: 0,
     });
-    async function getHeld() {
-      await f.db.exec('reset role');
-      await f.db.exec('begin isolation level repeatable read read only');
-      try {
-        const data = await f.db.query<{
-          s: Readonly<{
-            actor_id: string;
-            auth_subject: string;
-            command_id: string;
-            command_type: string;
-            correlation_id: string;
-            country_id: string;
-            expected_world_version: string | null;
-            idempotency_key: string | null;
-            office_id: string | null;
-            canonical_payload: string;
-            schema_version: string;
-            sim_time: string;
-            submitted_at_real: string;
-            world_id: string;
-            command_fingerprint: string;
-            payload_sha256: string;
-          }>;
-          r: Readonly<
-            Record<string, unknown> & {
-              world_version_before: string;
-              world_version_after: string;
-              sim_time: string;
-              recorded_at_real: string;
-            }
-          >;
-          e: Readonly<{
-            schema_version: string;
-            event_id: string;
-            event_type: string;
-            world_id: string;
-            causation_command_id: string;
-            correlation_id: string;
-            world_version: string;
-            event_sequence: string;
-            sim_time: string;
-            recorded_at_real: string;
-            corrects_event_id: string | null;
-            canonical_payload: string;
-            event_fingerprint: string;
-            payload_sha256: string;
-          }>;
-          world_version: string;
-          event_sequence: string;
-          projection: OfficeDecisionResult;
-          q: string;
-          a: string;
-          n: string;
-          fp: string;
-          ip: string;
-        }>(
-          `select
-          to_jsonb(s)||jsonb_build_object('sim_time',s.sim_time::text,'expected_world_version',s.expected_world_version::text) as s,
-          to_jsonb(r)||jsonb_build_object('sim_time',r.sim_time::text,'world_version_before',r.world_version_before::text,'world_version_after',r.world_version_after::text) as r,
-          to_jsonb(e)||jsonb_build_object('sim_time',e.sim_time::text,'world_version',e.world_version::text,'event_sequence',e.event_sequence::text) as e,
-          h.world_version::text,h.event_sequence::text,
-          p.payload->'decisionResult' as projection,
-          (select count(*)::text from world_v2.command_queue q where q.world_id=s.world_id and q.command_id=s.command_id and q.queue_state='FINALIZED' and q.authority_kind='DISCRETIONARY_USER') q,
-          (select count(*)::text from world_v2.authoritative_commit_authorization a where a.world_id=s.world_id and a.command_id=s.command_id and a.auth_subject=s.auth_subject and a.actor_id=s.actor_id and a.country_id=s.country_id and a.office_id=s.office_id and a.authority_kind='DISCRETIONARY_USER') a,
-          (select count(*)::text from world_v2.authoritative_event a where a.world_id=s.world_id and a.causation_command_id=s.command_id) n,
-          (select count(*)::text from world_v2.financial_posting_batch b where b.world_id=s.world_id and b.causation_command_id=s.command_id) fp,
-          (select count(*)::text from world_v2.inventory_posting b where b.world_id=s.world_id and b.causation_command_id=s.command_id) ip
-          from world_v2.command_submission s join world_v2.command_receipt r using(world_id,command_id)
-          join world_v2.authoritative_event e on e.world_id=s.world_id and e.causation_command_id=s.command_id
-          join world_v2.world_head h on h.world_id=s.world_id
-          join world_v2.read_projection p on p.world_id=s.world_id and p.classification='OFFICE_PRIVATE' and p.scope_key=$3 and p.world_version=h.world_version and p.event_sequence=h.event_sequence
-          where s.world_id=$1 and s.command_id=$2 and s.country_id='COUNTRY_70' and s.office_id='CAPTAIN' limit 2`,
-          [worldId, commandId, scope],
-        );
-        expect(data.rows).toHaveLength(1);
-        const row = data.rows[0]!,
-          { s, r, e } = row;
-        const command = parseCanonicalCommand(
-          {
-            actorId: s.actor_id,
-            authSubject: s.auth_subject,
-            commandId: s.command_id,
-            commandType: s.command_type,
-            correlationId: s.correlation_id,
-            countryId: s.country_id,
-            expectedWorldVersion: s.expected_world_version,
-            idempotencyKey: s.idempotency_key,
-            officeId: s.office_id,
-            payload: JSON.parse(s.canonical_payload),
-            schemaVersion: s.schema_version,
-            simTime: s.sim_time,
-            submittedAtReal: new Date(s.submitted_at_real).toISOString(),
-            worldId: s.world_id,
-          },
-          sha,
-        );
-        expect(command.fingerprint).toBe(s.command_fingerprint);
-        expect(command.payloadHash).toBe(s.payload_sha256);
-        const event = parseAuthoritativeEvent(
-          {
-            schemaVersion: e.schema_version,
-            eventId: e.event_id,
-            eventType: e.event_type,
-            worldId: e.world_id,
-            causationCommandId: e.causation_command_id,
-            correlationId: e.correlation_id,
-            worldVersion: e.world_version,
-            sequence: e.event_sequence,
-            simTime: e.sim_time,
-            recordedAtReal: new Date(e.recorded_at_real).toISOString(),
-            correctsEventId: e.corrects_event_id,
-            payload: JSON.parse(e.canonical_payload),
-          },
-          sha,
-        );
-        expect(event.fingerprint).toBe(e.event_fingerprint);
-        expect(event.payloadHash).toBe(e.payload_sha256);
-        const transition = createAuthoritativeTransition({
-          command,
-          events: [event],
-          worldVersionBefore: r.world_version_before,
-          worldVersionAfter: r.world_version_after,
-        });
-        const receipt = createFinalCommandReceipt({
-          command,
-          transition,
-          outcome: 'COMMITTED',
-          reasonCode: null,
-          simTime: SimTime.fromTicks(r.sim_time),
-          recordedAtReal: new Date(r.recorded_at_real).toISOString(),
-        });
-        expect(r).toMatchObject({
-          world_id: receipt.worldId,
-          command_id: receipt.commandId,
-          command_fingerprint: receipt.commandFingerprint,
-          idempotency_key: receipt.idempotencyKey,
-          outcome: receipt.outcome,
-          reason_code: receipt.reasonCode,
-          transition_id: receipt.transitionId,
-          schema_version: receipt.schemaVersion,
-          event_ids: receipt.eventIds,
-        });
+    // Disposable existing fixture owner only; this is not a registered
+    // production witness role and creates no new grants. A wrong role must be
+    // refused by the real native adapter. Every query below goes through that
+    // module, not a second fixture query or business verifier.
+    await f.db.exec('reset role');
+    const roles = await f.db.query<{
+      reader_role: string;
+      session_role: string;
+    }>(
+      'select current_user::text reader_role, session_user::text session_role',
+    );
+    expect(roles.rows).toHaveLength(1);
+    const role = roles.rows[0]!;
+    expect(role.reader_role).toBe(role.session_role);
+    const current: CurrentSeason1PilotWitnessBinding = {
+      pin: approvedPin,
+      approvalReceiptRef: approvedPin.decisionRef,
+      readerRole: role.reader_role,
+    };
+    let connections = 0,
+      releases = 0,
+      discards = 0,
+      bindingChecks = 0;
+    const statements: string[] = [];
+    const pool: IndependentSeason1WitnessReadPool = {
+      async connect() {
+        connections++;
         return {
-          command,
-          transition,
-          receipt,
-          committedQueueRows: Number(row.q),
-          committedAuthorityRows: Number(row.a),
-          totalCommandEvents: Number(row.n),
-          financialPostingCount: Number(row.fp),
-          inventoryPostingCount: Number(row.ip),
-          head: {
-            worldVersion: row.world_version,
-            eventSequence: row.event_sequence,
+          async query(text, values) {
+            statements.push(text);
+            const result = await f.db.query(text, values);
+            return { rows: result.rows };
           },
-          projection: row.projection,
+          release(error) {
+            releases++;
+            if (error) discards++;
+          },
         };
-      } finally {
-        await f.db.exec('rollback');
-      }
-    }
+      },
+    };
+    const signal = new AbortController().signal;
+    const absent = createIndependentSeason1PilotPostgresReader({
+      approvedPin,
+      pool,
+    });
+    expect(await absent(approvedPin, signal)).toBeNull();
+    expect(connections).toBe(0);
+    const noGrant = createIndependentSeason1PilotPostgresReader({
+      approvedPin,
+      pool,
+      readCurrentWitnessBinding: async () => null,
+    });
+    expect(await noGrant(approvedPin, signal)).toBeNull();
+    expect(connections).toBe(0);
+    const wrongRole = createIndependentSeason1PilotPostgresReader({
+      approvedPin,
+      pool,
+      readCurrentWitnessBinding: async () => ({
+        ...current,
+        readerRole: 'test_only_unmatched_role',
+      }),
+    });
+    expect(await wrongRole(approvedPin, signal)).toBeNull();
+    expect(connections).toBe(1);
+    expect(releases).toBe(1);
+    expect(discards).toBe(1);
+    expect(statements).toHaveLength(4);
+    expect(statements[0]).toBe(
+      'begin isolation level repeatable read read only',
+    );
+    expect(statements[3]).toBe('rollback');
+    // Revoked in the authoritative binding between read and disclosure.
+    let first = true;
+    const revoked = createIndependentSeason1PilotPostgresReader({
+      approvedPin,
+      pool,
+      readCurrentWitnessBinding: async () => {
+        if (!first) return null;
+        first = false;
+        return current;
+      },
+    });
+    expect(await revoked(approvedPin, signal)).toBeNull();
+    expect(connections).toBe(2);
+    expect(releases).toBe(2);
+    expect(statements.slice(4)).toHaveLength(5);
+    expect(statements.at(-1)).toBe('rollback');
+    const getHeld = createIndependentSeason1PilotPostgresReader({
+      approvedPin,
+      pool,
+      readCurrentWitnessBinding: async () => {
+        bindingChecks++;
+        return current;
+      },
+    });
+    expect(
+      await getHeld({ ...approvedPin, commandId: 'WRONG_COMMAND' }, signal),
+    ).toBeNull();
+    expect(bindingChecks).toBe(0);
+    expect(connections).toBe(2);
     const jwtToken = 'Bearer ' + f.token(witness);
-    let captured: Awaited<ReturnType<typeof getHeld>> | undefined;
+    let captured: HeldPilot | null | undefined;
     const candidate = createSeason1PilotEconomicWitnessCandidate({
       approvedPin,
       verifier: createSupabaseJwksSignatureVerifier(f.config.auth),
@@ -464,7 +397,8 @@ it('TEST_ONLY committed Rhea event, actual posting counts, published projection 
       currentExistingOsAdmin: async (bearer) => bearer === jwtToken,
       currentExactWitnessApproval: async (p) =>
         canonicalSerialize(p) === canonicalSerialize(approvedPin),
-      readIndependentHeldPilot: async () => (captured = await getHeld()),
+      readIndependentHeldPilot: async (p, signal) =>
+        (captured = await getHeld(p, signal)),
     });
     expect(
       await candidate.read(
@@ -501,7 +435,14 @@ it('TEST_ONLY committed Rhea event, actual posting counts, published projection 
         ],
       },
     });
+    expect(captured).not.toBeNull();
     expect(captured).toBeDefined();
+    expect(bindingChecks).toBe(2);
+    expect(connections).toBe(3);
+    expect(releases).toBe(3);
+    expect(discards).toBe(1);
+    expect(statements.slice(9)).toHaveLength(5);
+    expect(statements.at(-1)).toBe('rollback');
     expect(() =>
       verifyHeldSeason1PilotWitness(approvedPin, {
         ...captured!,
