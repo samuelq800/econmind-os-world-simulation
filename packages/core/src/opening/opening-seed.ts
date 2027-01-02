@@ -36,6 +36,7 @@ import {
 import {
   advanceRentHead,
   BENEFICIAL_RENT_COLLECTION_COMMAND,
+  sameBeneficialRentJournalHeads,
 } from '../finance/beneficial-rent-lineage.js';
 import { isMoney, Money } from '../numeric/money.js';
 import { isQuantity, Quantity } from '../numeric/quantity.js';
@@ -855,6 +856,48 @@ export function rebuildV08LedgersFromLineage(input: {
   readonly transitions?: readonly V08AuthoritativeLedgerTransition[];
   readonly sha256Hex: Sha256Hex;
 }): Readonly<RebuiltV08Ledgers> {
+  const fold = startV08Lineage(input);
+  for (const value of input.transitions ?? []) fold.append(value);
+  const rebuilt = Object.freeze(fold.current());
+  rebuiltLedgerInstances.add(rebuilt);
+  return rebuilt;
+}
+
+/** Independent comparison only. No intermediate or final ledger is issued.
+ * Identity sets and event sequence stay live across all page boundaries. */
+export function prepareV08FinancialLineageCheck(input: {
+  readonly seed: OpeningSeed;
+  readonly sha256Hex: Sha256Hex;
+}) {
+  const fold = startV08Lineage({ ...input });
+  let active = true;
+  function enter() {
+    if (!active) invalid('Interrupted ledger check requires a new opening');
+    active = false;
+  }
+  return Object.freeze({
+    append(value: V08AuthoritativeLedgerTransition) {
+      enter();
+      fold.append(value);
+      active = true;
+    },
+    check(expected: FinancialLedgerState) {
+      enter();
+      const { financial } = fold.current();
+      if (
+        canonicalSerialize(financial) !== canonicalSerialize(expected) ||
+        !sameBeneficialRentJournalHeads(financial, expected)
+      )
+        invalid('Exact financial lineage and private rent journal required');
+      active = true;
+    },
+  });
+}
+
+function startV08Lineage(input: {
+  readonly seed: OpeningSeed;
+  readonly sha256Hex: Sha256Hex;
+}) {
   if (!openingSeedInstances.has(input.seed)) {
     invalid('Ledger reconstruction accepts a validated opening seed only');
   }
@@ -869,7 +912,7 @@ export function rebuildV08LedgersFromLineage(input: {
   const settledFinancialBatches: FinancialPostingBatch[] = [];
   let expectedEventSequence = 1n;
 
-  for (const value of input.transitions ?? []) {
+  function append(value: V08AuthoritativeLedgerTransition) {
     const transition = validateAuthoritativeTransition(value.transition);
     const transitionBinding = bindAuthoritativeTransition(
       { command: value.command, transition },
@@ -978,15 +1021,14 @@ export function rebuildV08LedgersFromLineage(input: {
     financial = candidateFinancial;
     worldVersion = transition.worldVersionAfter;
   }
-  const rebuilt = Object.freeze({
+  const current = () => ({
     seedId: input.seed.seedId,
     seedFingerprint: input.seed.fingerprint,
     worldVersion,
     inventory,
     financial,
   });
-  rebuiltLedgerInstances.add(rebuilt);
-  return rebuilt;
+  return { append, current };
 }
 
 function stateHash(value: unknown, sha256Hex: Sha256Hex): CanonicalSha256 {

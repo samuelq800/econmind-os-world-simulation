@@ -3,6 +3,12 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import * as C from '@econmind/core';
+import {
+  appendFinanceSocialReplayPage,
+  prepareFinanceSocialReplayContinuation,
+  readFinanceSocialReplayContinuation,
+  retireFinanceSocialReplayContinuation,
+} from '@econmind/core/finance-social-replay-continuation';
 import { createBeneficialHousingRentChildCoreFixture } from './beneficial-housing-rent-child-test-only.js';
 import {
   prepareBeneficialHousingRentSource,
@@ -10,6 +16,7 @@ import {
   retireBeneficialHousingRentSource,
 } from '../../apps/world-worker/src/persistence/postwar-beneficial-housing-rent-source.js';
 import {
+  preparePagedContinuousRentReadback,
   reviewContinuousRentReadback as review,
   type RentReadbackFrame,
 } from '../../apps/world-worker/src/persistence/continuous-rent-v2-readback-review.js';
@@ -368,8 +375,295 @@ function fixture(year = false) {
       },
     };
   }
-  return { v1, v2, incoming, input, frames, terms };
+  return {
+    v1,
+    v2,
+    incoming,
+    input,
+    frames,
+    terms,
+    seed,
+    rights,
+    preparation,
+    frame,
+  };
 }
+
+// Real Core-issued cash and cashless postings from one finite, two-part year.
+// Dates can differ on the same no-cash command, producing distinct histories
+// even when every public account balance is identical.
+export function rentPages(count: number, late = false) {
+  const f = fixture(true);
+  const { seed, rights, preparation, frames } = f;
+  const opening = C.rebuildV08LedgersFromLineage({ seed, sha256Hex: sha });
+  const expectedHead = {
+    worldVersion: String(count),
+    eventSequence: String(count),
+  };
+  const observedSimTime = String(1n + 600n * day);
+  let state = C.createBeneficialHousingRentState(rights);
+  let financial = opening.financial;
+  for (let i = 1; i <= count; i++) {
+    const tick = String(1n + BigInt(i) * day + (late && i === 3 ? 1n : 0n));
+    const scope = { receipt: rights, state, financialBefore: financial };
+    const draft = C.prepareBeneficialRentCollection(
+      {
+        ...scope,
+        simTime: C.SimTime.fromTicks(tick),
+        tenantGroupId: f.terms[0]!.tenantGroupId,
+      },
+      sha,
+    )!;
+    const frame = f.frame(
+      C.BENEFICIAL_RENT_COLLECTION_COMMAND,
+      C.BENEFICIAL_RENT_COLLECTION_EVENT,
+      tick,
+      draft.idempotencyKey,
+      draft.commandPayload,
+      draft.eventPayload,
+    );
+    const result = C.settleBeneficialRentCollection(
+      {
+        ...scope,
+        command: frame.command,
+        transition: frame.transition,
+      },
+      sha,
+    );
+    state = result.state;
+    financial = result.financial;
+    frames.push({
+      ...frame,
+      financialPostingBatches: result.posting ? [result.posting] : [],
+    });
+  }
+  const coreStatement = C.readBeneficialRentStatement(
+    {
+      receipt: rights,
+      state,
+      financialBefore: financial,
+      simTime: C.SimTime.fromTicks(observedSimTime),
+    },
+    sha,
+  );
+  const original = {
+    preparation,
+    seed,
+    countryId: rights.countryId,
+    observedSimTime,
+    head: { worldId: rights.worldId, ...expectedHead },
+  };
+  let cursor = prepareFinanceSocialReplayContinuation(
+    {
+      opening,
+      expectedHead,
+      beneficialHousingRentReceipts: [rights],
+      socialCountries: [],
+      openingEncumbrances: [],
+      fxOriginals: [],
+    },
+    sha,
+  );
+  const check = preparePagedContinuousRentReadback({
+    ...original,
+    opening: cursor,
+  });
+  function advance(end: number) {
+    const prior = readFinanceSocialReplayContinuation(cursor);
+    const next = frames.slice(Number(prior.frameCount), end);
+    cursor = appendFinanceSocialReplayPage({
+      continuation: cursor,
+      sha256Hex: sha,
+      page: {
+        schemaVersion: 'finance-social-replay-page-v1',
+        worldId: seed.worldId,
+        seedFingerprint: seed.fingerprint,
+        fromHead: prior.head,
+        expectedHead,
+        throughHead: { worldVersion: String(end), eventSequence: String(end) },
+        frames: next,
+        framesSha256: C.canonicalSha256(C.canonicalHashInput(next), sha),
+      },
+    });
+    return cursor;
+  }
+  return {
+    check,
+    advance,
+    original,
+    frames,
+    financial,
+    coreStatement,
+    opening,
+    close: () => retireFinanceSocialReplayContinuation(cursor),
+  };
+}
+describe('paged private rent review', () => {
+  it('holds a genuine oversized anchor before consuming or reporting any partial history', () => {
+    const f = rentPages(0);
+    const { seed, preparation } = f.original;
+    const { receipts } = consumeBeneficialHousingRentSource(preparation);
+    for (const worldVersion of ['1', '1025']) {
+      const expectedHead = { worldVersion, eventSequence: '1025' };
+      const opening = prepareFinanceSocialReplayContinuation(
+        {
+          opening: f.opening,
+          expectedHead,
+          beneficialHousingRentReceipts: receipts,
+          socialCountries: [],
+          openingEncumbrances: [],
+          fxOriginals: [],
+        },
+        sha,
+      );
+      expect(() =>
+        preparePagedContinuousRentReadback({
+          ...f.original,
+          opening,
+          head: { worldId: seed.worldId, ...expectedHead },
+        }),
+      ).toThrow('PAGED_REVIEW_BUDGET_EXCEEDED_HOLD');
+      expect(readFinanceSocialReplayContinuation(opening).pageCount).toBe('0');
+      retireFinanceSocialReplayContinuation(opening);
+    }
+    f.close();
+  });
+  it('requires a genuine fully paired H0, the held head and a complete empty page even at H0', () => {
+    const f = rentPages(0);
+    const missing = prepareFinanceSocialReplayContinuation(
+      {
+        opening: f.opening,
+        expectedHead: { worldVersion: '0', eventSequence: '0' },
+        socialCountries: [],
+        openingEncumbrances: [],
+        fxOriginals: [],
+      },
+      sha,
+    );
+    expect(() =>
+      preparePagedContinuousRentReadback({ ...f.original, opening: missing }),
+    ).toThrow('EXACT_RENT_ORIGINS_REQUIRED');
+    expect(() =>
+      preparePagedContinuousRentReadback({
+        ...f.original,
+        opening: missing,
+        head: {
+          ...f.original.head,
+          worldVersion: '1',
+          eventSequence: '1',
+        },
+      }),
+    ).toThrow('EXACT_PAGED_OPENING_REQUIRED');
+    retireFinanceSocialReplayContinuation(missing);
+    const end = f.advance(0);
+    const result = f.check.append(end)!;
+    expect(result.frameCount).toBe('0');
+    expect(result.statement).toEqual(f.coreStatement);
+    expect(result.nextUnrecorded).toMatchObject({ periodIndex: '0' });
+    f.close();
+  });
+  it('checks the actual private V08 journal across cashless pages with identical positions', () => {
+    const a = rentPages(4),
+      b = rentPages(4, true);
+    const check = C.prepareV08FinancialLineageCheck({
+      seed: a.original.seed,
+      sha256Hex: sha,
+    });
+    const first = a.advance(2);
+    for (const frame of a.frames.slice(0, 2)) check.append(frame);
+    check.check(
+      readFinanceSocialReplayContinuation(first).result.financialState!,
+    );
+    for (const frame of a.frames.slice(2)) check.append(frame);
+    expect(() => check.check(b.financial)).toThrow('private rent journal');
+    expect(() => check.check(a.financial)).toThrow('new opening');
+    a.close();
+    b.close();
+  });
+  it.each([256, 257, 360])(
+    'reconciles %i real transitions without increasing the single-packet limit',
+    (count) => {
+      const f = rentPages(count);
+      const single = () =>
+        review({
+          ...f.original,
+          frames: f.frames,
+          financial: f.financial,
+          coreStatement: f.coreStatement,
+        });
+      if (count === 256) expect(single().journal).toHaveLength(256);
+      else expect(single).toThrow('PAGED_REPLAY_REQUIRED');
+      const boundaries = [1, 2, 100, 200, 256, 257, 360].filter(
+        (i) => i <= count,
+      );
+      for (const end of boundaries.slice(0, -1))
+        expect(f.check.append(f.advance(end))).toBeNull();
+      const final = f.advance(count);
+      const result = f.check.append(final)!;
+      expect(result.statement).toEqual(f.coreStatement);
+      expect(result.frameCount).toEqual(String(count));
+      expect(result.pageCount).toEqual(String(boundaries.length));
+      expect(result.prefixFingerprint).toBe(
+        readFinanceSocialReplayContinuation(final).chainFingerprint,
+      );
+      expect(result).not.toHaveProperty('journal');
+      expect(result.oldestUnpaid).toMatchObject({ periodIndex: '1' });
+      expect(result.statement.leases[0]).toMatchObject({
+        totalPaid: '33.333334',
+        outstanding: '7146.666666',
+        paidOnOldest: '13.333334',
+      });
+      if (count === 360) {
+        expect(result.nextUnrecorded).toBeNull();
+        expect(result.statement.leases[1]).toMatchObject({
+          recordedPeriods: '1',
+          outstanding: '20.000006',
+        });
+      } else
+        expect(result.nextUnrecorded).toMatchObject({
+          periodIndex: String(count),
+        });
+      expect(() => f.check.append(final)).toThrow(
+        'FRESH_PAGED_REVIEW_REQUIRED',
+      );
+      f.close();
+    },
+  );
+  it('rejects missing, repeated and cross-paired genuine pages and retired preparations', () => {
+    const missing = rentPages(4);
+    missing.advance(2);
+    expect(() => missing.check.append(missing.advance(4))).toThrow(
+      'SAME_GENUINE_NEXT_CORE_PAGE_REQUIRED',
+    );
+    missing.close();
+    const repeated = rentPages(4);
+    const first = repeated.advance(2);
+    expect(repeated.check.append(first)).toBeNull();
+    expect(() => repeated.check.append(first)).toThrow(
+      'SAME_GENUINE_NEXT_CORE_PAGE_REQUIRED',
+    );
+    expect(() => repeated.check.append(repeated.advance(4))).toThrow(
+      'FRESH_PAGED_REVIEW_REQUIRED',
+    );
+    repeated.close();
+    const a = rentPages(4),
+      b = rentPages(4, true);
+    expect(a.financial).toEqual(b.financial);
+    expect(a.check.append(a.advance(3))).toBeNull();
+    b.advance(3);
+    expect(() => a.check.append(b.advance(4))).toThrow(
+      'EXACT_CORE_PAGE_CHAIN_REQUIRED',
+    );
+    a.close();
+    b.close();
+    const retired = rentPages(1);
+    retireBeneficialHousingRentSource(retired.original.preparation);
+    expect(() => retired.check.append(retired.advance(1))).toThrow(
+      'GENUINE_LIVE_PREPARED_SOURCE_REQUIRED',
+    );
+    retired.close();
+  });
+});
 const afterPartial = {
   totalPaid: '33.333334',
   outstanding: '26.666666',
