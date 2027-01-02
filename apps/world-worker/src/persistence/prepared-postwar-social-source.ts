@@ -1,3 +1,4 @@
+import { projectOpeningWelfareSchedule } from './postwar-opening-welfare-schedule.js';
 import { projectPostwarSocialServiceCreationOriginals } from './postwar-social-service-creation-originals.js';
 /** Explicit offline immutable DATA preparation. No auth/head/lease/view or
  * admission authority survives preparation. Every online use locks the actual
@@ -141,6 +142,7 @@ interface Base {
   readonly financialAccounts: readonly FinancialAccount[];
   readonly funding: readonly PostwarGenesisFunding[];
   readonly sourceMetadata: readonly SourceMetadata[];
+  readonly openingWelfare: ReturnType<typeof projectOpeningWelfareSchedule>;
   readonly registrations: ReadonlyMap<string, string>;
   readonly retainedDocumentBytes: number;
 }
@@ -349,6 +351,7 @@ export async function preparePostwarSocialSource(input: {
           ledger,
           financialAccounts: financial.accounts,
           funding: view.facts.funding,
+          openingWelfare: projectOpeningWelfareSchedule(view),
           sourceMetadata: Object.freeze(
             seed.sources.map((s) =>
               Object.freeze({
@@ -431,6 +434,27 @@ export function consumePreparedPostwarSocialFinancialReplayBase(
   if (!preparation || baseOf(preparation).ledger !== value.prepared)
     invalid('GENUINE_LIVE_FINANCIAL_REPLAY_BASE_REQUIRED');
   return value;
+}
+/** Available only on the same live, immutable prepared base. A beneficial
+ * child has its own active seed fingerprint, distinct from its operating parent. */
+export function readPreparedOpeningWelfareForBase(
+  value: Readonly<PreparedPostwarSocialFinancialReplayBase>,
+  countryId: string,
+) {
+  consumePreparedPostwarSocialFinancialReplayBase(value);
+  const base = baseOf(issuedFinancialReplayBases.get(value)!);
+  const opening = base.openingWelfare;
+  if (!opening || !base.registrations.has(countryId))
+    invalid('OPENING_WELFARE_ORIGINALS_REQUIRED');
+  return Object.freeze({
+    classification: 'H0_SCHEDULE_ONLY_NOT_CURRENT_BALANCE' as const,
+    worldId: base.pins.worldId,
+    seedFingerprint: base.pins.contentHash,
+    countryId,
+    source: base.source,
+    ...opening,
+    rows: Object.freeze(opening.rows.filter((r) => r.countryId === countryId)),
+  });
 }
 /** Issued immutable source identity DATA only, never admission/currentness. */
 export function readPreparedPostwarSocialSourceMetadataForBase(

@@ -800,15 +800,19 @@ export async function assemblePostwarGenesisCarrier(
   const finalSeed: OpeningSeed = adoption.seed;
   validatePostwarPhysicalServiceReceiptFromSeed({
     seed: finalSeed,
+    adoption,
     documentId: physical.receiptDocumentId,
     context: p.context,
   });
   const readback = readPostwarOperatingGenesisFromSeed(finalSeed);
-  same(
-    readback.socialEmployment,
-    employment,
-    'full Core E03 source changed during seed materialization',
-  );
+  // The issued E03 document is recursively frozen. A copied or restored
+  // document must still match its full canonical bytes.
+  if (readback.socialEmployment !== employment)
+    same(
+      readback.socialEmployment,
+      employment,
+      'full Core E03 source changed during seed materialization',
+    );
   return freeze({
     carrier,
     adoption,

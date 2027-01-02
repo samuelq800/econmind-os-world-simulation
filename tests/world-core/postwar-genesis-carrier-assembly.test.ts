@@ -2,9 +2,11 @@
  * The disposable DB supplies only an absent-World observation, no production
  * authority, private signature, admission, actual payment or task dispatch. */
 import path from 'node:path';
+import { projectOpeningWelfareSchedule } from '../../apps/world-worker/src/persistence/postwar-opening-welfare-schedule.js';
+import { readPreparedOpeningWelfareForBase } from '../../apps/world-worker/src/persistence/prepared-postwar-social-source.js';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   canonicalSerialize,
   rebuildV08LedgersFromLineage,
@@ -24,11 +26,42 @@ const root = path.resolve(import.meta.dirname, '../..');
 const world = 'WORLD_POSTWAR_CARRIER_ACCEPTANCE_V1',
   seed = 'SEED_POSTWAR_CARRIER_ACCEPTANCE_V1';
 const sha = (bytes: string) => createHash('sha256').update(bytes).digest('hex');
-const db = new PGlite();
 let prepared: Awaited<ReturnType<typeof preparePostwarWorldGenesis>>;
 let assembled: Awaited<ReturnType<typeof assemblePostwarGenesisCarrier>>;
 let newWorldScope: Awaited<ReturnType<typeof readPostwarNewWorldScopeFrom>>;
+// The disposable database supplies a single absent-world observation.
+// Release its WASM heap before materializing the complete 70-country seed.
+async function observeAbsentWorld() {
+  const db = new PGlite();
+  try {
+    await db.exec(
+      'create schema world_v2;create table world_v2.world_head(world_id text primary key);create table world_v2.opening_seed(world_id text primary key)',
+    );
+    await db.exec('begin isolation level repeatable read read only');
+    try {
+      return await readPostwarNewWorldScopeFrom(
+        {
+          async query<Row extends object>(
+            sql: string,
+            values: readonly unknown[] = [],
+          ) {
+            const r = await db.query(sql, [...values]);
+            return { rows: r.rows as Row[], rowCount: r.rows.length };
+          },
+        },
+        world,
+      );
+    } finally {
+      await db.exec('rollback');
+    }
+  } finally {
+    await db.close();
+  }
+}
+
 beforeAll(async () => {
+  const observationStarted = performance.now();
+  newWorldScope = await observeAbsentWorld();
   const preparationStarted = performance.now();
   prepared = await preparePostwarWorldGenesis({
     repositoryRoot: root,
@@ -38,40 +71,18 @@ beforeAll(async () => {
     valueDate: '2026-10-28',
   });
   const preparationMs = performance.now() - preparationStarted;
-  await db.exec(
-    'create schema world_v2;create table world_v2.world_head(world_id text primary key);create table world_v2.opening_seed(world_id text primary key)',
-  );
-  await db.exec('begin isolation level repeatable read read only');
-  try {
-    newWorldScope = await readPostwarNewWorldScopeFrom(
-      {
-        async query<Row extends object>(
-          sql: string,
-          values: readonly unknown[] = [],
-        ) {
-          const r = await db.query(sql, [...values]);
-          return { rows: r.rows as Row[], rowCount: r.rows.length };
-        },
-      },
-      world,
-    );
-  } finally {
-    await db.exec('rollback');
-  }
   const assemblyStarted = performance.now();
   assembled = await assemblePostwarGenesisCarrier({ prepared, newWorldScope });
   console.info(
     'POSTWAR_CARRIER_SETUP_TIMING',
     JSON.stringify({
+      observationMs: preparationStarted - observationStarted,
       preparationMs,
       assemblyMs: performance.now() - assemblyStarted,
-      totalMs: performance.now() - preparationStarted,
+      totalMs: performance.now() - observationStarted,
     }),
   );
 }, 120_000);
-afterAll(async () => {
-  await db.close();
-});
 describe('actual postwar operating canonical carrier assembly', () => {
   it('materializes and reads the real full-source 70-country seed, full Core E03 and finite physical receipts without t0 economic events', () => {
     expect(assembled.adoption.status).toBe('PROJECT_ADOPTED_NOT_ADMITTED');
@@ -119,6 +130,64 @@ describe('actual postwar operating canonical carrier assembly', () => {
             o.units === '1',
         ),
     ).toBe(true);
+  });
+  it('matches original scheduled welfare at H0 without inferring current arrears, funding or unique beneficiaries', () => {
+    const view = readPostwarOperatingGenesisFromSeed(assembled.finalSeed);
+    const opening = projectOpeningWelfareSchedule(view)!;
+    const scheduled = prepared.safetyFinalized.programmes.filter(
+      (p) => p.initialObligationId !== null,
+    );
+    const programmes = new Map(scheduled.map((p) => [p.programmeId, p]));
+    expect(opening.operatingSeedFingerprint).toBe(
+      assembled.finalSeed.fingerprint,
+    );
+    expect(opening.rows.length).toBeGreaterThan(0);
+    expect(opening.rows).toHaveLength(scheduled.length);
+    expect(
+      opening.rows.every(
+        ({
+          countryId,
+          serviceId,
+          openingObligation: o,
+          initialEventId,
+          fundingAccountId,
+        }) => {
+          const p = programmes.get(serviceId);
+          return (
+            p &&
+            p.status === 'SCHEDULED_UNPAID' &&
+            p.countryId === countryId &&
+            p.initialObligationId === o.obligationId &&
+            p.scheduled === o.units &&
+            p.paid === '0' &&
+            o.state === 'OPEN_UNPAID' &&
+            o.dueSimDay === '30' &&
+            o.periodDays === p.paymentFrequencySimDays &&
+            o.fundingId === fundingAccountId &&
+            initialEventId === 'DUE_' + o.obligationId
+          );
+        },
+      ),
+    ).toBe(true);
+    const { facts } = view;
+    const service = facts.services.find(
+      (s) => s.serviceId === opening.rows[0]!.serviceId,
+    )!;
+    for (const overrides of [
+      { events: [] },
+      { funding: [] },
+      { services: facts.services.filter((s) => s !== service) },
+      { services: [...facts.services, service] },
+    ])
+      expect(
+        projectOpeningWelfareSchedule({
+          ...view,
+          facts: { ...facts, ...overrides },
+        }),
+      ).toBeNull();
+    expect(() =>
+      readPreparedOpeningWelfareForBase({} as never, 'COUNTRY_01'),
+    ).toThrow('GENUINE_LIVE_FINANCIAL_REPLAY_BASE');
   });
   it('independently re-derives the finite physical receipt and exact financial originals from the actual canonical seed', () => {
     expect(
