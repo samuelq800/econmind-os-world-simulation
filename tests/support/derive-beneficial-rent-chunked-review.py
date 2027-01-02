@@ -1,6 +1,7 @@
 """Review-only opening-source evidence; never a runtime lease or publication."""
 import argparse,zipfile,json,hashlib,os
 from pathlib import Path
+from season1_opening_obligations import OPERATING, review_business_originals, review_plans
 H=lambda x:hashlib.sha256(x if isinstance(x,bytes) else x.encode()).hexdigest()
 C=lambda x:json.dumps(x,ensure_ascii=False,sort_keys=True,separators=(',',':'))
 parser=argparse.ArgumentParser(description='Derive review-only beneficial rent source scope from exact official archive. No DB or runtime action.')
@@ -14,6 +15,7 @@ if not __debug__: raise RuntimeError('Integrity assertions must not be disabled'
 p=args.archive
 assert H(p.read_bytes())=='2101f72431484957742d087070dd434b8c78c09ff994e723ca7e61e6ec52ad72'
 with zipfile.ZipFile(p) as z:
+ unsigned_plans = review_plans(z)
  assert all(z.namelist().count(x)==1 for x in ['child/candidate-seed.json','parent/final-seed.json','child/receipts.json'])
  child=z.read('child/candidate-seed.json');parent=z.read('parent/final-seed.json');raw=z.read('child/receipts.json')
 assert H(parent)=='ee2f777126e9050ce7139e2d9d9e24d2ec7305de95b8380d3e4c35fc4edb314f' and H(raw)=='7d37e721da1021b290d8a1464e4fec096046efe623c2a5d12ee719a28fba5ae6'
@@ -28,6 +30,7 @@ ps={x['sourceId']:x for x in p['sources']};ss={x['sourceId']:x for x in a['sourc
 assert len(ps)==len(p['sources']) and len(ss)==len(a['sources']) and len(pb)==len(p['financialBatches']) and len(sb)==len(a['financialBatches'])
 assert all(ss[k]==v for k,v in ps.items()) and all(sb[k]==v for k,v in pb.items())
 assert len(ss)-len(ps)==len(sb)-len(pb)==70
+opening_scope = review_business_originals(p, ps[OPERATING], rs, unsigned_plans)
 out=[]
 # Core canonical source and financial batch order: binary sourceId/batchId.
 # Preencode original components once; stream exact per-country child intent.
@@ -64,7 +67,7 @@ assert len({x[2] for x in out})==len({x[4] for x in out})==70
 bundle=C({'schemaVersion':'postwar-beneficial-housing-rent-source-v1','worldId':a['worldId'],'seedId':a['seedId'],'seedFingerprint':a['fingerprint'],'parentSeedFingerprint':p['fingerprint'],'receipts':sorted(rs,key=lambda x:x['countryId'])})
 assert H(bundle)=='2bb1999d9c2f67277d0252237887a73227fc60909d2883d2eb642e6811c7bf02' and H(C(out))=='03ca2ac49c6021837159fb4fb8a01e26f61e1b24babf623e78cf70a64c26e14a'
 assert len(bundle.encode())==645032 and sum(len(r['leases']) for r in rs)==244 and sum(len(r['groups']) for r in rs)==sum(len(r['subaccounts']) for r in rs)==488
-print(json.dumps({'parentFileBytes':len(parent),'parentFileSha256':H(parent),'parentFingerprint':p['fingerprint'],'childFileSha256':H(child),'receiptFileBytes':len(raw),'receiptFileSha256':H(raw),'countries':len(out),'uniqueSupplementalSources':len({x[2] for x in out}),'actualReclassificationBatches':len({x[4] for x in out}),'leases':sum(len(r['leases']) for r in rs),'groupCount':sum(len(r['groups']) for r in rs),'subaccounts':sum(len(r['subaccounts']) for r in rs),'bundleBytes':len(bundle.encode()),'bundleSha256':H(bundle),'scopeTupleSha256':H(C(out)),'maxReceiptCanonicalBytes':max(len(C(r).encode()) for r in rs),'zeroOpeningRentAll':True},indent=2))
+print(json.dumps({'openingOriginals':opening_scope,'parentFileBytes':len(parent),'parentFileSha256':H(parent),'parentFingerprint':p['fingerprint'],'childFileSha256':H(child),'receiptFileBytes':len(raw),'receiptFileSha256':H(raw),'countries':len(out),'uniqueSupplementalSources':len({x[2] for x in out}),'actualReclassificationBatches':len({x[4] for x in out}),'leases':sum(len(r['leases']) for r in rs),'groupCount':sum(len(r['groups']) for r in rs),'subaccounts':sum(len(r['subaccounts']) for r in rs),'bundleBytes':len(bundle.encode()),'bundleSha256':H(bundle),'scopeTupleSha256':H(C(out)),'maxReceiptCanonicalBytes':max(len(C(r).encode()) for r in rs),'zeroOpeningRentAll':True},indent=2))
 payload=C({'classification':'REVIEW_ONLY_NOT_EXECUTABLE','scopeTuples':out,'scopeTupleSha256':H(C(out)),'bundleSha256':H(bundle),'bundleBytes':len(bundle.encode())}).encode()
 fd=os.open(args.output,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
 with os.fdopen(fd,'wb') as file:file.write(payload)
