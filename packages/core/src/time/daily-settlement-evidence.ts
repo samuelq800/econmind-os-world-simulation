@@ -517,7 +517,13 @@ function reconcileDay(
     return Object.freeze({
       stageId: stage.id,
       constitutionSourceId: stage.sourceId,
-      kind: pending ? ('PENDING' as const) : data.kind,
+      // A phase receipt authenticates order, not exhaustive business coverage.
+      // Preserve the source declaration separately from the review result.
+      sourceKind: data.kind,
+      kind:
+        pending || data.kind === 'ZERO_EVENTS'
+          ? ('PENDING' as const)
+          : data.kind,
       originalFingerprint: fingerprint(binding),
       commands: Object.freeze(data.commandIds.map((id) => rows.get(id)!)),
       populationFactIds: Object.freeze([...data.populationFactIds]),
@@ -579,7 +585,11 @@ function reconcileDay(
     );
   return Object.freeze({
     status:
-      priorBoundary || currentPhase || labourPending || servicePending
+      priorBoundary ||
+      currentPhase ||
+      labourPending ||
+      servicePending ||
+      stages.some((stage) => stage.kind === 'PENDING')
         ? ('HOLD' as const)
         : ('PREPARATION_ONLY' as const),
     dayStatus: 'NOT_CLOSED' as const,
