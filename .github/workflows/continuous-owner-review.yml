@@ -9,6 +9,7 @@ on:
       - 'database/proposals/season1-runtime-clock-*.sql'
       - 'docs/reviews/preopen-recovery-20261224/continuous-successor-readback.sql'
       - 'docs/reviews/preopen-recovery-20261224/continuous-work-stage-publication-bridge-review.sql'
+      - 'docs/reviews/preopen-recovery-20261224/continuous-rr-revocation-proof-review.sql'
       - 'tests/support/continuous-successor-readback-pg17.sql'
       - 'apps/world-api/src/runtime.ts'
       - 'apps/world-api/src/runtime/registered-continuous-*.ts'

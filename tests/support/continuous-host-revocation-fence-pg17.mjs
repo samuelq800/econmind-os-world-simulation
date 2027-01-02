@@ -18,6 +18,14 @@ const hostSql = read(
 const candidate = read(
   '../../docs/reviews/preopen-recovery-20261224/continuous-host-revocation-fence-review.sql',
 );
+const sourceFence = read(
+  '../../database/proposals/postwar-source-revocation-fence.sql',
+);
+const rrCandidate = read(
+  '../../docs/reviews/preopen-recovery-20261224/continuous-rr-revocation-proof-review.sql',
+);
+const rrGuard =
+  "DO $review_only$ BEGIN RAISE EXCEPTION 'CONTINUOUS_RR_REVOCATION_PROOF_REVIEW_ONLY_UNBOUND'; END $review_only$;\n";
 const guard =
   "DO $review_only$ BEGIN RAISE EXCEPTION 'CONTINUOUS_HOST_REVOCATION_FENCE_REVIEW_ONLY_UNBOUND'; END $review_only$;\n";
 const ticketDDL = ownerSql.match(
@@ -90,7 +98,7 @@ export async function runContinuousHostRevocationFenceFixture() {
       ),
       2,
     );
-    const runDb = async (name, fenced, exercise) => {
+    const runDb = async (name, fenced, exercise, rrProof = false) => {
       // Static isolated fixture DB names only. Refuse any pre-existing target.
       assert.equal(
         Number(
@@ -140,6 +148,40 @@ CREATE FUNCTION world_v2.assert_continuous_due_consumer_ownership(text,text,text
           passed++;
           await admin.query('ROLLBACK');
           await admin.query(candidate.replace(guard, ''));
+        }
+        if (rrProof) {
+          // Actual source fence DDL on disposable source tables, not a
+          // simulated row-lock implementation. Other domain custody and
+          // complete-generation qualification are deliberately not claimed.
+          await admin.query(`
+DO $$BEGIN
+ IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='world_v2_social_source_reader') THEN CREATE ROLE world_v2_social_source_reader NOLOGIN; END IF;
+END$$;
+GRANT world_v2_social_source_reader TO ${workerRole} WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
+CREATE TABLE world_v2.world_head(world_id text PRIMARY KEY);
+INSERT INTO world_v2.world_head VALUES('${world}');
+CREATE TABLE world_v2.runtime_admission_publication_permit(world_id text,authorization_id text);
+CREATE TABLE world_v2.runtime_admission_publication_revocation(authorization_id text);
+CREATE TABLE world_v2.postwar_beneficial_rent_revocation(world_id text,registration_ref text);
+CREATE TABLE world_v2.postwar_beneficial_rent_publication_revocation(world_id text,publication_ref text);
+CREATE TABLE world_v2.current_commit_authorization(world_id text);
+CREATE TABLE world_v2.runtime_read_seat(world_id text);
+CREATE TABLE world_v2.projection_entitlement(world_id text);`);
+          await admin.query(sourceFence);
+          assert.equal(rrCandidate.split(rrGuard).length, 2);
+          await assert.rejects(
+            admin.query(rrCandidate),
+            /CONTINUOUS_RR_REVOCATION_PROOF_REVIEW_ONLY_UNBOUND/,
+          );
+          passed++;
+          await admin.query('ROLLBACK');
+          await admin.query(rrCandidate.replace(rrGuard, ''));
+          await admin.query(`
+CREATE FUNCTION world_v2.fixture_rr_proof(p_pin text) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog
+ AS $$SELECT private.lock_continuous_rr_revocation_proof('${world}','${registration}',$1)$$;
+REVOKE ALL ON FUNCTION world_v2.fixture_rr_proof(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION world_v2.fixture_rr_proof(text) TO ${workerRole};
+`);
         }
         await admin.query(`CREATE FUNCTION world_v2.fixture_current_host(boolean) RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$SELECT world_v2.assert_continuous_registered_host('${world}','${registration}',repeat('c',64),repeat('d',64),$1)$$;
 REVOKE ALL ON FUNCTION world_v2.fixture_current_host(boolean) FROM PUBLIC;
@@ -356,6 +398,213 @@ FROM private.season1_continuous_ticket t WHERE world_id=$1`,
         );
         await worker.query('ROLLBACK');
       },
+    );
+    await runDb(
+      'rr_proof_fixture_current',
+      true,
+      async ({ admin, worker }) => {
+        const catalog = async () =>
+          (
+            await one(
+              admin,
+              'select private.continuous_rr_revocation_catalog_sha256() pin',
+            )
+          ).pin;
+        const pin = await catalog();
+        check(
+          /^[a-f0-9]{64}$/.test(pin),
+          'actual installed host and source catalog pin',
+        );
+        const publicAcl = await one(
+          admin,
+          `SELECT NOT EXISTS(
+          SELECT FROM (VALUES ('anon'),('authenticated'),('service_role')) r(login)
+          WHERE has_function_privilege(r.login,'private.continuous_rr_revocation_catalog_sha256()','EXECUTE')
+             OR has_function_privilege(r.login,'private.lock_continuous_rr_revocation_proof(text,text,text)','EXECUTE')
+        ) ok`,
+        );
+        check(publicAcl.ok, 'no browser role executes private proof functions');
+        const definitions = await one(
+          admin,
+          `SELECT
+          encode(sha256(convert_to(pg_get_functiondef('private.continuous_rr_revocation_catalog_sha256()'::regprocedure),'UTF8')),'hex') catalog_definition_sha256,
+          encode(sha256(convert_to(pg_get_functiondef('private.lock_continuous_rr_revocation_proof(text,text,text)'::regprocedure),'UTF8')),'hex') lock_definition_sha256`,
+        );
+        console.log(
+          'CONTINUOUS_RR_REVOCATION_FIXTURE_PINS_NOT_PRODUCTION',
+          JSON.stringify({ ...definitions, fixture_catalog_sha256: pin }),
+        );
+        const proof = async (p = pin) =>
+          (await one(worker, 'select world_v2.fixture_rr_proof($1) proof', [p]))
+            .proof;
+        const acl = await one(
+          admin,
+          `select
+          has_function_privilege($1,'private.continuous_rr_revocation_catalog_sha256()','EXECUTE') catalog,
+          has_function_privilege($1,'private.lock_continuous_rr_revocation_proof(text,text,text)','EXECUTE') lock,
+          has_table_privilege($1,'world_v2.postwar_source_revocation_fence','SELECT,INSERT,UPDATE,DELETE') source_raw,
+          has_table_privilege($1,'private.season1_continuous_host_revocation_fence','SELECT,INSERT,UPDATE,DELETE') host_raw
+          `,
+          [workerRole],
+        );
+        check(
+          !acl.catalog && !acl.lock && !acl.source_raw && !acl.host_raw,
+          'no worker raw/candidate function grant',
+        );
+        check((await proof()) === null, 'read committed cannot claim RR proof');
+        await worker.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        check(
+          (await proof()) === null,
+          'read-only transaction cannot claim held writable RR proof',
+        );
+        await worker.query('ROLLBACK');
+        const rejected = async (statement) => {
+          await admin.query('BEGIN');
+          try {
+            await admin.query(statement);
+            check(
+              (await catalog()) === null,
+              'tampered catalog cannot qualify RR proof',
+            );
+          } finally {
+            await admin.query('ROLLBACK');
+          }
+        };
+        await rejected(
+          'ALTER TABLE world_v2.postwar_beneficial_rent_revocation DISABLE TRIGGER a00_postwar_revocation_fence',
+        );
+        await rejected(
+          "DROP TRIGGER a00_postwar_revocation_fence ON world_v2.postwar_beneficial_rent_revocation; CREATE TRIGGER a00_postwar_revocation_fence BEFORE INSERT ON world_v2.postwar_beneficial_rent_revocation FOR EACH ROW EXECUTE FUNCTION world_v2.advance_postwar_revocation_fence('DIRECT','','changed')",
+        );
+        await rejected(
+          'ALTER TABLE private.season1_continuous_host_revoke DISABLE TRIGGER continuous_host_revocation_fence_advance',
+        );
+        await rejected(
+          'GRANT SELECT ON world_v2.postwar_source_revocation_fence TO anon',
+        );
+        await rejected(
+          'GRANT EXECUTE ON FUNCTION world_v2.lock_postwar_source_revocation_fences(text) TO anon',
+        );
+        await rejected(
+          'ALTER TABLE world_v2.postwar_source_revocation_fence NO FORCE ROW LEVEL SECURITY',
+        );
+        await rejected(
+          'ALTER TABLE world_v2.postwar_source_revocation_fence ALTER COLUMN revision SET DEFAULT 99',
+        );
+        await rejected(
+          'ALTER TABLE world_v2.postwar_source_revocation_fence DROP CONSTRAINT postwar_source_revocation_fence_revision_check',
+        );
+        await rejected(
+          'ALTER TABLE private.season1_continuous_host_revocation_fence DROP CONSTRAINT season1_continuous_host_revocation_fence_world_id_fkey',
+        );
+        await rejected(
+          'CREATE TABLE world_v2.postwar_day_one_fx_source_revocation(world_id text)',
+        );
+        await admin.query('BEGIN');
+        try {
+          await admin.query(
+            "CREATE TABLE world_v2.postwar_day_one_fx_source_revocation(world_id text); CREATE TRIGGER a00_postwar_revocation_fence BEFORE INSERT ON world_v2.postwar_day_one_fx_source_revocation FOR EACH ROW EXECUTE FUNCTION world_v2.advance_postwar_revocation_fence('DIRECT','','')",
+          );
+          const changed = await catalog();
+          check(
+            /^[a-f0-9]{64}$/.test(changed) && changed !== pin,
+            'new exact covered domain changes protected catalog pin',
+          );
+        } finally {
+          await admin.query('ROLLBACK');
+        }
+        check((await catalog()) === pin, 'catalog rollback restores exact pin');
+        const replacement = await connect(
+          'rr_proof_fixture_current',
+          workerRole,
+        );
+        try {
+          await replacement.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+          check(
+            (
+              await one(
+                replacement,
+                'select world_v2.fixture_rr_proof($1) proof',
+                [pin],
+              )
+            ).proof === null,
+            'same SCRAM credentials on a replacement PID cannot claim the registered proof',
+          );
+          await replacement.query('ROLLBACK');
+        } finally {
+          await replacement.end();
+        }
+        await worker.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+        check(
+          (await proof('0'.repeat(64))) === null,
+          'wrong protected catalog pin denies',
+        );
+        const held = await proof();
+        check(
+          held?.classification ===
+            'RR_REVOCATION_FENCES_HELD_NOT_EXECUTION_AUTHORITY' &&
+            held.catalogSha256 === pin,
+          'registered direct worker holds both fences with exact pin',
+        );
+        const revokeSource = () =>
+          admin.query(
+            "INSERT INTO world_v2.postwar_beneficial_rent_revocation VALUES($1,'FIXTURE_SOURCE_REVOKE')",
+            [world],
+          );
+        await admin.query('BEGIN');
+        let finished = false;
+        const blocked = revokeSource().then(() => {
+          finished = true;
+        });
+        await waitFor(
+          async () =>
+            (
+              await one(worker, 'select pg_blocking_pids($1) p', [
+                admin.processID,
+              ])
+            ).p.includes(worker.processID),
+          'source revoker did not wait for held RR proof',
+        );
+        check(
+          !finished,
+          'the exact same worker RR transaction holds source fence SHARE',
+        );
+        await worker.query('ROLLBACK');
+        await blocked;
+        check(
+          finished,
+          'source revoker wakes only after worker transaction ends',
+        );
+        await admin.query('ROLLBACK');
+        const sourceRevision = async () =>
+          Number(
+            (
+              await one(
+                admin,
+                'select revision from world_v2.postwar_source_revocation_fence',
+              )
+            ).revision,
+          );
+        check(
+          (await sourceRevision()) === 0,
+          'source rollback preserves original revision',
+        );
+        await worker.query(
+          'BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) FROM pg_namespace',
+        );
+        await revokeSource();
+        await assert.rejects(proof(), { code: '40001' });
+        passed++;
+        await worker.query('ROLLBACK');
+        check(
+          (await sourceRevision()) === 1,
+          'actual source revoke updates version; stale RR proof rejects',
+        );
+        // The fixture-only due oracle cannot claim that a fresh source-
+        // specific revocation has been economically accepted or rejected.
+        // This only proves snapshot fencing, not family verification.
+      },
+      true,
     );
     console.log('CONTINUOUS_HOST_REVOCATION_FENCE_NATIVE_PG17_PASS', passed);
   } finally {
