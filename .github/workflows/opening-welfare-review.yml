@@ -8,6 +8,8 @@ on:
       - apps/world-worker/src/persistence/prepared-postwar-social-source.ts
       - apps/world-worker/src/preparation/postwar-genesis-carrier-assembly.ts
       - apps/world-worker/src/preparation/postwar-physical-service-receipt.ts
+      - packages/core/src/labour/approved-opening-projection.ts
+      - tests/world-core/c-labour-social-opening.test.ts
       - tests/world-core/postwar-genesis-carrier-assembly.test.ts
       - tests/world-core/postwar-operating-genesis-adoption.test.ts
       - tests/world-core/postwar-utility-physical-receipt.test.ts
@@ -37,6 +39,7 @@ jobs:
       - name: Verify the generated 70-country carrier and the original service receipts
         run: >-
           pnpm exec vitest run --maxWorkers=1 --no-file-parallelism
+          tests/world-core/c-labour-social-opening.test.ts
           tests/world-core/postwar-genesis-carrier-assembly.test.ts
           tests/world-core/postwar-operating-genesis-adoption.test.ts
           tests/world-core/postwar-utility-physical-receipt.test.ts

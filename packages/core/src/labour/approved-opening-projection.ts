@@ -233,13 +233,24 @@ export function materializeOpeningLabourState(input: {
     });
   });
   const positionIds = new Set<string>();
+  const demandIndices = new Map<string, number[]>();
   for (const target of input.targets) {
     const group = key(target);
     if (targetKeys.has(group))
       invalid('Duplicate country/region/skill opening target');
     targetKeys.add(group);
-    const demands = input.positions.filter(
-      (p) => key({ ...p, count: '0' }) === group,
+    // Index at the first original scan so employer and first-target errors
+    // retain precedence. Keep only indices, in input order, for this call.
+    if (targetKeys.size === 1) {
+      input.positions.forEach((p, index) => {
+        const demandKey = key({ ...p, count: '0' });
+        const indices = demandIndices.get(demandKey);
+        if (indices) indices.push(index);
+        else demandIndices.set(demandKey, [index]);
+      });
+    }
+    const demands = (demandIndices.get(group) ?? []).map(
+      (index) => input.positions[index]!,
     );
     const allocated = allocateOpeningPeopleLargestRemainder({
       total: target.count,

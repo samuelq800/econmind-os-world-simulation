@@ -32,6 +32,11 @@ import {
   type PostwarOperatingSupplies,
   type PostwarSupplyAllocation,
 } from './postwar-operating-supplies.js';
+import {
+  isPostwarOperatingGenesisAdoption,
+  requirePostwarSha256OpeningSeed,
+  type PostwarOperatingGenesisAdoption,
+} from './postwar-operating-genesis-adoption.js';
 import type { loadPostwarSourceContext } from './postwar-source-context.js';
 
 export type PostwarPhysicalSourceContext = Pick<
@@ -324,6 +329,19 @@ function policyDocument(
     provenanceKind: 'GENERATED_POLICY',
   };
 }
+// Only the issuer recursively freezes the successful adoption, including
+// the exact seed and nested decimal values. A frozen DTO has no such identity.
+function ownsFrozenSeed(
+  adoption: PostwarOperatingGenesisAdoption | undefined,
+  seed: unknown,
+) {
+  return (
+    isPostwarOperatingGenesisAdoption(adoption) &&
+    adoption.seed !== null &&
+    adoption.seed === seed &&
+    Object.isFrozen(adoption.seed)
+  );
+}
 function rederive(input: {
   context: PostwarPhysicalSourceContext;
   worldId: string;
@@ -331,6 +349,7 @@ function rederive(input: {
   openingGregorianTimestamp: string;
   policies: StoredPolicies;
   seed: OpeningSeed;
+  adoption?: PostwarOperatingGenesisAdoption | undefined;
 }) {
   const { context } = input;
   if (!isVerifiedOfficialOpeningDecisionSource(context.source))
@@ -402,11 +421,12 @@ function rederive(input: {
   // duplicate supplementary commodities, owner and original stock quantities.
   // A missing stock would append a new entry: this read validator rejects it.
   const unchanged = appendPostwarOperatingSupplies(input.seed, supplies);
-  same(
-    unchanged,
-    input.seed,
-    'Actual seed lacks the sole exact supply source/stocks',
-  );
+  if (unchanged !== input.seed || !ownsFrozenSeed(input.adoption, unchanged))
+    same(
+      unchanged,
+      input.seed,
+      'Actual seed lacks the sole exact supply source/stocks',
+    );
   return {
     adoption,
     social,
@@ -636,25 +656,40 @@ export function createPostwarPhysicalServiceReceipt(input: {
  * source bundle, duplicate stocks or water/energy increments enter the seed. */
 export function validatePostwarPhysicalServiceReceiptFromSeed(input: {
   readonly seed: unknown;
+  readonly adoption?: PostwarOperatingGenesisAdoption;
   readonly documentId: string;
   readonly context: PostwarPhysicalSourceContext;
 }): PostwarPhysicalServiceReceipt {
-  const seed = parseOpeningSeed(
-    JSON.parse(canonicalSerialize(input.seed)),
-    sha,
+  const { seed: supplied, adoption } = input;
+  // The issuer already ran all Core constructors. Recompute every source
+  // hash and the outer fingerprint even when reusing that exact object.
+  const seed = ownsFrozenSeed(adoption, supplied)
+    ? requirePostwarSha256OpeningSeed(supplied)
+    : parseOpeningSeed(JSON.parse(canonicalSerialize(supplied)), sha);
+  // Core guarantees a nonempty, unique source list. Decode the largest
+  // payload last so it can be reused without retaining it while scanning
+  // siblings. Size only determines order. Every source must still be checked.
+  const largest = seed.sources.reduce((a, b) =>
+    a.canonicalPayload.length >= b.canonicalPayload.length ? a : b,
   );
+  const operatingPayload = (source: OpeningSeed['sources'][number]) => {
+    const payload = record(JSON.parse(source.canonicalPayload));
+    return payload.schemaVersion === 'postwar-operating-genesis-seed-source-v1'
+      ? payload
+      : undefined;
+  };
   const sources = seed.sources.filter(
-    (source) =>
-      record(JSON.parse(source.canonicalPayload)).schemaVersion ===
-      'postwar-operating-genesis-seed-source-v1',
+    (source) => source !== largest && operatingPayload(source) !== undefined,
   );
+  const decoded = operatingPayload(largest);
+  if (decoded) sources.push(largest);
   if (
     sources.length !== 1 ||
     sources[0]!.sourceKind !== 'DOCUMENTED_ASSUMPTION'
   )
     invalid('Exactly one documented operating seed source required');
   const carrier = record(
-    record(JSON.parse(sources[0]!.canonicalPayload)).carrier,
+    (decoded ?? record(JSON.parse(sources[0]!.canonicalPayload))).carrier,
   );
   if (
     carrier.physicalServiceReceiptDocumentId !== input.documentId ||
@@ -712,6 +747,7 @@ export function validatePostwarPhysicalServiceReceiptFromSeed(input: {
     openingGregorianTimestamp: stored.openingGregorianTimestamp,
     policies,
     seed,
+    adoption,
   });
   const receipt = receiptFrom({
     context: input.context,
