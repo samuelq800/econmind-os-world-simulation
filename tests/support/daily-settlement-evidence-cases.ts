@@ -351,7 +351,10 @@ describe('DAILY verified business and separate outstanding items', () => {
       { matched: '0', labourFactId: null },
     ]);
     // A verified zero match is a real result, but the stage still lacks its receipt.
-    expect(zero.stages[5]?.kind).toBe('PENDING');
+    expect(zero.stages[5]).toMatchObject({
+      sourceKind: 'OBSERVED',
+      kind: 'PENDING',
+    });
     expect(zero.stages[5]?.commands.length).toBeGreaterThan(0);
     expect(zero.pending.labourPlans).toEqual([]);
   });
@@ -423,7 +426,10 @@ describe('DAILY verified business and separate outstanding items', () => {
     }
     const actual = await business();
     const fx = review(actual.withPrefix(10));
-    expect(fx.stages[9]?.kind).toBe('ZERO_EVENTS');
+    expect(fx.stages[9]).toMatchObject({
+      sourceKind: 'ZERO_EVENTS',
+      kind: 'PENDING',
+    });
     expect(fx.stages[10]).toMatchObject({
       kind: 'PENDING',
       commands: [{ commandId: 'COMMAND_MIXED_FX_DAILY' }],
@@ -433,7 +439,7 @@ describe('DAILY verified business and separate outstanding items', () => {
       review(actual.withPrefix(10, 'PENDING')).stages[10]?.commands,
     ).toEqual(fx.stages[10]?.commands);
   });
-  it('preserves explicit zeros only behind receipts and accepts future stages as pending', () => {
+  it('keeps empty prefixes pending even behind receipts and accepts future stages as pending', () => {
     const day = emptyDay();
     for (let count = 0; count < SETTLEMENT_STAGE_ENTRIES.length; count++) {
       const partial = day.withPrefix(count, 'PENDING');
@@ -444,7 +450,9 @@ describe('DAILY verified business and separate outstanding items', () => {
       expect(
         output.stages
           .slice(0, count)
-          .every((row) => row.kind === 'ZERO_EVENTS'),
+          .every(
+            (row) => row.sourceKind === 'ZERO_EVENTS' && row.kind === 'PENDING',
+          ),
       ).toBe(true);
       expect(
         output.stages.slice(count).every((row) => row.kind === 'PENDING'),
@@ -480,6 +488,7 @@ describe('DAILY verified business and separate outstanding items', () => {
       rewritten,
     ]) {
       const held = review({ ...full, original });
+      expect(held.stages.every((s) => s.kind === 'PENDING')).toBe(true);
       expect(held).toMatchObject({
         status: 'HOLD',
         dayStatus: 'NOT_CLOSED',
@@ -656,12 +665,16 @@ describe('DAILY verified business and separate outstanding items', () => {
       'EXACT_ORDERED_STAGE',
     );
     const result = review(supplied);
-    expect(result.stages.every((s) => s.kind === 'ZERO_EVENTS')).toBe(true);
+    expect(result.pending.priorBoundary).toBeNull();
+    expect(result.stages.every((s) => s.sourceKind === 'ZERO_EVENTS')).toBe(
+      true,
+    );
+    expect(result.stages.every((s) => s.kind === 'PENDING')).toBe(true);
     expect(result.unmappedStages).toEqual(
       SETTLEMENT_STAGE_ENTRIES.slice(1).map((s) => s.id),
     );
     expect(result.missingPhaseReceipts).toEqual([]);
-    expect(result.status).toBe('PREPARATION_ONLY');
+    expect(result.status).toBe('HOLD');
     expect(result.dayStatus).toBe('NOT_CLOSED');
     expect(() => review({ ...input, stages: [] })).toThrow('EXPLICIT_STAGE');
     expect(() =>
