@@ -14,6 +14,7 @@ import {
   type RegisteredWorldExecutionState,
 } from '../time/registered-world-execution-state.js';
 import { createHash } from 'node:crypto';
+import { readBeneficialRentPeriodLedger } from './beneficial-rent-period-ledger.js';
 import {
   assertContinuousRentDueOriginal,
   assertContinuousRentCheckpoint,
@@ -220,6 +221,8 @@ export interface PostwarBeneficialHousingRentCurrentReceipt {
   readonly seedFingerprint: string;
   readonly registrationRef: string;
   readonly receipt: Readonly<BeneficialHousingRentState['paid'][number]> | null;
+  /** The existing receipt marks closure only. Detail includes every actual installment. */
+  readonly periodLedger: ReturnType<typeof readBeneficialRentPeriodLedger>;
 }
 export interface ContinuousBeneficialRentDueData {
   readonly classification: 'CORE_REPLAYED_RENT_DUE_DATA_NOT_EXECUTION_AUTHORITY';
@@ -1478,20 +1481,40 @@ function constructRentRuntime(
               paged ? text(row.admission_ref) : undefined,
             ),
             rights = b.receipts.find((r) => r.countryId === input.countryId);
-          if (
-            !rights ||
-            !rights.leases.some((l) => l.leaseId === input.leaseId) ||
-            !/^(?:0|[1-9]\d*)$/u.test(input.periodIndex)
-          )
-            invalid('EXACT_LEASE_PERIOD_REQUIRED');
+          const original = current.states.get(input.countryId);
+          if (!rights || !original) invalid('EXACT_LEASE_PERIOD_REQUIRED');
+          // An unregistered historical read can only observe through its last
+          // committed command. Sibling V1 commands may have advanced that head.
+          const simTime = SimTime.fromTicks(
+            registered?.simTime ?? String(current.lastSim),
+          );
+          if (simTime.ticks < current.lastSim)
+            invalid('RENT_CLOCK_BEHIND_REPLAY');
+          const state =
+            original.worldVersion === current.financial.worldVersion
+              ? original
+              : synchronizeBeneficialHousingRentState(
+                  {
+                    receipt: rights,
+                    state: original,
+                    financial: current.financial,
+                  },
+                  sha,
+                );
+          const periodLedger = readBeneficialRentPeriodLedger({
+            receipt: rights,
+            state,
+            financialBefore: current.financial,
+            simTime,
+            leaseId: input.leaseId,
+            periodIndex: input.periodIndex,
+          });
           const paid =
-            current.states
-              .get(input.countryId)!
-              .paid.find(
-                (p) =>
-                  p.leaseId === input.leaseId &&
-                  p.periodIndex === input.periodIndex,
-              ) ?? null;
+            state.paid.find(
+              (p) =>
+                p.leaseId === input.leaseId &&
+                p.periodIndex === input.periodIndex,
+            ) ?? null;
           return freeze<Readonly<PostwarBeneficialHousingRentCurrentReceipt>>({
             classification:
               'CORE_REPLAYED_RENT_RECEIPT_DATA_NOT_EXECUTION_AUTHORITY',
@@ -1500,6 +1523,7 @@ function constructRentRuntime(
             seedFingerprint: b.seedFingerprint,
             registrationRef: text(row.registration_ref),
             receipt: paid,
+            periodLedger,
           });
         }),
       );
