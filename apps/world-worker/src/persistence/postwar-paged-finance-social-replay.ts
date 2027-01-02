@@ -12,10 +12,14 @@ import {
   canonicalHashInput,
   canonicalSha256,
   canonicalSerialize,
+  assertPagedDailyObservation,
+  createPagedDailyPreparation,
   parseSocialEmploymentServiceCommand,
   readPostwarTradeObligations,
   SimTime,
   type SocialEmploymentReadFacts,
+  type PagedDailyPreparationRequest,
+  type DailySettlementEvidence,
   type TradeOriginalRegister,
 } from '@econmind/core';
 import {
@@ -39,6 +43,7 @@ import {
   type FinanceSocialReplayContinuationView,
 } from '@econmind/core/finance-social-replay-continuation';
 import { consumePreparedPostwarSocialFinancialReplayBase } from './prepared-postwar-social-source.js';
+import { readPostwarPagedTradeSourceEvidence } from './postwar-trade-source-evidence.js';
 import { readPostwarSocialServiceCreationOriginalsForBase } from './postwar-social-service-creation-originals.js';
 import {
   readPreparedPostwarFinanceSocialFxPageOriginalsFrom,
@@ -118,7 +123,102 @@ export interface PostwarPagedGoodsFrontier {
   readonly obligations: readonly Readonly<PostwarNarrowGoodsLifecycleFrontier>[];
   readonly trade?: ReturnType<typeof readPostwarTradeObligations>;
 }
+type TradeInput = Parameters<typeof readPostwarPagedTradeSourceEvidence>[0];
+export interface PostwarPagedDailyRequest extends PagedDailyPreparationRequest {
+  readonly tradeSources?: Omit<TradeInput, 'replay'>;
+}
+
+/** Join only the current issued day and held Trade books. No new page read,
+ * domain execution, closed-day receipt or publication is performed here. */
+export function readPostwarPagedDailyDomains(
+  day: DailySettlementEvidence,
+  replay: TradeInput['replay'],
+  sources?: PostwarPagedDailyRequest['tradeSources'],
+) {
+  assertPagedDailyObservation(day, replay.view);
+  const { coverage } = readPostwarPagedCurrentProof(replay.currentProof);
+  if (
+    replay.seedPins.worldId !== replay.view.worldId ||
+    replay.seedPins.seedFingerprint !== replay.view.seedFingerprint ||
+    !replay.seedPins.seedId ||
+    !replay.seedPins.admissionRef ||
+    coverage.prefixFingerprint !== replay.view.chainFingerprint ||
+    coverage.pageProof.frameCount !== replay.view.frameCount ||
+    coverage.pageProof.pageCount !== replay.view.pageCount ||
+    (replay.goodsFrontier !== undefined &&
+      (replay.goodsFrontier.obligations !== day.pending.goods ||
+        replay.goodsFrontier.observedSimTime !== day.frontier.boundarySimTime ||
+        replay.goodsFrontier.worldId !== replay.view.worldId ||
+        replay.goodsFrontier.seedFingerprint !== replay.view.seedFingerprint ||
+        canonicalSerialize(replay.goodsFrontier.head) !==
+          canonicalSerialize(replay.view.head))) ||
+    (sources?.expected &&
+      sources.expected.trace.snapshotAt.amount !== day.frontier.boundarySimTime)
+  )
+    invalid('same complete daily and Trade observation required');
+  const checked = readPostwarPagedTradeSourceEvidence({ ...sources, replay });
+  const trade =
+    checked.kind === 'TRADE_SOURCE_DATA_ONLY' ? checked.trade : null;
+  if (
+    trade &&
+    replay.goodsFrontier?.trade &&
+    replay.goodsFrontier.trade.registerFingerprint !== trade.registerFingerprint
+  )
+    invalid('Trade registers differ at the held observation');
+  const hold = (...reasons: string[]) =>
+    Object.freeze({
+      status: 'HOLD' as const,
+      evidence: 'PENDING' as const,
+      reasons: Object.freeze(reasons),
+    });
+  const prepared = Object.freeze({ status: 'PREPARATION_ONLY' as const });
+  const rent = day.rentStatements;
+  const domains = Object.freeze({
+    DAILY: hold(
+      'BOUNDARY_CLOSURE_ORIGINAL_REQUIRED',
+      ...(day.pending.priorBoundary ? [day.pending.priorBoundary.reason] : []),
+      ...(day.pending.currentPhase ? [day.pending.currentPhase.reason] : []),
+      ...(day.missingPhaseReceipts.length ? ['PHASE_RECEIPTS_REQUIRED'] : []),
+      ...(day.unmappedStages.length
+        ? ['ENGINE_STAGE_OPERATIONS_REQUIRED']
+        : []),
+    ),
+    SOCIAL: hold(
+      'SOCIAL_MATCH_PUBLICATION_REQUIRED',
+      ...(day.pending.labourPlans.length ? ['LABOUR_MATCH_PENDING'] : []),
+      ...(day.publicServices?.reasons ?? ['PUBLIC_SERVICE_ORIGINALS_REQUIRED']),
+    ),
+    RENT: !rent
+      ? hold('RENT_ORIGINALS_REQUIRED')
+      : rent.some((statement) =>
+            statement.leases.some(
+              (lease) => lease.nextUnrecordedSimTime !== null,
+            ),
+          )
+        ? hold('RENT_CHARGE_RECORDS_REQUIRED')
+        : prepared,
+    TRADE:
+      checked.kind === 'UNVERIFIED_TRADE_CUTOFF'
+        ? hold(checked.kind)
+        : !trade
+          ? hold('TRADE_ORIGINALS_REQUIRED')
+          : trade.rows.some((row) => row.deliveryWindowStatus === 'HOLD')
+            ? hold('TRADE_DELIVERY_WINDOW_REVIEW_REQUIRED')
+            : prepared,
+  });
+  return Object.freeze({
+    ...day,
+    status: 'HOLD' as const,
+    domains,
+    trade,
+    tradeCutoff:
+      checked.kind === 'TRADE_SOURCE_DATA_ONLY' ? checked.cutoff : null,
+  });
+}
+
 export interface PostwarPagedFinanceSocialReplay {
+  /** Omitted unless independent period originals were supplied. */
+  readonly dailyPreparation?: ReturnType<typeof readPostwarPagedDailyDomains>;
   /** Whole narrow Goods frontier, not a schedule or an admission. */
   readonly goodsFrontier?: Readonly<PostwarPagedGoodsFrontier>;
   /** Only committed movement data. No due time or publication authority. */
@@ -248,6 +348,8 @@ export function releasePostwarPagedFinanceSocialReplay(
 export function finishPostwarPagedReplay(input: {
   readonly continuation: FinanceSocialReplayContinuation;
   readonly proof: PostwarPagedCurrentProof;
+  /** Same issued final day, for sharing the already checked Goods obligations. */
+  readonly dailyObservation?: DailySettlementEvidence;
   readonly worldId: string;
   readonly seedFingerprint: string;
   readonly expectedHead: FinanceSocialReplayHead;
@@ -286,6 +388,14 @@ export function finishPostwarPagedReplay(input: {
     let frontier: Readonly<PostwarPagedGoodsFrontier> | undefined;
     if (goodsFrontier !== undefined) {
       const observed = SimTime.fromTicks(goodsFrontier.observedSimTime);
+      const day = input.dailyObservation;
+      if (day !== undefined) {
+        assertPagedDailyObservation(day, view);
+        if (day.frontier.boundarySimTime !== observed.toCanonicalValue())
+          invalid(
+            'same held observation required for daily and Goods preparation',
+          );
+      }
       const last = view.lastPage.frames.at(-1);
       if (last && last.command.simTime.ticks > observed.ticks)
         invalid('Goods frontier exceeds observation time');
@@ -296,12 +406,14 @@ export function finishPostwarPagedReplay(input: {
         seedFingerprint,
         head: view.head,
         observedSimTime: observed.toCanonicalValue(),
-        obligations: readPostwarNarrowGoodsLifecycleFrontier({
-          evidence: view.lastPage.evidence,
-          worldId,
-          frames: view.lastPage.frames,
-          sha256Hex: sha,
-        }),
+        obligations:
+          day?.pending.goods ??
+          readPostwarNarrowGoodsLifecycleFrontier({
+            evidence: view.lastPage.evidence,
+            worldId,
+            frames: view.lastPage.frames,
+            sha256Hex: sha,
+          }),
         ...(goodsFrontier.tradeOriginals === undefined
           ? {}
           : {
@@ -340,6 +452,7 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
     'frames' | 'pageBoundary' | 'expectedHead'
   > & {
     readonly expectedHead?: PreparedPostwarFinanceSocialFxReplayRequest['expectedHead'];
+    readonly dailyPreparation?: PostwarPagedDailyRequest;
     readonly goodsHistory?: GoodsHistoryRequest;
     readonly goodsFrontier?: GoodsFrontierRequest;
     readonly currentCaptainCountries?: readonly Readonly<{
@@ -350,6 +463,18 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
 ): Promise<Readonly<PostwarPagedFinanceSocialReplay>> {
   const goodsHistory = captureGoodsHistory(input.goodsHistory);
   const goodsFrontier = captureGoodsFrontier(input.goodsFrontier);
+  const requested = input.dailyPreparation;
+  if (
+    requested &&
+    goodsFrontier &&
+    requested.trace.snapshotAt.amount !== goodsFrontier.observedSimTime
+  )
+    invalid('same held observation required for daily and Goods preparation');
+  if (
+    requested?.publicServices !== undefined &&
+    requested.publicServices.country !== input.hostCountryId
+  )
+    invalid('same held country required for public services');
   const b = consumePreparedPostwarSocialFinancialReplayBase(input.baseline);
   if (
     b.pins.worldId !== input.worldId ||
@@ -366,6 +491,27 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
     opening.financial.worldId !== input.worldId
   )
     invalid('paired H0 differs from source/admission');
+  // The page loader reads quotes only for actual FX trades. Public services
+  // must also work when no FX was ever traded. Use the held GOV original.
+  const funds =
+    requested?.publicServices === undefined
+      ? undefined
+      : b.document.inputs.fundingAccounts.filter(
+          (a) => a.countryId === input.hostCountryId && a.payerRole === 'GOV',
+        );
+  if (funds && funds.length !== 1)
+    invalid('one held GOV funding original required');
+  const daily =
+    requested === undefined
+      ? undefined
+      : createPagedDailyPreparation(
+          requested,
+          sha,
+          funds && {
+            ...funds[0]!,
+            seedFingerprint: opening.seedFingerprint,
+          },
+        );
   const reader = createPostwarBoundedPrefixPageReaderFrom(input.executor, {
       worldId: input.worldId,
       countryId: input.hostCountryId,
@@ -423,6 +569,7 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
       sha,
     );
     proof = createPostwarPagedCurrentProof(cursor);
+    daily?.observe(cursor);
     while (page !== null) {
       consumePreparedPostwarSocialFinancialReplayBase(input.baseline);
       const originals =
@@ -523,7 +670,9 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
             : { captainCountries: [...captainCountries.values()] }),
         },
       });
-      const pageReplay = readFinanceSocialReplayContinuation(cursor).result;
+      const pageReplay =
+        daily?.observe(cursor) ??
+        readFinanceSocialReplayContinuation(cursor).result;
       assertHistoricalPlanPhysicalOriginals(
         b.document,
         page.frames,
@@ -643,11 +792,13 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
     if (!reader.inspect().complete)
       invalid('complete Core prefix through actual locked head required');
     consumePreparedPostwarSocialFinancialReplayBase(input.baseline);
+    const preparedDay = daily?.finish(cursor);
     const closing = cursor;
     cursor = undefined; // finish owns retirement, including lookup errors.
     const completed = finishPostwarPagedReplay({
       continuation: closing,
       proof,
+      ...(preparedDay === undefined ? {} : { dailyObservation: preparedDay }),
       worldId: input.worldId,
       seedFingerprint: input.seedFingerprint,
       expectedHead,
@@ -655,16 +806,25 @@ export async function readPostwarPagedFinanceSocialReplayFrom(
       ...(goodsFrontier === undefined ? {} : { goodsFrontier }),
     });
     const { view } = completed;
+    const seedPins = Object.freeze({
+      worldId: input.worldId,
+      seedId: input.seedId,
+      seedFingerprint: input.seedFingerprint,
+      admissionRef: input.admissionRef,
+    });
+    const dailyPreparation =
+      preparedDay &&
+      readPostwarPagedDailyDomains(
+        preparedDay,
+        { ...completed, currentProof: proof, seedPins },
+        requested?.tradeSources,
+      );
     const result: Readonly<PostwarPagedFinanceSocialReplay> = Object.freeze({
       classification: 'COMPLETE_PAGED_CORE_REPLAY_DATA_NOT_ADMISSION',
       ...completed,
+      ...(dailyPreparation === undefined ? {} : { dailyPreparation }),
       currentProof: proof,
-      seedPins: Object.freeze({
-        worldId: input.worldId,
-        seedId: input.seedId,
-        seedFingerprint: input.seedFingerprint,
-        admissionRef: input.admissionRef,
-      }),
+      seedPins,
       metadata: Object.freeze({
         maxCommandSimTimeTicks: maxCommandSimTime.toString(),
         seenCommandTypes: Object.freeze([...seenCommandTypes].sort()),
@@ -716,6 +876,7 @@ export async function readPagedFromPreparedSocialBaseOnHeldExecutor(
     readonly worldId: string;
     readonly hostCountryId: string;
     readonly expectedHead?: PreparedPostwarFinanceSocialFxReplayRequest['expectedHead'];
+    readonly dailyPreparation?: PostwarPagedDailyRequest;
     readonly goodsHistory?: GoodsHistoryRequest;
     readonly goodsFrontier?: GoodsFrontierRequest;
     readonly captainCountryId?: string;
@@ -725,6 +886,7 @@ export async function readPagedFromPreparedSocialBaseOnHeldExecutor(
 ): Promise<Readonly<PostwarPagedFinanceSocialReplay>> {
   const goodsHistory = captureGoodsHistory(input.goodsHistory);
   const goodsFrontier = captureGoodsFrontier(input.goodsFrontier);
+  const dailyPreparation = input.dailyPreparation;
   const social = input.socialConnection;
   if (!isPostwarSocialRuntimeConnection(social, input.worldId))
     invalid('genuine same-World Social connection required');
@@ -763,6 +925,7 @@ export async function readPagedFromPreparedSocialBaseOnHeldExecutor(
         seedId: b.pins.seedRef,
         seedFingerprint: b.pins.contentHash,
         admissionRef: b.pins.admissionRef,
+        ...(dailyPreparation === undefined ? {} : { dailyPreparation }),
         ...(goodsHistory === undefined ? {} : { goodsHistory }),
         ...(goodsFrontier === undefined ? {} : { goodsFrontier }),
         ...(input.pendingWaterDeliveryCommand === undefined

@@ -3148,12 +3148,29 @@ export async function prepareFinanceNativeBudgetTransition(input: {
   });
 }
 
-/** Read the current public funding ceiling from the same complete mixed fold.
- * Only the original TGA account identities are used, never a day-one FX rate.
- * The opening hold already reflects replayed releases. No funds are reserved. */
+/** Account identities only, read from the prepared Social funding document.
+ * No opening amount, rate, balance or reservation is accepted from it. */
+export interface PublicServiceTreasuryOriginal {
+  readonly seedFingerprint: string;
+  readonly countryId: string;
+  readonly payerRole: 'GOV' | 'OP';
+  readonly payerEntityId: string;
+  readonly issuerEntityId: string;
+  readonly accountClass: 'TGA_ASSET' | 'BUSINESS_DEPOSIT_ASSET';
+  readonly accountNature: 'CANONICAL_OPENING_SEED_FINANCIAL_ASSET';
+  readonly accountRef: string;
+  readonly counterpartAccountId: string;
+  readonly claimId: string;
+  readonly currency: string;
+}
+
+/** Use the genuine paired H0 accounts even without an FX command. When
+ * both sources exist their identities must agree. Opening holds already
+ * reflect replayed releases. This calculation does not reserve funds. */
 export function readPublicServiceTreasury(
   evidence: FinanceNativeBudgetMixedPrefixEvidence,
   countryId: string,
+  funding?: PublicServiceTreasuryOriginal,
 ) {
   const fold = mixedPrefixes.get(evidence)?.foldState;
   const original = [
@@ -3162,21 +3179,48 @@ export function readPublicServiceTreasury(
   if (
     !fold?.financial ||
     !fold.financialReplay?.inventory ||
-    original.length !== 1
+    original.length > 1 ||
+    (!original.length && !funding)
   )
     invalid('PUBLIC_SERVICE_PAIRED_TREASURY_ORIGINAL_REQUIRED');
-  const { quote, treasuryAsset: a, treasuryLiability: l } = original[0]!;
+  const fx = original[0],
+    base = fold.financialReplay;
+  const account = (id: string | undefined) =>
+    base.financial.accounts.find(
+      (a) => a.countryId === countryId && a.accountId === id,
+    );
+  const a = account(funding?.accountRef ?? fx?.treasuryAsset.accountId);
+  const l = account(
+    funding?.counterpartAccountId ?? fx?.treasuryLiability.accountId,
+  );
   if (
-    quote.seedFingerprint !== fold.financialReplay.seedFingerprint ||
+    !a ||
+    !l ||
+    (funding !== undefined &&
+      (funding.seedFingerprint !== base.seedFingerprint ||
+        funding.countryId !== countryId ||
+        funding.payerRole !== 'GOV' ||
+        funding.accountClass !== 'TGA_ASSET' ||
+        funding.accountNature !== 'CANONICAL_OPENING_SEED_FINANCIAL_ASSET' ||
+        funding.accountRef !== a.accountId ||
+        funding.counterpartAccountId !== l.accountId ||
+        funding.claimId !== a.claimId ||
+        funding.currency !== a.currency ||
+        funding.payerEntityId !== a.ownerId ||
+        funding.issuerEntityId !== l.ownerId)) ||
+    (fx !== undefined &&
+      (fx.quote.seedFingerprint !== base.seedFingerprint ||
+        a.ownerId !== fx.quote.governmentEntityId ||
+        l.ownerId !== fx.quote.centralBankEntityId ||
+        a.currency !== fx.quote.localCurrency ||
+        !same(a, fx.treasuryAsset) ||
+        !same(l, fx.treasuryLiability))) ||
     a.accountClass !== 'ASSET' ||
     l.accountClass !== 'LIABILITY' ||
-    a.ownerId !== quote.governmentEntityId ||
-    l.ownerId !== quote.centralBankEntityId ||
     a.counterpartyEntityId !== l.ownerId ||
     l.counterpartyEntityId !== a.ownerId ||
     !a.claimId ||
     a.claimId !== l.claimId ||
-    a.currency !== quote.localCurrency ||
     l.currency !== a.currency
   )
     invalid('PUBLIC_SERVICE_TREASURY_MIRROR_REQUIRED');

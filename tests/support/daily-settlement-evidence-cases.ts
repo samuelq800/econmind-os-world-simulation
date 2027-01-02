@@ -1,6 +1,8 @@
 /** Source-level tests, using real Core replay with isolated originals. */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { canonicalSerialize as packageSerialize } from '@econmind/core';
+import { createBeneficialHousingRentChildCoreFixture } from './beneficial-housing-rent-child-test-only.js';
 import {
   canonicalHashInput,
   canonicalSha256,
@@ -10,8 +12,10 @@ import {
   createE01DailyBoundary,
   createOpeningSeed,
   financialClaimId,
+  parseOpeningSeed,
   prepareDailySettlementEvidence as review,
   rebuildV08LedgersFromLineage,
+  verifyBeneficialHousingReclassification,
   type DailyBusinessOriginal,
   type DailyStageOriginal,
   type PopulationEngineState,
@@ -34,7 +38,6 @@ import {
   mixedFxFrame,
   mixedSocialFrame,
   mixedSha as sha,
-  mixedWorld as worldId,
 } from './finance-social-fx-replay-fixture.js';
 
 const digest = (value: unknown) =>
@@ -69,6 +72,7 @@ function originals(
   prior?: string,
 ) {
   const last = pages.at(-1)!;
+  const { worldId } = last;
   const next = prior !== undefined;
   const anchor = sha(next ? 'previous' : 'start');
   const scope = {
@@ -151,17 +155,49 @@ function originals(
     simTime: SimTime.fromTicks('259200000'),
     currentBoundaryPhaseReceipts: [],
   };
+  const input = {
+    frontier,
+    trace,
+    pages,
+    original: original(),
+    stages: SETTLEMENT_STAGE_ENTRIES.map((s) => stage(s.phase)),
+    sha256Hex: sha,
+  };
+  function withPrefix(
+    completed: number,
+    nextKind?: DailyStageOriginal['kind'],
+  ) {
+    let prior = anchor;
+    const receipts = SETTLEMENT_STAGE_ENTRIES.slice(0, completed).map((s) => {
+      const predecessorFactSha256 = prior;
+      prior = sha(prior + s.id);
+      return {
+        worldId,
+        startReceiptId: scope.startReceiptId,
+        boundaryIndex: scope.boundaryIndex,
+        stageId: s.id,
+        stageRegistryVersion: SETTLEMENT_STAGE_REGISTRY_VERSION,
+        engineMappingVersion: ENGINE_STAGE_MAPPING_VERSION,
+        predecessorFactSha256,
+        factSha256: prior,
+      };
+    });
+    return {
+      ...input,
+      frontier: { ...frontier, currentBoundaryPhaseReceipts: receipts },
+      stages: SETTLEMENT_STAGE_ENTRIES.map((s, i) =>
+        stage(s.phase, {
+          phaseReceiptFactSha256: receipts[i]?.factSha256 ?? null,
+          ...(i === completed && nextKind ? { kind: nextKind } : {}),
+        }),
+      ),
+    };
+  }
   return {
     original,
     stage,
-    input: {
-      frontier,
-      trace,
-      pages,
-      original: original(),
-      stages: SETTLEMENT_STAGE_ENTRIES.map((s) => stage(s.phase)),
-      sha256Hex: sha,
-    },
+    input,
+    withPrefix,
   };
 }
 async function business() {
@@ -220,6 +256,9 @@ describe('DAILY verified business and separate outstanding items', () => {
     const result = review(input);
     expect(result.frontier.boundaryIndex).toBe('1');
     expect(result.stages[10]?.commands[0]?.financialBatchIds).toHaveLength(2);
+    expect(result.stages[10]?.kind).toBe('PENDING');
+    expect(result.stages[1]?.populationFactIds).toEqual([birth.factId]);
+    expect(result.stages[1]?.kind).toBe('PENDING');
     expect(result.stages[11]?.commands[0]).toMatchObject({
       financialBatchIds: [],
       inventoryPostingIds: [],
@@ -311,7 +350,12 @@ describe('DAILY verified business and separate outstanding items', () => {
     expect(zero.observedLabourMatches).toMatchObject([
       { matched: '0', labourFactId: null },
     ]);
-    expect(zero.stages[5]?.kind).toBe('OBSERVED');
+    // A verified zero match is a real result, but the stage still lacks its receipt.
+    expect(zero.stages[5]).toMatchObject({
+      sourceKind: 'OBSERVED',
+      kind: 'PENDING',
+    });
+    expect(zero.stages[5]?.commands.length).toBeGreaterThan(0);
     expect(zero.pending.labourPlans).toEqual([]);
   });
   it('requires a complete issued fold, independent ledger snapshots, and exact day attribution', async () => {
@@ -356,16 +400,120 @@ describe('DAILY verified business and separate outstanding items', () => {
       review({ ...input, pages: input.pages.with(1, shifted) }),
     ).toThrow('consecutive replay pages');
   });
-  it('preserves the closed prefix and carries pending holds without crediting previous events twice', async () => {
+  it('keeps every active stage pending while retaining actual postings and earlier explicit zeros', async () => {
+    const empty = emptyDay();
+    for (const stage of SETTLEMENT_STAGE_ENTRIES) {
+      const index = stage.phase - 1;
+      const pending = review(empty.withPrefix(index, 'PENDING'));
+      expect(pending.stages[index]).toMatchObject({
+        kind: 'PENDING',
+        commands: [],
+      });
+      expect(pending.status).toBe('HOLD');
+      expect(pending.pending.currentPhase).toMatchObject({ stageId: stage.id });
+      if (stage.phase === 6 || stage.phase === 8) {
+        expect(() => review(empty.withPrefix(index))).toThrow(
+          'EXACT_ORDERED_STAGE',
+        );
+      } else {
+        expect(review(empty.withPrefix(index)).stages[index]?.kind).toBe(
+          'PENDING',
+        );
+      }
+      expect(() => review(empty.withPrefix(index, 'OBSERVED'))).toThrow(
+        'EXACT_ORDERED_STAGE',
+      );
+    }
+    const actual = await business();
+    const fx = review(actual.withPrefix(10));
+    expect(fx.stages[9]).toMatchObject({
+      sourceKind: 'ZERO_EVENTS',
+      kind: 'PENDING',
+    });
+    expect(fx.stages[10]).toMatchObject({
+      kind: 'PENDING',
+      commands: [{ commandId: 'COMMAND_MIXED_FX_DAILY' }],
+    });
+    expect(fx.stages[10]?.commands[0]?.financialBatchIds).toHaveLength(2);
+    expect(
+      review(actual.withPrefix(10, 'PENDING')).stages[10]?.commands,
+    ).toEqual(fx.stages[10]?.commands);
+  });
+  it('keeps empty prefixes pending even behind receipts and accepts future stages as pending', () => {
+    const day = emptyDay();
+    for (let count = 0; count < SETTLEMENT_STAGE_ENTRIES.length; count++) {
+      const partial = day.withPrefix(count, 'PENDING');
+      const stages = partial.stages.map((item, index) =>
+        index > count ? day.stage(index + 1, { kind: 'PENDING' }) : item,
+      );
+      const output = review({ ...partial, stages });
+      expect(
+        output.stages
+          .slice(0, count)
+          .every(
+            (row) => row.sourceKind === 'ZERO_EVENTS' && row.kind === 'PENDING',
+          ),
+      ).toBe(true);
+      expect(
+        output.stages.slice(count).every((row) => row.kind === 'PENDING'),
+      ).toBe(true);
+      expect(output.stages.map((row) => row.kind)).toEqual(
+        review(partial).stages.map((row) => row.kind),
+      );
+      expect(output.missingPhaseReceipts).toEqual(
+        output.stages.slice(count).map((row) => row.stageId),
+      );
+    }
+  });
+  it('withholds prior closure even when a replaced opening and its recomputed checksum agree', () => {
+    const first = emptyDay();
+    const prior = review(first.input);
+    const second = originals(first.input.pages, prior.historyFingerprint);
+    const full = second.withPrefix(15);
+    expect(() => review(full)).toThrow('PRIOR_HISTORY_CHANGED');
+    const rewritten = second.original({
+      priorHistoryFingerprint: digest({
+        worldId: first.input.frontier.worldId,
+        startReceiptId: first.input.frontier.startReceiptId,
+        boundaryIndex: '1',
+        prefix: first.input.original.payload.seedFingerprint,
+        population: afterBirth,
+      }),
+    });
+    for (const original of [
+      second.original({
+        openingPopulation: opening,
+        observedPopulation: opening,
+      }),
+      rewritten,
+    ]) {
+      const held = review({ ...full, original });
+      expect(held.stages.every((s) => s.kind === 'PENDING')).toBe(true);
+      expect(held).toMatchObject({
+        status: 'HOLD',
+        dayStatus: 'NOT_CLOSED',
+        missingPhaseReceipts: [],
+        pending: {
+          currentPhase: null,
+          priorBoundary: {
+            boundaryIndex: '1',
+            status: 'PENDING',
+            reason: 'PRIOR_BOUNDARY_ORIGINAL_REQUIRED',
+          },
+        },
+      });
+    }
+  });
+  it('carries reported holds without crediting previous events twice', async () => {
     const { input } = await business();
     const old = review(input);
     const next = originals(input.pages, old.historyFingerprint);
     const result = review(next.input);
-    expect(
-      result.stages.every(
-        (s) => s.kind === 'ZERO_EVENTS' && !s.commands.length,
-      ),
-    ).toBe(true);
+    expect(result.stages[0]?.kind).toBe('PENDING');
+    expect(result.stages.every((s) => !s.commands.length)).toBe(true);
+    expect(result.stages.slice(1).every((s) => s.kind === 'PENDING')).toBe(
+      true,
+    );
     expect(result.pending.budgetHolds).toEqual(old.pending.budgetHolds);
     expect(result.historyFingerprint).not.toBe(old.historyFingerprint);
     expect(() =>
@@ -430,61 +578,103 @@ describe('DAILY verified business and separate outstanding items', () => {
       'UNBALANCED_FINANCIAL_CLAIM_OR_CURRENCY',
     );
   });
-  it('requires explicit zero originals and withholds day closure even with all 15 receipt identities', () => {
-    const { input, stage } = emptyDay();
-    let prior = input.frontier.closedHeadFactSha256;
-    const receipts = SETTLEMENT_STAGE_ENTRIES.map((stage) => {
-      const predecessorFactSha256 = prior;
-      prior = sha(prior + stage.id);
-      return {
-        worldId,
-        startReceiptId: input.frontier.startReceiptId,
-        boundaryIndex: '1',
-        stageId: stage.id,
-        stageRegistryVersion: SETTLEMENT_STAGE_REGISTRY_VERSION,
-        engineMappingVersion: ENGINE_STAGE_MAPPING_VERSION,
-        predecessorFactSha256,
-        factSha256: prior,
-      };
+  it('retains expired contractual rent and zero cash on an empty day without recording a charge', () => {
+    const fixture = createBeneficialHousingRentChildCoreFixture(1);
+    const parse = (source: unknown) => JSON.parse(packageSerialize(source));
+    const parent = parseOpeningSeed(parse(fixture.parent), sha);
+    const seed = parseOpeningSeed(parse(fixture.seed), sha);
+    const receipt = verifyBeneficialHousingReclassification(
+      parent,
+      seed,
+      parse(fixture.receipts[0]),
+      sha,
+    );
+    const expectedHead = { worldVersion: '0', eventSequence: '0' };
+    const start = prepareFinanceSocialReplayContinuation(
+      {
+        opening: rebuildV08LedgersFromLineage({ seed, sha256Hex: sha }),
+        expectedHead,
+        socialCountries: [],
+        fxOriginals: [],
+        openingEncumbrances: [],
+        beneficialHousingRentReceipts: [receipt],
+      },
+      sha,
+    );
+    const initial = view(start);
+    const end = appendFinanceSocialReplayPage({
+      continuation: start,
+      page: {
+        schemaVersion: 'finance-social-replay-page-v1',
+        worldId: initial.worldId,
+        seedFingerprint: initial.seedFingerprint,
+        fromHead: initial.head,
+        throughHead: expectedHead,
+        expectedHead,
+        frames: [],
+        framesSha256: digest([]),
+      },
+      sha256Hex: sha,
     });
-    const withReceipts = {
-      ...input,
-      frontier: { ...input.frontier, currentBoundaryPhaseReceipts: receipts },
+    const { withPrefix, original } = originals([initial, view(end)]);
+    retireFinanceSocialReplayContinuation(end);
+    const population = {
+      ...opening,
+      countries: [
+        {
+          ...opening.countries[0]!,
+          workingAge16To64: '15',
+          total: '18',
+          householdCount: '6',
+        },
+      ],
     };
-    for (const phase of [6, 8]) {
-      const prefix = receipts.slice(0, phase - 1);
-      const current = (kind: DailyStageOriginal['kind']) =>
-        review({
-          ...input,
-          frontier: { ...input.frontier, currentBoundaryPhaseReceipts: prefix },
-          stages: receipts.map((_, index) =>
-            stage(index + 1, {
-              kind: index === phase - 1 ? kind : 'ZERO_EVENTS',
-              phaseReceiptFactSha256: prefix[index]?.factSha256 ?? null,
-            }),
-          ),
-        });
-      expect(current('PENDING')).toMatchObject({
-        status: 'HOLD',
-        dayStatus: 'NOT_CLOSED',
-        observedLabourMatches: [],
-      });
-      expect(() => current('ZERO_EVENTS')).toThrow('EXACT_ORDERED_STAGE');
-      expect(() => current('OBSERVED')).toThrow('EXACT_ORDERED_STAGE');
-    }
-    expect(() => review(withReceipts)).toThrow('EXACT_ORDERED_STAGE');
     const result = review({
-      ...withReceipts,
-      stages: receipts.map((r, i) =>
-        stage(i + 1, { phaseReceiptFactSha256: r.factSha256 }),
-      ),
+      ...withPrefix(6),
+      original: original({
+        openingPopulation: population,
+        observedPopulation: population,
+      }),
     });
-    expect(result.stages.every((s) => s.kind === 'ZERO_EVENTS')).toBe(true);
+    expect(result.stages[6]?.kind).toBe('PENDING');
+    expect(result.status).toBe('HOLD');
+    expect(result.rentStatements?.[0]?.leases[0]).toMatchObject({
+      contractState: 'EXPIRED',
+      totalDue: '30.000006',
+      totalPaid: '0',
+      outstanding: '30.000006',
+      recordedPeriods: '0',
+      oldestDueSimTime: '11',
+      nextUnrecordedSimTime: '11',
+    });
+    expect(result.pending.nextDueRent).toMatchObject([
+      {
+        leaseId: 'LEASE_01',
+        periodIndex: '0',
+        dueSimTime: '11',
+      },
+    ]);
+    expect(result.observedLabourMatches).toEqual([]);
+    expect(result.stages.every((s) => !s.commands.length)).toBe(true);
+    expect(result.dayStatus).toBe('NOT_CLOSED');
+  });
+  it('requires explicit zero originals and withholds day closure even with all 15 receipt identities', () => {
+    const { input, withPrefix } = emptyDay();
+    const supplied = withPrefix(15);
+    expect(() => review({ ...supplied, stages: input.stages })).toThrow(
+      'EXACT_ORDERED_STAGE',
+    );
+    const result = review(supplied);
+    expect(result.pending.priorBoundary).toBeNull();
+    expect(result.stages.every((s) => s.sourceKind === 'ZERO_EVENTS')).toBe(
+      true,
+    );
+    expect(result.stages.every((s) => s.kind === 'PENDING')).toBe(true);
     expect(result.unmappedStages).toEqual(
       SETTLEMENT_STAGE_ENTRIES.slice(1).map((s) => s.id),
     );
     expect(result.missingPhaseReceipts).toEqual([]);
-    expect(result.status).toBe('PREPARATION_ONLY');
+    expect(result.status).toBe('HOLD');
     expect(result.dayStatus).toBe('NOT_CLOSED');
     expect(() => review({ ...input, stages: [] })).toThrow('EXPLICIT_STAGE');
     expect(() =>
