@@ -1,5 +1,6 @@
 /** Derived instrument classification, never a second balance or payment ledger.
  * Only genuine opening/replay mints and inherits this non-serializable evidence. */
+import { inheritRentHeads } from './beneficial-rent-lineage.js';
 import { canonicalSerialize } from '../serialization/canonical.js';
 import type { Sha256Hex } from '../commands/command.js';
 import { Money } from '../numeric/money.js';
@@ -288,6 +289,7 @@ export function inheritProductionDepositInstruments(
     invalid(
       'Production deposit classification needs genuine same-world lineage',
     );
+  inheritRentHeads(state, parent);
   const originals = openingBeneficialSources.get(parent);
   if (originals) openingBeneficialSources.set(state, originals);
   const children = beneficialRecipients.get(parent);

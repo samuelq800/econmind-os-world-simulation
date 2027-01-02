@@ -19,7 +19,10 @@ import {
 } from '../../packages/core/src/commands/finance-social-prepared-ledger.js';
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const at = '2026-10-30T00:00:00.000Z';
-function fixture(additionalLease?: C.BeneficialHousingLease) {
+function fixture(
+  additionalLease?: C.BeneficialHousingLease,
+  defaultPrice = '5.000001',
+) {
   const world = C.worldId('WORLD_TEST_ONLY_RENT_MIXED'),
     country = C.countryId('COUNTRY_01'),
     hh = C.legalEntityId('ENTITY_HOUSEHOLDS_01'),
@@ -194,7 +197,7 @@ function fixture(additionalLease?: C.BeneficialHousingLease) {
           startTick: '1',
           endTick: '31',
           periodTicks: '10',
-          rentPerHouseholdPerPeriod: '5.000001',
+          rentPerHouseholdPerPeriod: defaultPrice,
           currency: 'XAA',
           genesisRightsRef: 'TEST_ONLY_EXISTING_LEASE_RIGHT',
         },
@@ -226,30 +229,35 @@ function frame(
   periodIndex = '0',
   simTime = '11',
   leaseId = 'LEASE_TEST_ONLY',
+  collection = false,
 ): FinanceNativeBudgetCanonicalFrame & {
   readonly financialPostingBatches: readonly C.FinancialPostingBatch[];
 } {
   const suffix =
     (leaseId === 'LEASE_TEST_ONLY' ? '' : '_' + leaseId) +
     (periodIndex === '0' ? '' : '_PERIOD_' + periodIndex);
-  const quote = C.prepareBeneficialHousingRent(
-    {
-      receipt: f.receipt,
-      state: f.origins[0]!.state,
-      financialBefore: f.financial,
-      leaseId,
-      periodIndex,
-      simTime: C.SimTime.fromTicks(simTime),
-    },
-    sha,
-  );
+  const scope = {
+    receipt: f.receipt,
+    state: f.origins[0]!.state,
+    financialBefore: f.financial,
+  };
+  const due = { ...scope, simTime: C.SimTime.fromTicks(simTime) };
+  const quote = collection
+    ? C.prepareBeneficialRentCollection(
+        { ...due, tenantGroupId: 'GROUP_RENTER' },
+        sha,
+      )
+    : C.prepareBeneficialHousingRent({ ...due, leaseId, periodIndex }, sha);
+  if (!quote) throw Error('an actual collection is required');
   const command = C.parseCanonicalCommand(
     {
       schemaVersion: C.COMMAND_SCHEMA_VERSION,
       worldId: f.seed.worldId,
       countryId: 'COUNTRY_01',
       officeId: null,
-      commandType: C.BENEFICIAL_HOUSING_RENT_COMMAND,
+      commandType: collection
+        ? C.BENEFICIAL_RENT_COLLECTION_COMMAND
+        : C.BENEFICIAL_HOUSING_RENT_COMMAND,
       commandId: 'COMMAND_TEST_ONLY_RENT' + suffix,
       idempotencyKey: quote.idempotencyKey,
       actorId: 'ACTOR_TEST_ONLY_AUTOMATIC',
@@ -266,7 +274,9 @@ function frame(
     {
       schemaVersion: C.EVENT_SCHEMA_VERSION,
       eventId: 'EVENT_TEST_ONLY_RENT' + suffix,
-      eventType: C.BENEFICIAL_HOUSING_RENT_EVENT,
+      eventType: collection
+        ? C.BENEFICIAL_RENT_COLLECTION_EVENT
+        : C.BENEFICIAL_HOUSING_RENT_EVENT,
       worldId: f.seed.worldId,
       causationCommandId: command.commandId,
       correlationId: command.correlationId,
@@ -285,19 +295,14 @@ function frame(
     worldVersionBefore: f.financial.worldVersion,
     worldVersionAfter: (BigInt(f.financial.worldVersion) + 1n).toString(),
   });
-  const applied = C.settleBeneficialHousingRent(
-    {
-      receipt: f.receipt,
-      state: f.origins[0]!.state,
-      financialBefore: f.financial,
-      command,
-      transition,
-      leaseId,
-      periodIndex,
-    },
-    sha,
-  );
-  if (!applied.posting) throw Error('actual Core rent posting required');
+  const applied = collection
+    ? C.settleBeneficialRentCollection({ ...scope, command, transition }, sha)
+    : C.settleBeneficialHousingRent(
+        { ...scope, command, transition, leaseId, periodIndex },
+        sha,
+      );
+  if (!applied.posting && !collection)
+    throw Error('actual Core rent posting required');
   return {
     command,
     transition,
@@ -310,7 +315,7 @@ function frame(
       simTime: command.simTime,
       recordedAtReal: at,
     }),
-    financialPostingBatches: [applied.posting],
+    financialPostingBatches: applied.posting ? [applied.posting] : [],
     inventoryPostings: [],
   };
 }
@@ -801,6 +806,105 @@ function mixedSetup(f = fixture()) {
   return { f, prepared, replay, source, budgetFrame, rentFrame };
 }
 describe('actual complete Core Budget/Rent ordered financial replay', () => {
+  it('replays partial cash, an unrelated budget command and a zero-cash accrual without skipping or inventing a posting', async () => {
+    const { f, replay, budgetFrame } = mixedSetup(fixture(undefined, '45'));
+    const first = frame(f, '1', '0', '11', 'LEASE_TEST_ONLY', true);
+    expect(first.financialPostingBatches).toHaveLength(1);
+    const budget = await budgetFrame('SET_ENVELOPE', [first]);
+    const once = replay([first, budget]);
+    const next = frame(
+      {
+        ...f,
+        financial: once.financial,
+        origins: once.beneficialHousingRentOrigins!,
+      },
+      (BigInt(once.budgetState.eventSequence) + 1n).toString(),
+      '1',
+      '21',
+      'LEASE_TEST_ONLY',
+      true,
+    );
+    expect(next.financialPostingBatches).toHaveLength(0);
+    const result = replay([first, budget, next]);
+    const state = result.beneficialHousingRentOrigins![0]!.state;
+    expect(state.rentJournal).toHaveLength(2);
+    expect(state.rentJournal![1]).toMatchObject({
+      charge: { principal: '45' },
+      payment: null,
+      outstanding: '45',
+    });
+    expect(state.paid).toHaveLength(0);
+    expect(
+      C.readBeneficialRentStatement(
+        {
+          receipt: f.receipt,
+          state,
+          financialBefore: result.financial,
+          simTime: C.SimTime.fromTicks('21'),
+        },
+        sha,
+      ).leases[0],
+    ).toMatchObject({
+      totalDue: '90',
+      recordedPeriods: '2',
+      closedPeriods: '0',
+      oldestDueSimTime: '11',
+    });
+    expect(() => replay([{ ...first, financialPostingBatches: [] }])).toThrow(
+      'EXACT_CORE_RENT_POSTING_REQUIRED',
+    );
+    expect(() =>
+      replay([
+        first,
+        budget,
+        { ...next, financialPostingBatches: first.financialPostingBatches },
+      ]),
+    ).toThrow('EXACT_CORE_RENT_POSTING_REQUIRED');
+    expect(() => replay([first, budget, next, next])).toThrow();
+    const restored = replay([first, budget, next]);
+    expect(restored.beneficialHousingRentOrigins![0]!.state).toEqual(state);
+    expect(restored.financial).toEqual(result.financial);
+  });
+  it('retains an exact V1 history when collection begins with the next installment', () => {
+    const { f, replay } = mixedSetup();
+    const first = frame(f);
+    const once = replay([first]);
+    const next = frame(
+      {
+        ...f,
+        financial: once.financial,
+        origins: once.beneficialHousingRentOrigins!,
+      },
+      '2',
+      '1',
+      '21',
+      'LEASE_TEST_ONLY',
+      true,
+    );
+    const result = replay([first, next]);
+    const state = result.beneficialHousingRentOrigins![0]!.state;
+    expect(state.paid[0]).toEqual(
+      once.beneficialHousingRentOrigins![0]!.state.paid[0],
+    );
+    expect(state.paid).toHaveLength(2);
+    expect(state.rentJournal).toHaveLength(1);
+    expect(
+      C.readBeneficialRentStatement(
+        {
+          receipt: f.receipt,
+          state,
+          financialBefore: result.financial,
+          simTime: C.SimTime.fromTicks('21'),
+        },
+        sha,
+      ).leases[0],
+    ).toMatchObject({
+      totalDue: '10.000002',
+      totalPaid: '10.000002',
+      outstanding: '0',
+      oldestDueSimTime: null,
+    });
+  });
   it('settles two rent periods at distinct ticks and replays both exactly once on a fresh ledger', () => {
     const { f, replay } = mixedSetup();
     const first = frame(f);

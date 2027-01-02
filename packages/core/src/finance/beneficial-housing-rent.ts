@@ -40,7 +40,15 @@ import {
   type FinancialOpeningLeg,
   type V08AuthoritativeLedgerTransition,
 } from '../opening/opening-seed.js';
-import { isAuthoritativeFinancialLedgerState } from '../opening/ledger-authority.js';
+import {
+  isAuthoritativeFinancialLedgerState,
+  authorizeFinancialLedgerState,
+} from '../opening/ledger-authority.js';
+import { inheritProductionDepositInstruments } from './production-deposit-funding.js';
+import {
+  rentTermsAt,
+  type BeneficialRentEntry,
+} from './beneficial-rent-accrual.js';
 import {
   createFinancialAccount,
   createFinancialPostingBatch,
@@ -52,6 +60,14 @@ import {
   type FinancialPostingBatch,
 } from './financial-ledger.js';
 
+import {
+  BENEFICIAL_RENT_COLLECTION_COMMAND,
+  advanceRentHead,
+  rentHead,
+} from './beneficial-rent-lineage.js';
+export { BENEFICIAL_RENT_COLLECTION_COMMAND };
+export const BENEFICIAL_RENT_COLLECTION_EVENT =
+  'POSTWAR_BENEFICIAL_HOUSING_RENT_RECORDED_V2';
 export const BENEFICIAL_HOUSING_RENT_COMMAND =
   'POSTWAR_BENEFICIAL_HOUSING_RENT_V1';
 export const BENEFICIAL_HOUSING_RENT_EVENT =
@@ -885,7 +901,27 @@ export interface BeneficialHousingRentState {
   readonly schemaVersion: 'beneficial-housing-rent-state.v1';
   readonly genesisReceiptFingerprint: CanonicalSha256;
   readonly worldVersion: string;
+  /** Contiguous fully discharged periods only. For V2 the final receipt
+   * references the actual last installment. All cash and principal are
+   * separately available in rentJournal, including incomplete periods. */
   readonly paid: readonly BeneficialRentPaidReceipt[];
+  readonly rentJournal?: readonly BeneficialRentEntry[];
+}
+const journalHeads = new WeakMap<
+  readonly BeneficialRentEntry[],
+  CanonicalSha256
+>();
+function assertJournalHead(
+  ledger: FinancialLedgerState,
+  receipt: BeneficialHousingReclassificationReceipt,
+  state: BeneficialHousingRentState,
+) {
+  const actual = rentHead(ledger, receipt.countryId);
+  const expected = state.rentJournal
+    ? journalHeads.get(state.rentJournal)
+    : undefined;
+  if ((state.rentJournal && !expected) || actual !== expected)
+    invalid('unrecorded rent installment or accrual requires domain replay');
 }
 // Pure validation reuse along a genuine rights state, never balances or source
 // admission. Head-only sibling frames retain the exact immutable ledger arrays;
@@ -943,6 +979,9 @@ export function synchronizeBeneficialHousingRentStates(
   const batches = new Map<string, CanonicalSha256>(
       financial.appliedBatches.map((b) => [b.batchId, b.fingerprint]),
     ),
+    hasCollections = financial.appliedBatches.some((b) =>
+      b.batchId.startsWith('BATCH_BENEFICIAL_RENT_COLLECTION_'),
+    ),
     hasRent = financial.appliedBatches.some((b) =>
       b.batchId.startsWith('BATCH_BENEFICIAL_RENT_'),
     );
@@ -957,6 +996,7 @@ export function synchronizeBeneficialHousingRentStates(
         invalid('genuine non-regressing rights/financial head required');
       if (financial.worldId !== receipt.worldId)
         invalid('genuine receipt and authoritative ledger required');
+      assertJournalHead(financial, receipt, state);
       const checked = synchronizedLedgers.get(state);
       const unchanged =
         checked &&
@@ -969,13 +1009,37 @@ export function synchronizeBeneficialHousingRentStates(
         for (const paid of state.paid)
           if (batches.get(paid.batchId) !== paid.batchFingerprint)
             invalid('paid rights receipt missing from actual ledger');
+        let paymentNumber = 0;
+        for (const entry of state.rentJournal ?? []) {
+          if (!entry.payment) continue;
+          const batch = entry.payment;
+          if (
+            batch.batchId !==
+              rentCollectionBatch(receipt, paymentNumber, sha) ||
+            batches.get(batch.batchId) !== batch.batchFingerprint
+          )
+            invalid('installment missing from actual ledger');
+          paymentNumber++;
+        }
+        if (
+          hasCollections &&
+          batches.has(rentCollectionBatch(receipt, paymentNumber, sha))
+        )
+          invalid('unrecorded rent installment requires domain replay');
         // Without an actual rent batch, no lease's derived rent batch ID can match.
         // Once any rent exists, retain the exact per-period replay check below.
+        const closedCounts = new Map<string, number>();
+        if (hasRent)
+          for (const paid of state.paid)
+            closedCounts.set(
+              paid.leaseId,
+              (closedCounts.get(paid.leaseId) ?? 0) + 1,
+            );
         if (hasRent)
           for (const lease of receipt.leases) {
-            const periodIndex = state.paid
-                .filter((p) => p.leaseId === lease.leaseId)
-                .length.toString(),
+            const periodIndex = (
+                closedCounts.get(lease.leaseId) ?? 0
+              ).toString(),
               logical = id(
                 {
                   receipt: receipt.fingerprint,
@@ -1050,6 +1114,7 @@ export function deriveBeneficialHousingRentNextUnpaidPeriods(input: {
     state.worldVersion !== financialBefore.worldVersion
   )
     invalid('genuine current rights/financial state required');
+  assertJournalHead(financialBefore, receipt, state);
   aggregateBeneficialHousingLiquidClaim(financialBefore, receipt);
   // Keep the original receipt order and check each lease's complete history
   // below, without scanning every other lease's payments for each one.
@@ -1135,7 +1200,14 @@ export function prepareBeneficialHousingRent(
     state.worldVersion !== financialBefore.worldVersion
   )
     invalid('genuine current rights/financial state required');
+  assertJournalHead(financialBefore, receipt, state);
   aggregateBeneficialHousingLiquidClaim(financialBefore, receipt);
+  const firstCollection = rentCollectionBatch(receipt, 0, sha);
+  if (
+    state.rentJournal?.length ||
+    financialBefore.appliedBatches.some((b) => b.batchId === firstCollection)
+  )
+    invalid('recorded arrears require the collection protocol');
   if (!isSimTime(input.simTime)) invalid('canonical SimTime required');
   const lease = receipt.leases.find((l) => l.leaseId === input.leaseId);
   if (!lease) invalid('unknown genesis lease');
@@ -1240,10 +1312,13 @@ export function settleBeneficialHousingRent(
   if (
     !states.has(input.state) ||
     !receipts.has(input.receipt) ||
-    input.state.genesisReceiptFingerprint !== input.receipt.fingerprint
+    input.state.genesisReceiptFingerprint !== input.receipt.fingerprint ||
+    input.command.commandType !== BENEFICIAL_HOUSING_RENT_COMMAND
   )
-    invalid('genuine rent state/receipt required');
+    invalid('genuine rent state/receipt and V1 command required');
   if (previous) {
+    // Equal batches do not identify a journal after a cashless V2 charge.
+    assertJournalHead(input.financialBefore, input.receipt, input.state);
     if (
       previous.commandFingerprint !== input.command.fingerprint ||
       previous.transitionFingerprint !==
@@ -1273,7 +1348,6 @@ export function settleBeneficialHousingRent(
     sha,
   );
   if (
-    input.command.commandType !== BENEFICIAL_HOUSING_RENT_COMMAND ||
     input.command.worldId !== input.receipt.worldId ||
     input.command.countryId !== input.receipt.countryId ||
     input.command.expectedWorldVersion !== input.financialBefore.worldVersion ||
@@ -1296,38 +1370,7 @@ export function settleBeneficialHousingRent(
     draft.eventPayload,
     'rent event payload differs',
   );
-  const posting = createFinancialPostingBatch(
-    {
-      schemaVersion: FINANCIAL_POSTING_SCHEMA_VERSION,
-      batchId: draft.batchId,
-      worldId: input.command.worldId,
-      causationCommandId: input.command.commandId,
-      causationEventIds: transition.eventIds,
-      worldVersionBefore: transition.worldVersionBefore,
-      worldVersionAfter: transition.worldVersionAfter,
-      simTime: input.command.simTime,
-      command: input.command,
-      transition,
-      settlementCurrency: draft.amount.currency,
-      legs: [
-        {
-          legId: financialPostingLegId(`${draft.batchId}_CREDIT`),
-          account: draft.tenantAccount,
-          direction: 'CREDIT',
-          amount: draft.amount,
-          counterpartyAccountId: draft.landlordAccount.accountId,
-        },
-        {
-          legId: financialPostingLegId(`${draft.batchId}_DEBIT`),
-          account: draft.landlordAccount,
-          direction: 'DEBIT',
-          amount: draft.amount,
-          counterpartyAccountId: draft.tenantAccount.accountId,
-        },
-      ],
-    },
-    sha,
-  );
+  const posting = rentTransfer(draft, input.command, transition, sha);
   const totalBefore = aggregateBeneficialHousingLiquidClaim(
     input.financialBefore,
     input.receipt,
@@ -1374,7 +1417,7 @@ export function replayBeneficialHousingRent(
       transition: AuthoritativeTransition;
       leaseId: string;
       periodIndex: string;
-      posting: FinancialPostingBatch;
+      posting: FinancialPostingBatch | null;
     }[];
   },
   sha: Sha256Hex,
@@ -1388,11 +1431,25 @@ export function replayBeneficialHousingRent(
     }).financial;
   const transitions: V08AuthoritativeLedgerTransition[] = [];
   for (const step of input.steps) {
-    const applied = settleBeneficialHousingRent(
-      { ...step, receipt: input.receipt, state, financialBefore: financial },
-      sha,
-    );
-    if (!applied.posting) invalid('duplicate transition in rent lineage');
+    const scope = {
+      ...step,
+      receipt: input.receipt,
+      state,
+      financialBefore: financial,
+    };
+    const collection =
+      step.command.commandType === BENEFICIAL_RENT_COLLECTION_COMMAND;
+    const applied = collection
+      ? settleBeneficialRentCollection(scope, sha)
+      : settleBeneficialHousingRent(scope, sha);
+    if (applied.outcome !== 'APPLIED' || (!collection && !applied.posting))
+      invalid('duplicate transition in rent lineage');
+    if (
+      'entry' in applied &&
+      (applied.entry.leaseId !== step.leaseId ||
+        applied.entry.periodIndex !== step.periodIndex)
+    )
+      invalid('historical rent obligation differs');
     equal(applied.posting, step.posting, 'historical rent posting differs');
     state = applied.state;
     financial = applied.financial;
@@ -1400,7 +1457,7 @@ export function replayBeneficialHousingRent(
       command: step.command,
       transition: step.transition,
       inventoryPostings: [],
-      financialPostingBatches: [step.posting],
+      financialPostingBatches: step.posting ? [step.posting] : [],
     });
   }
   const rebuilt = rebuildV08LedgersFromLineage({
@@ -1413,5 +1470,412 @@ export function replayBeneficialHousingRent(
     state,
     financial: rebuilt.financial,
     inventory: rebuilt.inventory,
+  });
+}
+
+function rentTransfer(
+  draft: Pick<
+    BeneficialHousingRentDraft,
+    'amount' | 'batchId' | 'tenantAccount' | 'landlordAccount'
+  >,
+  command: CanonicalCommand,
+  transition: AuthoritativeTransition,
+  sha: Sha256Hex,
+) {
+  return createFinancialPostingBatch(
+    {
+      schemaVersion: FINANCIAL_POSTING_SCHEMA_VERSION,
+      batchId: draft.batchId,
+      worldId: command.worldId,
+      causationCommandId: command.commandId,
+      causationEventIds: transition.eventIds,
+      worldVersionBefore: transition.worldVersionBefore,
+      worldVersionAfter: transition.worldVersionAfter,
+      simTime: command.simTime,
+      command: command,
+      transition,
+      settlementCurrency: draft.amount.currency,
+      legs: [
+        {
+          legId: financialPostingLegId(`${draft.batchId}_CREDIT`),
+          account: draft.tenantAccount,
+          direction: 'CREDIT',
+          amount: draft.amount,
+          counterpartyAccountId: draft.landlordAccount.accountId,
+        },
+        {
+          legId: financialPostingLegId(`${draft.batchId}_DEBIT`),
+          account: draft.landlordAccount,
+          direction: 'DEBIT',
+          amount: draft.amount,
+          counterpartyAccountId: draft.tenantAccount.accountId,
+        },
+      ],
+    },
+    sha,
+  );
+}
+
+/** Contractual liabilities are derived from the verified finite lease, even
+ * when its holder has no cash. Cash is recognized solely from replayed batches.
+ * Expiry stops new accruals; it neither moves anyone out nor cancels arrears. */
+type RentObservation = Readonly<{
+  receipt: BeneficialHousingReclassificationReceipt;
+  state: BeneficialHousingRentState;
+  financialBefore: FinancialLedgerState;
+  simTime: SimTime;
+}>;
+export function readBeneficialRentStatement(
+  input: RentObservation,
+  sha: Sha256Hex,
+) {
+  if (!isSimTime(input.simTime)) invalid('canonical rent clock required');
+  const { receipt, state, financialBefore } = input;
+  if (state.worldVersion !== financialBefore.worldVersion)
+    invalid('current rent head required');
+  // Verify receipt provenance, ledger mirrors, all recorded payments and
+  // the absence of an actual payment the supplied prefix did not replay.
+  synchronizeBeneficialHousingRentState(
+    { receipt, state, financial: financialBefore },
+    sha,
+  );
+  return freeze({
+    genesisReceiptFingerprint: receipt.fingerprint,
+    worldId: receipt.worldId,
+    countryId: receipt.countryId,
+    worldVersion: state.worldVersion,
+    observedSimTime: input.simTime.toCanonicalValue(),
+    leases: rentTermsAt(receipt, state, input.simTime.ticks),
+  });
+}
+
+function rentCollectionBatch(
+  receipt: BeneficialHousingReclassificationReceipt,
+  paymentNumber: number,
+  sha: Sha256Hex,
+) {
+  const key = id(
+    {
+      receipt: receipt.fingerprint,
+      payment: paymentNumber.toString(),
+      family: BENEFICIAL_RENT_COLLECTION_COMMAND,
+    },
+    sha,
+  );
+  return financialPostingBatchId('BATCH_BENEFICIAL_RENT_COLLECTION_' + key);
+}
+
+export interface BeneficialRentCollectionDraft {
+  readonly commandType: typeof BENEFICIAL_RENT_COLLECTION_COMMAND;
+  readonly idempotencyKey: string;
+  readonly commandPayload: {
+    readonly schemaVersion: 'beneficial-rent-collection-command.v2';
+    readonly genesisReceiptFingerprint: CanonicalSha256;
+    readonly leaseId: string;
+    readonly periodIndex: string;
+    readonly obligationId: string;
+    readonly priorPaid: string;
+    readonly newCharge: boolean;
+    readonly amount: string;
+  };
+  readonly batchId: FinancialPostingBatchId | null;
+  readonly amount: Money;
+  readonly tenantAccount: Readonly<FinancialAccount>;
+  readonly landlordAccount: Readonly<FinancialAccount>;
+  readonly eventPayload: {
+    readonly schemaVersion: 'beneficial-rent-collection-event.v2';
+    readonly obligationId: string;
+    readonly charge: BeneficialRentEntry['charge'];
+    readonly payment: {
+      readonly obligationId: string;
+      readonly batchId: FinancialPostingBatchId;
+      readonly amount: string;
+      readonly currency: string;
+      readonly tenantAccountId: string;
+      readonly landlordAccountId: string;
+    } | null;
+    readonly outstanding: string;
+  };
+}
+export function prepareBeneficialRentCollection(
+  input: RentObservation & { readonly tenantGroupId: string },
+  sha: Sha256Hex,
+): BeneficialRentCollectionDraft | null {
+  const { receipt, state, financialBefore } = input;
+  const statement = readBeneficialRentStatement(input, sha);
+  const tenant = receipt.subaccounts.find(
+    (s) => s.groupId === input.tenantGroupId,
+  );
+  if (
+    !tenant ||
+    !receipt.leases.some((l) => l.tenantGroupId === tenant.groupId)
+  )
+    invalid('private tenant with verified contractual rights required');
+  const cash = position(
+    financialBefore,
+    tenant.account.accountId,
+    tenant.account.currency,
+  );
+  // With funds, follow actual due time across every lease of this debtor.
+  // Without funds only new accruals are actionable. Never poll the same
+  // already-recorded cashless period as a new charge.
+  const funded = cash.amount.greaterThan(0);
+  const eligible = statement.leases
+    .filter((l) => l.tenantGroupId === tenant.groupId)
+    .flatMap((l) => {
+      const tick = funded ? l.oldestDueSimTime : l.nextUnrecordedSimTime;
+      return tick === null ? [] : [{ l, tick: BigInt(tick) }];
+    })
+    .sort((a, b) =>
+      a.tick < b.tick
+        ? -1
+        : a.tick > b.tick
+          ? 1
+          : a.l.leaseId < b.l.leaseId
+            ? -1
+            : a.l.leaseId > b.l.leaseId
+              ? 1
+              : 0,
+    );
+  const first = eligible[0];
+  if (!first) return null;
+  const { l, tick } = first;
+  const landlord = receipt.subaccounts.find(
+    (s) => s.groupId === l.landlordGroupId,
+  );
+  if (!landlord || landlord.account.accountId === tenant.account.accountId)
+    invalid('distinct beneficial rent accounts required');
+  const periodIndex = funded ? l.closedPeriods : l.recordedPeriods;
+  const newCharge = periodIndex === l.recordedPeriods;
+  const already = funded ? l.paidOnOldest : '0';
+  const due = Money.from(l.principal, l.currency).subtract(
+    Money.from(already, l.currency),
+  );
+  const amount = cash.amount.lessThan(due.amount) ? cash : due;
+  const outstanding = canonicalDecimal(due.subtract(amount).amount);
+  const obligationId =
+    'RENT_DUE_' +
+    id({ receipt: receipt.fingerprint, leaseId: l.leaseId, periodIndex }, sha);
+  const commandPayload = {
+    schemaVersion: 'beneficial-rent-collection-command.v2' as const,
+    genesisReceiptFingerprint: receipt.fingerprint,
+    leaseId: l.leaseId,
+    periodIndex,
+    obligationId,
+    priorPaid: already,
+    newCharge,
+    amount: canonicalDecimal(amount.amount),
+  };
+  const charge = newCharge
+    ? {
+        obligationId,
+        leaseId: l.leaseId,
+        periodIndex,
+        dueSimTime: tick.toString(),
+        genesisRightsRef: l.genesisRightsRef,
+        tenantGroupId: tenant.groupId,
+        landlordGroupId: landlord.groupId,
+        tenantAccountId: tenant.account.accountId,
+        landlordAccountId: landlord.account.accountId,
+        principal: l.principal,
+        currency: l.currency,
+      }
+    : null;
+  const batchId = funded
+    ? rentCollectionBatch(
+        receipt,
+        state.rentJournal?.filter((e) => e.payment !== null).length ?? 0,
+        sha,
+      )
+    : null;
+  const payment =
+    batchId === null
+      ? null
+      : {
+          obligationId,
+          batchId,
+          amount: commandPayload.amount,
+          currency: l.currency,
+          tenantAccountId: tenant.account.accountId,
+          landlordAccountId: landlord.account.accountId,
+        };
+  return freeze({
+    commandType: BENEFICIAL_RENT_COLLECTION_COMMAND,
+    idempotencyKey:
+      'RENT_COLLECT_' +
+      id({ obligationId, newCharge, priorPaid: already }, sha),
+    commandPayload,
+    batchId,
+    amount,
+    tenantAccount: tenant.account,
+    landlordAccount: landlord.account,
+    eventPayload: {
+      schemaVersion: 'beneficial-rent-collection-event.v2' as const,
+      obligationId,
+      charge,
+      payment,
+      outstanding,
+    },
+  });
+}
+
+/** Distinct V2 event and command. Historical V1 payments retain their
+ * original bytes and all-or-nothing meaning. Zero cash advances the verified
+ * event head only, without any financial posting or PAID receipt. */
+export function settleBeneficialRentCollection(
+  input: Omit<RentObservation, 'simTime'> & {
+    readonly command: CanonicalCommand;
+    readonly transition: AuthoritativeTransition;
+  },
+  sha: Sha256Hex,
+) {
+  const { receipt, state, financialBefore, command } = input;
+  const transition = validateAuthoritativeTransition(input.transition);
+  const binding = bindAuthoritativeTransition({ command, transition }, sha);
+  const transitionFingerprint = fingerprint(binding, sha);
+  if (
+    !states.has(state) ||
+    !receipts.has(receipt) ||
+    receipt.fingerprint !== state.genesisReceiptFingerprint ||
+    state.worldVersion !== financialBefore.worldVersion ||
+    command.commandType !== BENEFICIAL_RENT_COLLECTION_COMMAND ||
+    command.worldId !== receipt.worldId ||
+    command.countryId !== receipt.countryId ||
+    command.officeId !== null
+  )
+    invalid('exact collection rights and scope required');
+  const prior = state.rentJournal?.find(
+    (r) => r.commandFingerprint === command.fingerprint,
+  );
+  if (prior) {
+    if (prior.transitionFingerprint !== transitionFingerprint)
+      invalid('conflicting collection retry');
+    synchronizeBeneficialHousingRentState(
+      { receipt, state, financial: financialBefore },
+      sha,
+    );
+    return freeze({
+      outcome: 'EXACT_DUPLICATE' as const,
+      state,
+      financial: financialBefore,
+      posting: null,
+      entry: prior,
+    });
+  }
+  if (
+    command.expectedWorldVersion !== state.worldVersion ||
+    transition.worldVersionBefore !== state.worldVersion ||
+    BigInt(transition.worldVersionAfter) !== BigInt(state.worldVersion) + 1n
+  )
+    invalid('exact collection head required');
+  const leaseId = (
+    JSON.parse(command.canonicalPayload) as { leaseId?: unknown } | null
+  )?.leaseId;
+  const lease = receipt.leases.find((l) => l.leaseId === leaseId);
+  if (!lease) invalid('genuine collection lease required');
+  const draft = prepareBeneficialRentCollection(
+    {
+      receipt,
+      state,
+      financialBefore,
+      tenantGroupId: lease.tenantGroupId,
+      simTime: command.simTime,
+    },
+    sha,
+  );
+  if (!draft || draft.idempotencyKey !== command.idempotencyKey)
+    invalid('oldest actionable rent obligation required');
+  equal(
+    JSON.parse(command.canonicalPayload),
+    draft.commandPayload,
+    'collection command differs',
+  );
+  const [event] = transition.events;
+  if (
+    !event ||
+    transition.events.length !== 1 ||
+    event.eventType !== BENEFICIAL_RENT_COLLECTION_EVENT ||
+    event.simTime.ticks !== command.simTime.ticks ||
+    event.correctsEventId !== null
+  )
+    invalid('one exact collection event required');
+  equal(
+    JSON.parse(event.canonicalPayload),
+    draft.eventPayload,
+    'collection event differs',
+  );
+  let financial: FinancialLedgerState;
+  let posting: FinancialPostingBatch | null = null;
+  let payment: BeneficialRentPaidReceipt | null = null;
+  const { obligationId, periodIndex } = draft.commandPayload;
+  if (draft.batchId) {
+    posting = rentTransfer(
+      { ...draft, batchId: draft.batchId },
+      command,
+      transition,
+      sha,
+    );
+    const applied = applyFinancialPostingBatch(financialBefore, posting);
+    if (applied.receipt.outcome !== 'APPLIED')
+      invalid('duplicate collection posting');
+    financial = applied.state;
+    if (
+      aggregateBeneficialHousingLiquidClaim(financialBefore, receipt)
+        .availableAmount !==
+      aggregateBeneficialHousingLiquidClaim(financial, receipt).availableAmount
+    )
+      invalid('collection changed household money');
+    payment = {
+      leaseId: lease.leaseId,
+      periodIndex,
+      batchId: posting.batchId,
+      batchFingerprint: posting.fingerprint,
+      commandFingerprint: command.fingerprint,
+      transitionFingerprint,
+      amount: draft.commandPayload.amount,
+    };
+  } else {
+    if (!draft.eventPayload.charge || !draft.amount.amount.isZero())
+      invalid('empty rent event');
+    financial = authorizeFinancialLedgerState(
+      Object.freeze({
+        ...financialBefore,
+        worldVersion: transition.worldVersionAfter,
+      }),
+    );
+    inheritProductionDepositInstruments(financial, financialBefore);
+  }
+  const entry: BeneficialRentEntry = freeze({
+    obligationId,
+    leaseId: lease.leaseId,
+    periodIndex,
+    recordedSimTime: command.simTime.toCanonicalValue(),
+    commandFingerprint: command.fingerprint,
+    transitionFingerprint,
+    charge: draft.eventPayload.charge,
+    payment,
+    outstanding: draft.eventPayload.outstanding,
+  });
+  const closed = payment && entry.outstanding === '0';
+  const digest = advanceRentHead(
+    financial,
+    receipt.countryId,
+    transitionFingerprint,
+    sha,
+  );
+  const next = freeze({
+    ...state,
+    worldVersion: financial.worldVersion,
+    paid: closed ? [...state.paid, payment!] : state.paid,
+    rentJournal: [...(state.rentJournal ?? []), entry],
+  });
+  journalHeads.set(next.rentJournal, digest);
+  states.add(next);
+  return freeze({
+    outcome: 'APPLIED' as const,
+    state: next,
+    financial,
+    posting,
+    entry,
   });
 }
