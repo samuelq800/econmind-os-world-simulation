@@ -1,0 +1,42 @@
+name: Opening carrier and welfare originals (isolated review)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/opening-welfare-review.yml
+      - apps/world-worker/src/persistence/postwar-opening-welfare-schedule.ts
+      - apps/world-worker/src/persistence/prepared-postwar-social-source.ts
+      - apps/world-worker/src/preparation/postwar-genesis-carrier-assembly.ts
+      - apps/world-worker/src/preparation/postwar-physical-service-receipt.ts
+      - tests/world-core/postwar-genesis-carrier-assembly.test.ts
+      - tests/world-core/postwar-operating-genesis-adoption.test.ts
+      - tests/world-core/postwar-utility-physical-receipt.test.ts
+
+permissions:
+  contents: read
+
+jobs:
+  opening-originals:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+          run_install: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.20.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @econmind/core build
+      - run: pnpm --filter @econmind/world-worker build
+      - name: Verify the generated 70-country carrier and the original service receipts
+        run: >-
+          pnpm exec vitest run --maxWorkers=1 --no-file-parallelism
+          tests/world-core/postwar-genesis-carrier-assembly.test.ts
+          tests/world-core/postwar-operating-genesis-adoption.test.ts
+          tests/world-core/postwar-utility-physical-receipt.test.ts

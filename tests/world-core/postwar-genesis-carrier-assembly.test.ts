@@ -2,6 +2,8 @@
  * The disposable DB supplies only an absent-World observation, no production
  * authority, private signature, admission, actual payment or task dispatch. */
 import path from 'node:path';
+import { projectOpeningWelfareSchedule } from '../../apps/world-worker/src/persistence/postwar-opening-welfare-schedule.js';
+import { readPreparedOpeningWelfareForBase } from '../../apps/world-worker/src/persistence/prepared-postwar-social-source.js';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -119,6 +121,64 @@ describe('actual postwar operating canonical carrier assembly', () => {
             o.units === '1',
         ),
     ).toBe(true);
+  });
+  it('matches original scheduled welfare at H0 without inferring current arrears, funding or unique beneficiaries', () => {
+    const view = readPostwarOperatingGenesisFromSeed(assembled.finalSeed);
+    const opening = projectOpeningWelfareSchedule(view)!;
+    const scheduled = prepared.safetyFinalized.programmes.filter(
+      (p) => p.initialObligationId !== null,
+    );
+    const programmes = new Map(scheduled.map((p) => [p.programmeId, p]));
+    expect(opening.operatingSeedFingerprint).toBe(
+      assembled.finalSeed.fingerprint,
+    );
+    expect(opening.rows.length).toBeGreaterThan(0);
+    expect(opening.rows).toHaveLength(scheduled.length);
+    expect(
+      opening.rows.every(
+        ({
+          countryId,
+          serviceId,
+          openingObligation: o,
+          initialEventId,
+          fundingAccountId,
+        }) => {
+          const p = programmes.get(serviceId);
+          return (
+            p &&
+            p.status === 'SCHEDULED_UNPAID' &&
+            p.countryId === countryId &&
+            p.initialObligationId === o.obligationId &&
+            p.scheduled === o.units &&
+            p.paid === '0' &&
+            o.state === 'OPEN_UNPAID' &&
+            o.dueSimDay === '30' &&
+            o.periodDays === p.paymentFrequencySimDays &&
+            o.fundingId === fundingAccountId &&
+            initialEventId === 'DUE_' + o.obligationId
+          );
+        },
+      ),
+    ).toBe(true);
+    const { facts } = view;
+    const service = facts.services.find(
+      (s) => s.serviceId === opening.rows[0]!.serviceId,
+    )!;
+    for (const overrides of [
+      { events: [] },
+      { funding: [] },
+      { services: facts.services.filter((s) => s !== service) },
+      { services: [...facts.services, service] },
+    ])
+      expect(
+        projectOpeningWelfareSchedule({
+          ...view,
+          facts: { ...facts, ...overrides },
+        }),
+      ).toBeNull();
+    expect(() =>
+      readPreparedOpeningWelfareForBase({} as never, 'COUNTRY_01'),
+    ).toThrow('GENUINE_LIVE_FINANCIAL_REPLAY_BASE');
   });
   it('independently re-derives the finite physical receipt and exact financial originals from the actual canonical seed', () => {
     expect(
