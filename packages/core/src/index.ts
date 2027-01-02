@@ -142,6 +142,12 @@ export {
   type IndustryPersistenceSchemaPostingIdentityV1,
   type IndustryPersistenceSchemaBoundaryActualInputV1,
 } from './inventory/industry-persistence-boundary-contract.js';
+export {
+  prepareDailySettlementEvidence,
+  type DailyBusinessOriginal,
+  type DailySettlementEvidence,
+  type DailyStageOriginal,
+} from './time/daily-settlement-evidence.js';
 // Single Social office: deterministic data/effects, no source or publisher grant.
 export {
   SOCIAL_COLLEGE_ADMIT_COMMAND,
