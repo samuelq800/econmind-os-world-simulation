@@ -1662,6 +1662,44 @@ async function insertIssuedOriginal(
     ],
   );
 }
+// An idle queue must not conceal a missing or replaced issued command.
+// Compare the canonical bytes in the fixture, keep only their digest in evidence.
+type IssuedRentPublication = {
+  command_fingerprint: string;
+  valid_until_real: string;
+};
+async function readIssuedOriginal(
+  db: RentSetupDatabase,
+  original: ReturnType<typeof dueOriginal>,
+  publication: IssuedRentPublication,
+  expired: boolean,
+) {
+  expect(publication.command_fingerprint).toBe(original.fingerprint);
+  const { rows } = await db.query(
+    `select command_id, command_fingerprint, payload_sha256, idempotency_key,
+            clock_timestamp() >= $4::timestamptz as expired
+       from world_v2.command_submission
+      where world_id=$1 and command_id=$2 and canonical_payload=$3
+        and submitted_at_real=$5::timestamptz and sim_time::text=$6`,
+    [
+      world,
+      original.commandId,
+      original.canonicalPayload,
+      publication.valid_until_real,
+      original.submittedAtReal,
+      original.simTime.toCanonicalValue(),
+    ],
+  );
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    command_id: original.commandId,
+    command_fingerprint: original.fingerprint,
+    payload_sha256: original.payloadHash,
+    idempotency_key: original.idempotencyKey,
+    expired,
+  });
+  return { ...rows[0], validUntil: publication.valid_until_real };
+}
 const readFootprint = async (db: RentSetupDatabase) =>
   (
     await db.query(`select
@@ -1801,9 +1839,9 @@ it.each([
           [mode === 'expiry' ? '4 seconds' : '2 minutes'],
         )
       ).rows[0]!.until;
-      await f.asRole(f.publisher, () =>
-        f.db.query(
-          "select world_v2.register_test_only_beneficial_rent_publication($1,$2,$3,$4,$5,$6,clock_timestamp()-interval '1 minute',$7::timestamptz)",
+      const publication = await f.asRole(f.publisher, () =>
+        f.db.query<IssuedRentPublication>(
+          "select command_fingerprint, valid_until_real::text from world_v2.register_test_only_beneficial_rent_publication($1,$2,$3,$4,$5,$6,clock_timestamp()-interval '1 minute',$7::timestamptz)",
           [
             world,
             scope.countryId,
@@ -1867,6 +1905,12 @@ it.each([
       if (fired.status !== 'ATTEMPTED')
         throw Error('Expected a real timer attempt');
       const first = fired.step;
+      const issued = await readIssuedOriginal(
+        f.db,
+        original,
+        publication.rows[0]!,
+        mode === 'expiry',
+      );
       if (mode === 'expiry') {
         expect(heldCutoff).toBe(true);
         expect(cutoffFailure).toContain('REGISTERED_ADMITTED_SOURCE_MISSING');
@@ -1956,6 +2000,9 @@ it.each([
       await services.close();
       services = undefined;
       await store.restart();
+      expect(
+        await readIssuedOriginal(f.db, original, publication.rows[0]!, false),
+      ).toEqual(issued);
       if (store.native) {
         expect(await boot()).not.toBe(firstBoot);
         const marker = await store.coldRecovery({
@@ -2388,9 +2435,9 @@ it
         new Date(Number(after.ms)).toISOString(),
       );
       await insertIssuedOriginal(f.db, original);
-      await f.asRole(f.publisher, () =>
-        f.db.query(
-          "select world_v2.register_test_only_beneficial_rent_publication($1,$2,$3,$4,$5,$6,clock_timestamp()-interval '1 minute',clock_timestamp()+$7::interval)",
+      const publication = await f.asRole(f.publisher, () =>
+        f.db.query<IssuedRentPublication>(
+          "select command_fingerprint, valid_until_real::text from world_v2.register_test_only_beneficial_rent_publication($1,$2,$3,$4,$5,$6,clock_timestamp()-interval '1 minute',clock_timestamp()+$7::interval)",
           [
             world,
             original.countryId,
@@ -2472,16 +2519,37 @@ it
       const down = await info();
       expect(BigInt(down.ms)).toBeGreaterThan(BigInt(after.ms) + elapsedToDue);
       expect(await readFootprint(f.db)).toEqual(empty);
+      const readOriginal = () =>
+        readIssuedOriginal(
+          f.db,
+          original,
+          publication.rows[0]!,
+          authorization === 'expired',
+        );
+      const issued = await readOriginal();
+      const restartAndRescan = async (expected: typeof empty) => {
+        await store.restart();
+        const reboot = await info();
+        expect(reboot.boot).not.toBe(down.boot);
+        expect(await scanAndStop(1)).toEqual(['IDLE']);
+        const footprint = await readFootprint(f.db);
+        expect(footprint).toEqual(expected);
+        expect(await readOriginal()).toEqual(issued);
+        expect(new Set(scans.map((s) => s.pid)).size).toBe(scans.length);
+        return { reboot, footprint };
+      };
       if (authorization === 'expired') {
         expect(await scanAndStop(1)).toEqual(['IDLE']);
         expect(await readFootprint(f.db)).toEqual(empty);
+        const recovery = await restartAndRescan(empty);
         await writeDueEvidence('restart-expired', {
           before,
           after,
           down,
           due,
           scans,
-          footprint: empty,
+          ...recovery,
+          issued,
           fingerprint: original.fingerprint,
         });
         return;
@@ -2518,17 +2586,14 @@ it
       expect(new Set(legs.map((l) => l.account.accountId)).size).toBe(2);
       for (const leg of legs)
         expect(leg.amount).toEqual({ currency: 'AAA', amount: '5.000001' });
-      await store.restart();
-      expect((await info()).boot).not.toBe(down.boot);
-      expect(await scanAndStop(1)).toEqual(['IDLE']);
-      expect(await readFootprint(f.db)).toEqual(settled);
+      const recovery = await restartAndRescan(settled);
       expect(await readSettlement()).toEqual(first);
-      expect(new Set(scans.map((s) => s.pid)).size).toBe(scans.length);
       await writeDueEvidence('restart-discovery', {
         before,
         after,
         down,
-        reboot: await info(),
+        ...recovery,
+        issued,
         due,
         scans,
         firstNodeStoppedAtMs,
@@ -2539,7 +2604,6 @@ it
         legs,
         queueAttempts: first.attempts,
         competingDatabasePids,
-        footprint: settled,
       });
     } catch (error) {
       await writeDueEvidence('restart-failure-' + authorization, {

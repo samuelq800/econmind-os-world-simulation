@@ -148,6 +148,10 @@ function fillDeal(
   const e = foundationFactPayload(trace, execution, 'order execution');
   fields(e, 'deliveryLocationId fillRef price');
   const { price } = e;
+  // V21 quotes use GCU per canonical commodity unit even before a transfer.
+  // Core checks the quantity unit against the commodity registry.
+  if (price.currency !== 'GCU' || price.perUnit !== f.quantity.unit)
+    invalid('ORDER_LIMIT_UNITS_REQUIRED');
   const limit = (l: BookFill['askLimit']) => {
     if (l.currency !== price.currency || l.perUnit !== price.perUnit)
       invalid('ORDER_LIMIT_UNITS_REQUIRED');

@@ -1371,6 +1371,45 @@ describe('actual full Goods journal protocol reconstruction, no source capabilit
     });
   });
 
+  it('checks V21 prices before any Goods transfer without imposing its denomination on V22 terms', async () => {
+    const { finish, deal } = await tradeFixture(0);
+    finish([0], undefined, { observedSimTime: '1' }, 0, (replay) => {
+      // Rebind the execution, both limits and both books together. No
+      // transfer exists yet to independently constrain the currency.
+      const read = (price: typeof deal.price, mode: 'fill' | 'contract') =>
+        readPostwarPagedTradeSourceEvidence(
+          tradeTestOriginals(replay, { ...deal, price }, mode, '1').input,
+        );
+      const usd = { ...deal.price, currency: 'USD' };
+      for (const [mode, price] of [
+        ['fill', deal.price],
+        ['contract', usd],
+      ] as const)
+        expect(read(price, mode)).toMatchObject({
+          kind: 'TRADE_SOURCE_DATA_ONLY',
+          trade: {
+            dealCount: '1',
+            rows: [
+              {
+                price,
+                undelivered: deal.quantity,
+                unsettledContractValue: {
+                  amount: '6',
+                  currency: price.currency,
+                },
+                deliveries: [],
+                payments: [],
+              },
+            ],
+          },
+        });
+      expect(() => read(usd, 'fill')).toThrow('ORDER_LIMIT_UNITS_REQUIRED');
+      expect(() => read({ ...deal.price, perUnit: 'kg' }, 'fill')).toThrow(
+        'ORDER_LIMIT_UNITS_REQUIRED',
+      );
+    });
+  });
+
   it('withholds both fills and explicit zero when the live prefix has no separate observation tick', async () => {
     for (const count of [0, 5] as const) {
       const { finish, deal } = await tradeFixture(count);
