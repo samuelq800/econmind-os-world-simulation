@@ -24,7 +24,7 @@ import {
   type SupabaseAuthSubject,
 } from './identity.js';
 
-type FixedPilot = Readonly<{
+export type FixedPilot = Readonly<{
   decisionRef: string;
   witnessSubject: SupabaseAuthSubject;
   worldId: string;
@@ -38,8 +38,8 @@ type FixedPilot = Readonly<{
  * The actual implementing reader must separately be approved: one independently
  * authorized transaction, REPEATABLE READ READ ONLY, single exact scope,
  * canonical command/event/receipt decoded from durable SQL, no synthetic rows.
- * No reader or privilege changes are supplied in this candidate. */
-type HeldPilot = Readonly<{
+ * The isolated SQL adapter does not provide this approval or any privilege. */
+export type HeldPilot = Readonly<{
   command: CanonicalCommand;
   transition: AuthoritativeTransition;
   receipt: FinalCommandReceipt;
@@ -60,7 +60,7 @@ const hash = /^sha256:[0-9a-f]{64}$/u;
 function need(ok: unknown): asserts ok {
   if (!ok) throw Error('PILOT_WITNESS_HOLD');
 }
-function pin(input: FixedPilot): FixedPilot {
+export function validateSeason1PilotWitnessPin(input: FixedPilot): FixedPilot {
   parseSupabaseAuthSubject(input.witnessSubject);
   need(canonicalId.test(input.decisionRef));
   need(canonicalId.test(input.worldId) && canonicalId.test(input.commandId));
@@ -77,7 +77,7 @@ function pin(input: FixedPilot): FixedPilot {
  * compare with the player's published decision result. This is not a current
  * balance, approval, authority, or six-domain readiness statement. */
 export function verifyHeldSeason1PilotWitness(p: FixedPilot, held: HeldPilot) {
-  p = pin(p);
+  p = validateSeason1PilotWitnessPin(p);
   const { command, transition, receipt, projection, head } = held;
   const event = transition.events[0];
   need(
@@ -221,7 +221,7 @@ export function createSeason1PilotEconomicWitnessCandidate(input: {
     signal: AbortSignal,
   ) => Promise<HeldPilot | null>;
 }) {
-  const p = pin(input.approvedPin);
+  const p = validateSeason1PilotWitnessPin(input.approvedPin);
   return Object.freeze({
     async read(authorization: unknown, signal: AbortSignal) {
       if (
