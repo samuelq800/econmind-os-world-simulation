@@ -219,6 +219,7 @@ export {
   type BeneficialHousingRentDraft,
   type BeneficialHousingRentDuePeriod,
 } from './finance/beneficial-housing-rent.js';
+export { sameBeneficialRentJournalHeads } from './finance/beneficial-rent-lineage.js';
 export type {
   BeneficialRentCharge,
   BeneficialRentEntry,
