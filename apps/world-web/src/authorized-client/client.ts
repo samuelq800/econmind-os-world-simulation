@@ -1,14 +1,14 @@
 import {
   createScopedProjectionCache,
   type CacheScope,
-} from '../reconnect/scoped-cache';
+} from '../reconnect/scoped-cache.js';
 import {
   clearPendingMarker,
   localPendingStorage,
   readPendingMarker,
   reservePendingMarker,
   type PendingMarkerStorage,
-} from './pending-marker';
+} from './pending-marker.js';
 
 /** Browser-side mirror of E's local-only HTTP protocol; no server runtime import. */
 export const LOCAL_WORLD_READ_PATH = '/local/v1/world-read' as const;
