@@ -5,17 +5,17 @@ import {
   canonicalSerialize,
   canonicalDecimal,
   Money,
-  createOpeningSeed,
   rebuildV08LedgersFromLineage,
-  reclassifyBeneficialHousingSeed,
-  verifyBeneficialHousingReclassification,
-  aggregateBeneficialHousingLiquidClaim,
+  reclassifyBeneficialHousingSeedFamily,
+  verifyBeneficialHousingReclassificationFamily,
+  aggregateBeneficialHousingLiquidClaims,
   createBeneficialHousingRentState,
   SIMULATION_DAYS_PER_YEAR,
   SIMULATION_TICKS_PER_DAY,
   type OpeningSeed,
   type OpeningSource,
   type FinancialOpeningBatch,
+  type BeneficialHousingReclassificationInput,
   type BeneficialHousingReclassificationReceipt,
   type BeneficialHousingGroup,
   type BeneficialHousingLease,
@@ -181,7 +181,9 @@ export function createPostwarHousingRentBindings(input: {
     input.housing.regions.length !== 122
   )
     invalid('70-country/122-region denominator differs');
-  const countries: PostwarHousingCountryReclassification[] = [],
+  const allocations: Omit<BeneficialHousingReclassificationInput, 'seed'>[] =
+      [],
+    countries: PostwarHousingCountryReclassification[] = [],
     termDrafts: Omit<
       PostwarHousingRentBindings['privateRentTerms'][number],
       'initialTenantCash' | 'initialCashCoversFirstDay'
@@ -199,9 +201,7 @@ export function createPostwarHousingRentBindings(input: {
     );
     if (!fx) invalid('country missing actual FX');
     const groups: BeneficialHousingGroup[] = [],
-      pools: Parameters<
-        typeof reclassifyBeneficialHousingSeed
-      >[0]['pools'][number][] = [],
+      pools: BeneficialHousingReclassificationInput['pools'][number][] = [],
       leases: BeneficialHousingLease[] = [];
     for (const r of regions) {
       if (
@@ -328,60 +328,56 @@ export function createPostwarHousingRentBindings(input: {
         leaseIds,
       });
     }
-    const reclassified = reclassifyBeneficialHousingSeed(
-      {
-        seed: parent,
-        allocationId: `POSTWAR_BENEFICIAL_ALLOCATION_${f.countryId}`,
-        policyRef: `apps/world-worker/src/preparation/postwar-housing-rent-bindings.ts#sha256:${policySha256}`,
-        sourcePopulationRef: `HOUSING_${input.housing.fingerprint}_POLICY_${input.housing.policySha256}`,
-        countryId: f.countryId,
-        householdEntityId: f.ownerId,
-        parentAccountId: f.accountId,
-        regions: regions.map((r) => ({
-          locationId: r.locationId,
-          households: r.source.households,
-          population: r.source.population,
-        })),
-        groups,
-        pools,
-        leases,
-      },
-      hash,
-    );
-    const source = reclassified.seed.sources.find(
-        (s) => s.sourceId === reclassified.receipt.supplementalSourceId,
-      )!,
-      batch = reclassified.seed.financialBatches.find(
-        (b) => b.batchId === reclassified.receipt.reclassificationBatchId,
-      )!;
-    countries.push({
+    allocations.push({
+      allocationId: `POSTWAR_BENEFICIAL_ALLOCATION_${f.countryId}`,
+      policyRef: `apps/world-worker/src/preparation/postwar-housing-rent-bindings.ts#sha256:${policySha256}`,
+      sourcePopulationRef: `HOUSING_${input.housing.fingerprint}_POLICY_${input.housing.policySha256}`,
       countryId: f.countryId,
-      receipt: reclassified.receipt,
-      source,
-      batch,
-      initialRentState: createBeneficialHousingRentState(reclassified.receipt),
+      householdEntityId: f.ownerId,
+      parentAccountId: f.accountId,
+      regions: regions.map((r) => ({
+        locationId: r.locationId,
+        households: r.source.households,
+        population: r.source.population,
+      })),
+      groups,
+      pools,
+      leases,
     });
   }
-  const seed = createOpeningSeed(
-    {
-      ...parent,
-      sources: [...parent.sources, ...countries.map((c) => c.source)],
-      financialBatches: [
-        ...parent.financialBatches,
-        ...countries.map((c) => c.batch),
-      ],
-    },
+  // Replay the same genuine parent once within this generation pass. Core
+  // still creates and replays a distinct child ledger for every allocation.
+  const { seed, receipts } = reclassifyBeneficialHousingSeedFamily(
+    parent,
+    allocations,
     hash,
   );
+  for (const receipt of receipts) {
+    const source = seed.sources.find(
+        (s) => s.sourceId === receipt.supplementalSourceId,
+      ),
+      batch = seed.financialBatches.find(
+        (b) => b.batchId === receipt.reclassificationBatchId,
+      );
+    if (!source || !batch) invalid('missing generated source or batch');
+    countries.push({
+      countryId: receipt.countryId,
+      receipt,
+      source,
+      batch,
+      initialRentState: createBeneficialHousingRentState(receipt),
+    });
+  }
   const ledger = rebuildV08LedgersFromLineage({ seed, sha256Hex: hash });
   const accounts: PostwarHousingBeneficialAccount[] = [],
     aggregateHouseholdClaims: PostwarHousingRentBindings['aggregateHouseholdClaims'][number][] =
       [];
-  for (const c of countries) {
-    const total = aggregateBeneficialHousingLiquidClaim(
-      ledger.financial,
-      c.receipt,
-    );
+  const totals = aggregateBeneficialHousingLiquidClaims(
+    ledger.financial,
+    receipts,
+  );
+  for (const [i, c] of countries.entries()) {
+    const total = totals[i]!;
     aggregateHouseholdClaims.push({
       countryId: c.countryId,
       originAccountId: total.originalAccountId,
@@ -519,7 +515,6 @@ export function verifyPostwarHousingRentReclassificationFamily(input: {
     parentSeed.replayBinding,
     'existing replay binding changed',
   );
-  rebuildV08LedgersFromLineage({ seed: parentSeed, sha256Hex: hash });
   const ledger = rebuildV08LedgersFromLineage({ seed, sha256Hex: hash });
   if (
     input.receipts.length !== 70 ||
@@ -528,7 +523,7 @@ export function verifyPostwarHousingRentReclassificationFamily(input: {
     invalid('complete unique country receipt family required');
   const sourceIds = new Set(parentSeed.sources.map((s) => s.sourceId)),
     batchIds = new Set(parentSeed.financialBatches.map((b) => b.batchId));
-  const verified = input.receipts.map((r) => {
+  for (const r of input.receipts) {
     if (r.parentSeedFingerprint !== parentSeed.fingerprint)
       invalid('receipt has wrong financial parent');
     const source = seed.sources.find(
@@ -546,28 +541,7 @@ export function verifyPostwarHousingRentReclassificationFamily(input: {
       invalid('missing/repeated source or reclassification batch');
     sourceIds.add(source.sourceId);
     batchIds.add(batch.batchId);
-    const child = createOpeningSeed(
-      {
-        ...parentSeed,
-        sources: [...parentSeed.sources, source],
-        financialBatches: [...parentSeed.financialBatches, batch],
-      },
-      hash,
-    );
-    const receipt = verifyBeneficialHousingReclassification(
-      parentSeed,
-      child,
-      r,
-      hash,
-    );
-    return {
-      receipt,
-      aggregate: aggregateBeneficialHousingLiquidClaim(
-        ledger.financial,
-        receipt,
-      ),
-    };
-  });
+  }
   if (
     sourceIds.size !== seed.sources.length ||
     batchIds.size !== seed.financialBatches.length
@@ -592,5 +566,20 @@ export function verifyPostwarHousingRentReclassificationFamily(input: {
     parentSeed.financialBatches,
     'original parent batches changed',
   );
-  return freeze(verified);
+  // This is an independent replay, never the receipts from generation.
+  // Core reconstructs each exact child and compares its source, batch and
+  // receipt against the composed family while sharing only the parent replay.
+  const verified = verifyBeneficialHousingReclassificationFamily(
+    parentSeed,
+    seed,
+    input.receipts,
+    hash,
+  );
+  const totals = aggregateBeneficialHousingLiquidClaims(
+    ledger.financial,
+    verified,
+  );
+  return freeze(
+    verified.map((receipt, i) => ({ receipt, aggregate: totals[i]! })),
+  );
 }
